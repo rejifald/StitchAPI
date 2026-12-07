@@ -44,3 +44,7 @@ const u = stitch({ path: '/u', output: userSchema });
 expectType<PromiseLike<User>>(u().then((x) => x));
 expectType<Promise<User | null>>(u().catch(() => null));
 expectType<Promise<User>>(u().finally(() => undefined));
+
+// 10) `__config.kind` is always the surface id string (#854): `compose` resolves an omitted `kind`
+//     to the http surface, so the redacted view never lacks it and the type says so.
+expectType<string>(stitch({ path: '/u' }).__config.kind);

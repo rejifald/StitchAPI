@@ -214,6 +214,8 @@ function assemble<TOut, TIn>(
     const config: RedactedStitchConfig = {
         name,
         method: 'GET',
+        // A real stitch's `__config.kind` is always its surface id; a stub is an http stitch.
+        kind: 'http',
         ...opts.config,
     };
     Object.defineProperty(stub, '__config', { value: config });

@@ -60,7 +60,7 @@ const STAGES = [
         slot: 'verdict',
         at: 4,
         label: (cfg) => {
-            const kind = cfg.kind ?? 'http';
+            const kind = cfg.kind;
             const { accept, flag } = cfg.verdict ?? {};
             const parts = [
                 accept !== undefined &&
@@ -87,7 +87,7 @@ export function pipelineStages(
     cfg: RedactedStitchConfig,
     opts: { detailed?: boolean } = {},
 ): string[] {
-    const kind = cfg.kind ?? 'http'; // __config.kind is the surface id string
+    const kind = cfg.kind; // __config.kind is the surface id string
     // The unconditional positions on the anatomy's shared number line, then every configured slot at
     // its own. One sort puts them in engine order — no hand-maintained sequence of pushes.
     //

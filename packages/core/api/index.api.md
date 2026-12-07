@@ -654,7 +654,7 @@ interface ReconnectOptions {
 
 ```ts
 type RedactedStitchConfig = Omit<ResolvedStitchConfig, RedactedSlot> & {
-    kind?: string;
+    kind: string;
     authScheme?: SecurityScheme;
 };
 ```
