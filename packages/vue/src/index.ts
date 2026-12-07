@@ -36,11 +36,9 @@ import {
 } from 'vue';
 
 export type {
-    CreateStitchQueryOptions,
     QueryInput,
     QueryOutput,
     StitchLike,
-    StitchQuery,
     StitchQueryOptions,
     StitchQueryResult,
 } from '@stitchapi/query-core';

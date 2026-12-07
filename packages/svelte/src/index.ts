@@ -30,11 +30,9 @@ import {
 import { type Readable, readable } from 'svelte/store';
 
 export type {
-    CreateStitchQueryOptions,
     QueryInput,
     QueryOutput,
     StitchLike,
-    StitchQuery,
     StitchQueryOptions,
     StitchQueryResult,
 } from '@stitchapi/query-core';

@@ -11,6 +11,31 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Changed
+
+- **The bindings' barrels are trimmed to the types their own signatures name, and no barrel
+  uses `export *` any more — a pre-GA break.** ([#881](https://github.com/rejifald/StitchAPI/issues/881))
+  Every removed name is still exported by its owning package; import it from there
+  (CONTRACT D5, no alias):
+    - `@stitchapi/react`, `@stitchapi/vue`, `@stitchapi/solid`, `@stitchapi/svelte`,
+      `@stitchapi/angular` no longer export the type `StitchQuery` or the type
+      `CreateStitchQueryOptions` (which still carried `streaming`, the flag each hook sets
+      itself). Import them from `@stitchapi/query-core`.
+    - `@stitchapi/react-native` re-exports `@stitchapi/react` by an explicit named list instead
+      of `export * from '@stitchapi/react'`; the surface is unchanged, but a name added to react
+      no longer becomes a react-native export by accident.
+    - `@stitchapi/expo` re-exports `@stitchapi/react-native` by an explicit named list instead
+      of `export *`, and no longer exports `rnStreamAdapter`, `rnStreamingPolyfills`,
+      `RnStreamAdapterOptions`, `RnStreamingXhr` or `RnStreamingXhrCtor`: `expo/fetch` streams
+      natively, so Expo has nothing to polyfill. Import them from `@stitchapi/react-native`.
+    - `@stitchapi/query-core` no longer re-exports core's `Stitch`, `StitchEvent` and
+      `StitchResult` (import them from `stitchapi`), and no longer exports `StreamableResult`
+      or `StitchCallResult` (derive a fake's result type with `ReturnType<StitchLike<T>>`).
+    - `@stitchapi/swr`: the `options` of `useStitchSWR` is now `Omit<SWRConfiguration<T>,
+'fetcher'>`; passing `fetcher` is a type error (it was silently overridden by the stitch).
+    - Each of these barrels is now pinned by a `public-surface.spec.ts` / `surface.spec.ts`
+      that lists its exports exactly.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.

@@ -1566,14 +1566,14 @@ against both — the findings sit at the end of the list:
   `packages/react-native/test/polyfills.spec.ts`, verified non-vacuous by re-adding the
   old export line and watching the pins fail.
   _Why the qualifier is load-bearing here rather than merely proactive:_ ADR 0012's
-  re-export-barrel cost is **live** for this package, not latent. `@stitchapi/expo` is
-  `export * from '@stitchapi/react-native'`, so the name is republished on a second npm
+  re-export-barrel cost was **live** for this package: `@stitchapi/expo` was
+  `export * from '@stitchapi/react-native'`, so the name was republished on a second npm
   surface — one where `expo/fetch` streams natively and no polyfill is ever needed. A bare
-  `streamingPolyfills` reaching an Expo import would be answering about a gap that package
-  does not have; the `rn` token is what says which runtime is being asked about, once the
-  named import has flattened the package scope away. The transit is pinned on the expo side
-  too (`packages/expo/test/surface.spec.ts`), because with `export *` a break in the chain
-  would otherwise surface in expo's CI as no diff at all.
+  `streamingPolyfills` reaching an Expo import would have been answering about a gap that
+  package does not have; the `rn` token says which runtime is being asked about. Since #881
+  both barrels are explicit named lists (no `export *`) and expo omits every `rn*` /
+  `RnStreaming*` symbol; `packages/expo/test/public-surface.spec.ts` pins the list and the
+  absence.
 
 Everything else this section once listed has **shipped** and moved to the record below —
 the cross-package `StitchStore`/`StitchLike`/`RequestSeam` clashes (qualified per-framework

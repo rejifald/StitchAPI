@@ -3,7 +3,7 @@
 // unary lifecycle, cancel/refetch, and the streaming `delta` accumulation.
 import * as api from '../src';
 import { createStitchQuery, stitchKey, stitchQueryOptions } from '../src';
-import type { StitchCallResult, StitchLike } from '../src';
+import type { StitchLike } from '../src';
 
 import { stitch as createStitch, secrets } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
@@ -13,7 +13,7 @@ import { describe, expect, test, vi } from 'vitest';
 
 /** A unary stitch: resolves (or rejects) after a tick, ignoring streaming. */
 function unaryStitch<T>(settle: (input: unknown) => Promise<T>): StitchLike<T> {
-    return (input?: unknown): StitchCallResult<T> => {
+    return (input?: unknown): ReturnType<StitchLike<T>> => {
         const promise = settle(input);
         return {
             then: (onf, onr) => promise.then(onf, onr),
@@ -38,7 +38,7 @@ function unaryStitch<T>(settle: (input: unknown) => Promise<T>): StitchLike<T> {
 /** A streaming stitch: emits the given events from `.stream()`; `await` resolves
  * to the terminal `result` value (mirrors core's `StitchResult`). */
 function streamStitch<T>(events: StitchEvent<T>[]): StitchLike<T> {
-    return (): StitchCallResult<T> => {
+    return (): ReturnType<StitchLike<T>> => {
         const terminal = events.find((e) => e.type === 'result');
         const value =
             terminal?.type === 'result' ? terminal.data : (undefined as T);

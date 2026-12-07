@@ -212,21 +212,22 @@ export function swrKey<T>(stitch: StitchLike<T>, input: unknown): StitchSWRKey {
  * … }`). For conditional fetching use {@link swrKey} with a bare `useSWR`.
  */
 // The third parameter is `options` (house vocabulary); its TYPE stays SWR's own
-// `SWRConfiguration` — an adapter mirror keeps upstream spelling (CONTRACT.md P18).
+// `SWRConfiguration` — an adapter mirror keeps upstream spelling (CONTRACT.md P18) — minus
+// `fetcher`, which the stitch IS: accepting one would be silently overridden.
 export function useStitchSWR<S extends StitchLike<unknown, never>>(
     stitch: S,
     input: QueryInput<S>,
-    options?: SWRConfiguration<QueryOutput<S>>,
+    options?: Omit<SWRConfiguration<QueryOutput<S>>, 'fetcher'>,
 ): SWRResponse<QueryOutput<S>>;
 export function useStitchSWR<T, Input = unknown>(
     stitch: StitchLike<T, Input>,
     input: Input,
-    options?: SWRConfiguration<T>,
+    options?: Omit<SWRConfiguration<T>, 'fetcher'>,
 ): SWRResponse<T>;
 export function useStitchSWR<T>(
     stitch: StitchLike<T>,
     input: unknown,
-    options?: SWRConfiguration<T>,
+    options?: Omit<SWRConfiguration<T>, 'fetcher'>,
 ): SWRResponse<T> {
     // The stitch is the fetcher; SWR caches by `swrKey`. `Promise.resolve` lifts
     // the stitch's thenable result into a real Promise for SWR.

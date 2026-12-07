@@ -12,7 +12,19 @@
 //   `useReconnectRefetch`       data lifecycle a mobile app expects.
 // - `rnStreamingPolyfills`    — assert/check the streaming globals Hermes lacks
 //                               (TextEncoder/TextDecoder/ReadableStream) are present.
-export * from '@stitchapi/react';
+export {
+    stitchKey,
+    stitchQueryOptions,
+    useStitch,
+    useStitchStream,
+    type QueryInput,
+    type QueryOutput,
+    type StitchLike,
+    type StitchQueryOptions,
+    type StitchQueryResult,
+    type UseStitchOptions,
+    type UseStitchResult,
+} from '@stitchapi/react';
 
 export {
     rnStreamAdapter,
