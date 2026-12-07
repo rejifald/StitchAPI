@@ -95,6 +95,12 @@ const put = (rel, text) => {
     writeFileSync(join(root, rel), text);
 };
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
+// Git exports GIT_DIR, GIT_INDEX_FILE and friends to the hooks it runs (this self-test runs from the
+// pre-push hook), and every git child inherits them — so without this, the fixture's `git init` and
+// `git add` would act on the repository being pushed, not on the fixture. Strip them for every child.
+const cleanEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+);
 const git = (...args) => {
     const r = spawnSync(
         'git',
@@ -107,12 +113,12 @@ const git = (...args) => {
             'commit.gpgsign=false',
             ...args,
         ],
-        { cwd: root, encoding: 'utf8' },
+        { cwd: root, env: cleanEnv, encoding: 'utf8' },
     );
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim();
 };
-const env = { ...process.env, API_REPORT_ROOT: root };
+const env = { ...cleanEnv, API_REPORT_ROOT: root };
 delete env.CI;
 delete env.API_REPORT_BASE;
 const run = (...args) =>
