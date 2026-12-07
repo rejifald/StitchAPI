@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Self-test for the R12 gate (docs/CONTRACT.md P26) — run by `pnpm check:contract` after the gate.
+// Self-test for the R12 gate (docs/CONTRACT.md P26) — run by `pnpm check:contract` after the gate —
+// and for R5's VERBATIM_REPUBLISHED carve-out (P9/P16), which drops a package from a watched name's
+// count only when its named re-export verifies.
 //
 // R12 is a source-text scanner, and a scanner that is wrong in the quiet direction is the worst kind:
 // it passes. So this builds a miniature repository in a temp dir, proves the gate is green on it,
@@ -43,6 +45,9 @@ const table = (...rows) =>
         '',
     ].join('\n');
 
+const republish = (from) =>
+    `export {\n    useThing,\n    type UseStitchOptions,\n    type UseStitchResult,\n} from '${from}';\n`;
+
 // The fixture: core with an experimental subpath (`stitchapi/llm`), an experimental package
 // (`@stitchapi/shell`) and one stable package (`@stitchapi/react`). Every file is the smallest thing
 // that makes the gate meaningful; the overloads include one whose return type is an object literal,
@@ -72,7 +77,21 @@ const base = () => ({
     'packages/react/package.json': pkgJson('@stitchapi/react', {
         '.': entry('index'),
     }),
-    'packages/react/src/index.ts': 'export const useThing = (): number => 1;\n',
+    'packages/react/src/index.ts': [
+        'export const useThing = (): number => 1;',
+        'export interface UseStitchResult {\n    data: number;\n}',
+        'export interface UseStitchOptions {\n    enabled: boolean;\n}\n',
+    ].join('\n'),
+    // R5: react-native and expo republish react's two watched names by name, the chain
+    // VERBATIM_REPUBLISHED records — so the unmutated fixture also proves the chain is not counted.
+    'packages/react-native/package.json': pkgJson('@stitchapi/react-native', {
+        '.': entry('index'),
+    }),
+    'packages/react-native/src/index.ts': republish('@stitchapi/react'),
+    'packages/expo/package.json': pkgJson('@stitchapi/expo', {
+        '.': entry('index'),
+    }),
+    'packages/expo/src/index.ts': republish('@stitchapi/react-native'),
 });
 
 const cases = [];
@@ -350,6 +369,71 @@ gate(
     { includes: ['[R7]'] },
 );
 
+// ---- R5: a verified verbatim republication is not a second declaration ------
+gate(
+    'a verbatim named re-export chain listed in VERBATIM_REPUBLISHED passes',
+    () => {},
+    { code: 0 },
+);
+gate(
+    'a listed republisher that DECLARES the watched name itself fails',
+    (f) => {
+        f['packages/expo/src/index.ts'] =
+            "export { useThing, type UseStitchOptions } from '@stitchapi/react-native';\nexport interface UseStitchResult {\n    x: 1;\n}\n";
+    },
+    { includes: ['[R5]', 'UseStitchResult — exported by expo, react'] },
+);
+gate(
+    'a listed republisher re-exporting from an UNRECORDED source fails',
+    (f) => {
+        f['packages/expo/src/index.ts'] = republish('@stitchapi/react');
+    },
+    {
+        includes: [
+            'UseStitchOptions — exported by expo, react',
+            'UseStitchResult — exported by expo, react',
+        ],
+    },
+);
+gate(
+    'a listed republisher renaming another symbol onto the watched name fails',
+    (f) => {
+        f['packages/expo/src/index.ts'] =
+            "export {\n    useThing,\n    type UseStitchOptions,\n    type UseStitchOptions as UseStitchResult,\n} from '@stitchapi/react-native';\n";
+    },
+    { includes: ['UseStitchResult — exported by expo, react'] },
+);
+gate(
+    'a second, UNLISTED package declaring the watched name fails',
+    (f) => {
+        f['packages/vue/package.json'] = pkgJson('@stitchapi/vue', {
+            '.': entry('index'),
+        });
+        f['packages/vue/src/index.ts'] =
+            'export interface UseStitchResult {\n    data: string;\n}\n';
+    },
+    { includes: ['UseStitchResult — exported by react, vue'] },
+);
+gate(
+    'an UNLISTED package re-exporting the watched name verbatim still counts',
+    (f) => {
+        f['packages/vue/package.json'] = pkgJson('@stitchapi/vue', {
+            '.': entry('index'),
+        });
+        f['packages/vue/src/index.ts'] =
+            "export { type UseStitchResult } from '@stitchapi/react';\n";
+    },
+    { includes: ['UseStitchResult — exported by react, vue'] },
+);
+gate(
+    'a listed republisher that no longer exports the name is a stale entry',
+    (f) => {
+        f['packages/expo/src/index.ts'] =
+            "export { useThing, type UseStitchResult } from '@stitchapi/react-native';\n";
+    },
+    { includes: ['[R5] packages/expo', 'drop the stale entry'] },
+);
+
 // ---- runner -----------------------------------------------------------------
 const run = (files, args) => {
     const dir = mkdtempSync(join(tmpdir(), 'check-contract-selftest-'));
@@ -410,11 +494,11 @@ for (const c of cases) {
 
 if (failures.length) {
     console.error(
-        `✗ R12 self-test: ${failures.length} case(s) went the wrong way — the rule is no longer doing what P26 says:`,
+        `✗ R12/R5 self-test: ${failures.length} case(s) went the wrong way — the rule is no longer doing what docs/CONTRACT.md says:`,
     );
     for (const f of failures) console.error(f);
     process.exit(1);
 }
 console.log(
-    `✓ R12 self-test: ${cases.length + 1} cases (mutations fail, the fixture and the baseline path pass).`,
+    `✓ R12/R5 self-test: ${cases.length + 1} cases (mutations fail, the fixture and the baseline path pass).`,
 );

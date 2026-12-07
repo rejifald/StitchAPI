@@ -412,22 +412,34 @@ function entryPoints(dir) {
 // a divergent shape (TypeScript would reject a local re-declaration of a name the star already
 // exports), so it carries ONE declaration onto more surfaces and answers R5's question — "do
 // two packages DECLARE this name differently?" — with "no" by construction. Expanding it
-// would report react/react-native/expo against `UseStitchResult` and `UseStitchOptions`, the
-// two names this release just qualified, purely for republishing them.
+// would report a package purely for republishing a sibling's one declaration.
 //
-// The asymmetry with a NAMED cross-package re-export (`export { type StitchEventSource } from
-// 'stitchapi'`), which has always counted, is left alone on purpose: the de-listed names below
-// are written against that behaviour, and each one records the verbatim-re-export reasoning by
-// hand. Collapsing the two is a change to R5's meaning, not a bug fix.
+// A NAMED cross-package re-export (`export { type StitchEventSource } from 'stitchapi'`) has
+// always counted, and still does: the de-listed names below are written against that
+// behaviour, and each one records the verbatim-re-export reasoning by hand. Collapsing the two
+// forms is a change to R5's meaning, not a bug fix. Since #881 react-native and expo republish
+// react's `UseStitchResult` / `UseStitchOptions` through exactly that named form (each binding
+// names the types its signatures use), so the two WATCHED names would now report react,
+// react-native and expo for one declaration. That case is not exempted by name: it is the
+// `VERBATIM_REPUBLISHED` table next to `UNIQUE_WATCH`, which R5 checks against the
+// provenance recorded here before it drops a package from a name's set.
+//
+// Returns identifier -> provenance list, one entry per way the package exports the name:
+// `{ kind: 'decl' }` for a direct declaration, `{ kind: 'block', from, verbatim }` for an
+// `export { … }` entry (`from` = its source specifier or null; `verbatim` = not renamed by
+// `as`), `{ kind: 'namespace' }` for `export * as ns`.
 function surfaceExports(dir) {
-    const names = new Set();
+    const names = new Map();
+    const note = (id, how) =>
+        (names.get(id) ?? names.set(id, []).get(id)).push(how);
     const seen = new Set();
     const visit = (file) => {
         if (!file || seen.has(file) || !existsSync(file)) return;
         seen.add(file);
         const src = readFileSync(file, 'utf8');
-        for (const d of exportedDeclNames(src)) names.add(d.name);
-        const block = /\bexport\s+(?:type\s+)?\{([^}]*)\}/g;
+        for (const d of exportedDeclNames(src)) note(d.name, { kind: 'decl' });
+        const block =
+            /\bexport\s+(?:type\s+)?\{([^}]*)\}(?:\s*from\s*['"]([^'"]+)['"])?/g;
         let m;
         while ((m = block.exec(src))) {
             for (let part of m[1].split(',')) {
@@ -435,7 +447,12 @@ function surfaceExports(dir) {
                 if (!part) continue;
                 const as = part.split(/\s+as\s+/);
                 const id = (as[1] ?? as[0]).trim();
-                if (/^[A-Za-z_]\w*$/.test(id)) names.add(id);
+                if (/^[A-Za-z_]\w*$/.test(id))
+                    note(id, {
+                        kind: 'block',
+                        from: m[2] ?? null,
+                        verbatim: as[0].trim() === id,
+                    });
             }
         }
         // `export * from './x'` / `export type * from './x'` — recurse into the module.
@@ -445,7 +462,7 @@ function surfaceExports(dir) {
         let st;
         while ((st = star.exec(src))) {
             if (st[1]) {
-                names.add(st[1]);
+                note(st[1], { kind: 'namespace' });
                 continue;
             }
             if (!st[2].startsWith('.')) continue; // a sibling PACKAGE — see above
@@ -1128,12 +1145,15 @@ const UNIQUE_WATCH = new Set([
     // (packages/vue/src/index.ts) — the framework-qualified spelling of ADR 0012 rule 6, the
     // `SolidStitchStore`/`SvelteStitchStore` precedent — so the bare name denotes react's
     // contract alone (packages/react/src/index.ts) and this entry reports nothing today. It
-    // stays listed because nothing but the rename holds the two apart.
+    // stays listed because nothing but the rename holds the two apart. react-native and expo
+    // republish react's declaration by name; VERBATIM_REPUBLISHED below verifies that and keeps
+    // them out of the count, so a second DECLARATION anywhere still reports.
     'UseStitchResult',
     // The options half of the same pair, resolved the same way in the same release: react
     // declares the bare `UseStitchOptions<T>` (the reference declaration — it carries the
     // react-only `deps`), vue declares `VueUseStitchOptions<T>`. Watched for the same reason
-    // as its result twin, which was watched while its own rename was the only thing holding.
+    // as its result twin, which was watched while its own rename was the only thing holding;
+    // its react-native/expo republication is verified the same way, in the same table.
     'UseStitchOptions',
     // De-listed names (post-sweep surface — each verified against the real ≥2-package
     // export map, one line of rationale each; never a blanket family skip):
@@ -1175,6 +1195,51 @@ const UNIQUE_WATCH = new Set([
     // longer exist either: all three were folded into query-core's `stitchKey` namespace,
     // and `nameOf` survives only as a core-internal local in engine.ts.
 ]);
+
+// Watched names that ONE package declares and others republish VERBATIM through a named
+// cross-package re-export (`export { …, type UseStitchResult, … } from '@stitchapi/react'`).
+// This is not trust: R5 drops a listed republisher from the name's package set only when
+// `verbatimRepublication()` finds that its surface carries the name through such a block from
+// exactly the recorded specifier, with no `as` rename, and from nowhere else — no local
+// declaration, no other source. An entry that does not verify leaves the package counted, so
+// the ≥2-packages finding fires; a listed package that no longer exports the name at all is a
+// stale entry and is itself an R5 finding. One line of rationale per entry:
+//  - UseStitchResult / UseStitchOptions: declared once, in react; react-native names them in
+//    its `useStitch` re-export (#881, no `export *`), and expo names them again from
+//    react-native — a two-hop chain over one declaration.
+const VERBATIM_REPUBLISHED = new Map([
+    [
+        'UseStitchResult',
+        {
+            declaredBy: 'react',
+            republishers: [
+                { dir: 'react-native', from: '@stitchapi/react' },
+                { dir: 'expo', from: '@stitchapi/react-native' },
+            ],
+        },
+    ],
+    [
+        'UseStitchOptions',
+        {
+            declaredBy: 'react',
+            republishers: [
+                { dir: 'react-native', from: '@stitchapi/react' },
+                { dir: 'expo', from: '@stitchapi/react-native' },
+            ],
+        },
+    ],
+]);
+
+// 'verbatim' — every way the package exports `id` is a non-renamed named re-export from `from`;
+// 'absent' — the package does not export `id` (or is not published); 'other' — anything else.
+function verbatimRepublication(provenance, from) {
+    if (!provenance?.length) return 'absent';
+    return provenance.every(
+        (p) => p.kind === 'block' && p.from === from && p.verbatim,
+    )
+        ? 'verbatim'
+        : 'other';
+}
 
 // P24 — a shared leading-word prefix across ≥2 flat members of one exported interface is an
 // envelope candidate. Two carve-outs are STRUCTURAL (excluded before grouping, never guessed at
@@ -1507,6 +1572,7 @@ function collect() {
 
     const packages = publishedPackages();
     const exportsByName = new Map(); // identifier -> Set(dir)
+    const surfaceByDir = new Map(); // dir -> surfaceExports(dir), for VERBATIM_REPUBLISHED
     const seenR6 = new Set(); // declaration sites already reported (see R6)
     const seenR10 = new Set(); // ditto for R10 — a separate set, so neither rule mutes the other
 
@@ -1934,9 +2000,31 @@ function collect() {
             }
         }
 
-        for (const id of surfaceExports(dir)) {
+        const surface = surfaceExports(dir);
+        surfaceByDir.set(dir, surface);
+        for (const id of surface.keys()) {
             if (!exportsByName.has(id)) exportsByName.set(id, new Set());
             exportsByName.get(id).add(dir);
+        }
+    }
+
+    // R5 — a verified verbatim republication is the declaring package's export, not a second
+    // one (VERBATIM_REPUBLISHED); a listed republisher that no longer exports the name is stale.
+    for (const [id, { declaredBy, republishers }] of VERBATIM_REPUBLISHED) {
+        for (const { dir, from } of republishers) {
+            const how = verbatimRepublication(
+                surfaceByDir.get(dir)?.get(id),
+                from,
+            );
+            if (how === 'verbatim') exportsByName.get(id)?.delete(dir);
+            else if (how === 'absent')
+                add(
+                    'R5',
+                    join(PKGS, dir),
+                    id,
+                    `VERBATIM_REPUBLISHED lists ${dir} as republishing ${declaredBy}'s ${id} from '${from}', but ${dir} no longer exports it — drop the stale entry`,
+                    null,
+                );
         }
     }
 

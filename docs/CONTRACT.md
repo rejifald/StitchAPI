@@ -2134,7 +2134,11 @@ reconciliation_.
   `exports` map (all 17 of core's, not just the root barrel) and expands a
   **relative** `export * from` — both fixed 2026-09, see the reconciliation note below;
   a **cross-package** `export *` is deliberately not expanded, since a blanket
-  republication of a sibling cannot introduce a divergent shape; **R6** a consumer-input slot — top-level, nested,
+  republication of a sibling cannot introduce a divergent shape, while a **named**
+  cross-package re-export counts as an export, except where the script's
+  `VERBATIM_REPUBLISHED` table records it (react-native and expo republishing react's
+  `UseStitchResult`/`UseStitchOptions`) and the re-export verifies as verbatim from the
+  recorded source; **R6** a consumer-input slot — top-level, nested,
   or **inherited** — with an all-optional bag in **any arm** of its union, so `{}`
   type-checks (P20); the bag is resolved across files within a package and against
   core's, through `extends` including a non-exported base, and through **one level** of
