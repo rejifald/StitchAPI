@@ -11,6 +11,14 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`throttle: { delegate: true }` now throws `RateLimitError` when an `sse` or `stream` stitch is
+  rate-limited on open.** It used to throw a plain `StitchError`, so `retryAfter` and the
+  response were only reachable on the buffered path, and the `error` event carried no
+  `retryAfter`. Both surfaces now match the buffered call, and the rejection is still terminal
+  (no reconnect). `RateLimitError` subclasses `StitchError`, so existing `instanceof` checks keep working.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.
