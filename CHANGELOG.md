@@ -11,6 +11,24 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING (pre-GA): the MCP server's wire outputs are valid and truthful.**
+  ([#865](https://github.com/rejifald/StitchAPI/issues/865)) Agents key on these, so read them
+  before upgrading:
+    - A `run_stitch` result for `undefined` (a 204) is now an empty `content` array, not
+      `{ type: 'text' }` with no `text` (an invalid `CallToolResult`). A `BigInt` in a result is a
+      decimal string instead of throwing; a string is sent raw and any other value as JSON.
+    - `initialize` echoes `protocolVersion` only for a supported version (`2025-03-26`,
+      `2025-06-18`); any other string now gets `2025-06-18`, where it used to be echoed back.
+    - `list_stitches` reports the method the surface sends (`POST` for GraphQL and LLM stitches, not
+      `GET`) and gains `endpoint` (the URL-scrubbed target, so a `url:` stitch no longer shows only
+      `path: ''`) and `surface`. `describe_stitch`, `stitch diagram` and `stitch init --project`
+      share the method fix: a GraphQL or LLM stitch reads `POST` there too.
+    - `run_stitch` with a non-object `arguments` (`null`, a number, an array, a string) returns an
+      `isError` result and makes no request; it used to run with `{}`.
+    - The MCP docs state three tools and use the `arguments` key of `tools/call`.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.

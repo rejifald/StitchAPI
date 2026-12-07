@@ -41,7 +41,7 @@ reach nothing that `list_stitches` does not list:
 ```json
 {
     "name": "run_stitch",
-    "input": { "name": "getUser", "input": { "params": { "id": 1 } } }
+    "arguments": { "name": "getUser", "input": { "params": { "id": 1 } } }
 }
 ```
 
@@ -49,7 +49,7 @@ reach nothing that `list_stitches` does not list:
 
 `run_stitch` covers **every** registered stitch with one tool — `name` selects
 it, `input` is its `{ params, query, body, headers }` — so the agent's tool list
-stays at two entries (`run_stitch` + `list_stitches`) no matter how many stitches
+stays at three entries (`run_stitch`, `list_stitches` + `describe_stitch`) no matter how many stitches
 you register, keeping its context flat. The auth runs inside the runtime: the
 agent names a [capability](/docs/concepts/capability-not-credential), the server
 holds the `bearer(env('API_TOKEN'))` secret, and the result returns without the

@@ -332,14 +332,14 @@ describe.skipIf(!BUILT)(
         });
 
         test('drives an agent conversation over stdio: initialize → tools/list → list_stitches → run_stitch', async () => {
-            // initialize: the server echoes the client's protocol version and advertises tools.
+            // initialize: the server offers its latest supported protocol version for an unknown one and advertises tools.
             const init = await rpc('initialize', { protocolVersion: 'x' });
             const initResult = init.result as {
                 protocolVersion: string;
                 capabilities: { tools?: unknown };
                 serverInfo: { name: string };
             };
-            expect(initResult.protocolVersion).toBe('x');
+            expect(initResult.protocolVersion).toBe('2025-06-18'); // unknown → latest supported
             expect(initResult.capabilities.tools).toBeDefined();
             expect(initResult.serverInfo.name).toBe('stitchapi');
 

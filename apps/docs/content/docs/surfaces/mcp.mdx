@@ -20,12 +20,13 @@ stitch mcp --module ./stitches.ts
 ```
 
 The agent then calls one tool — `run_stitch` — passing the stitch name and its
-input. The tool call looks like this:
+input. The tool call looks like this (the JSON-RPC `tools/call` params: the tool's
+name, and its `arguments`):
 
 ```json
 {
     "name": "run_stitch",
-    "input": {
+    "arguments": {
         "name": "getUser",
         "input": { "params": { "id": "42" }, "query": { "expand": "owner" } }
     }
@@ -48,10 +49,33 @@ one tool — `name` selects the stitch, `input` is its `{ params, query, body,
 headers }` object. This is code-mode: one tool, not one tool per path.
 
 `list_stitches` is the discovery tool. It takes no arguments and returns each
-stitch's `name`, `method`, and `path`, so the agent knows what to pass to
-`run_stitch`. The `path` is the route template: a literal query written into it
+stitch's `name`, `surface` (the surface id), `method` (the method the surface
+actually sends: `POST` for GraphQL and LLM stitches), `endpoint` (the target,
+URL-scrubbed and cut at any literal query), and `path`, so the agent knows what
+to pass to `run_stitch`. The `path` is the route template: a literal query written into it
 (`/v1/{id}?sig=…`) is the operator's pinned default, and can be a credential, so
 it is cut. A `{?limit}` template operator is part of the template and stays.
+
+`run_stitch`'s `arguments` must be an object (`{ name, input? }`). `null`, a
+number, an array, or a string is an `isError` result naming that shape, and no
+request is made.
+
+### How a result is encoded
+
+The result is one `text` content item, encoded by a fixed rule:
+
+- A **string** is sent raw.
+- **Any other value** is sent as JSON (`123` and the string `"123"` stay
+  distinguishable). A `BigInt` is written as a decimal string rather than
+  failing a call whose side effect already happened.
+- **`undefined`** (a `204`, a void stitch) is an empty `content` array, which is
+  still a valid `CallToolResult`.
+
+### Protocol version
+
+`initialize` echoes the client's `protocolVersion` when the server supports it
+(`2025-03-26`, `2025-06-18`) and answers with its latest supported version
+(`2025-06-18`) otherwise, as the MCP lifecycle rule requires.
 
 ### Which names a call resolves
 
@@ -116,7 +140,7 @@ the stitches the agent may call.
 
 Why one tool beats one-per-path: a tool per registered stitch floods the agent's
 context — every name, description, and input schema is re-sent on each turn. Code
-mode keeps the tool list at two entries however many stitches you register, so
+mode keeps the tool list at three entries however many stitches you register, so
 the agent spends its context on the task, not on a tool catalog. The full design
 of the tool lives in the agents section; see
 [run_stitch & code mode](/docs/agents/run-stitch-tool).
