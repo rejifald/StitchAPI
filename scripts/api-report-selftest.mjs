@@ -114,6 +114,7 @@ const git = (...args) => {
 };
 const env = { ...process.env, API_REPORT_ROOT: root };
 delete env.CI;
+delete env.API_REPORT_BASE;
 const run = (...args) =>
     spawnSync(process.execPath, [SCRIPT, '--no-build', ...args], {
         cwd: root,

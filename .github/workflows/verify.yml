@@ -265,6 +265,35 @@ jobs:
             - name: Fail if a function is over the size budget
               run: pnpm --filter @stitchapi/docs check:function-size
 
+    verify-api:
+        runs-on: ubuntu-latest
+        # API-report gate (#854): every published entry point has a committed, normalized report
+        # (packages/*/api/*.api.md); this regenerates them from freshly built declarations and fails
+        # on any drift, then fails a stable surface that lost an export, a member or a union
+        # constituent unless the branch declares the break (CONTRIBUTING.md § API reports). Its own
+        # job because it builds all 33 published packages (~3 min) and needs history for the break
+        # check — folding that into verify-compile-test would push it toward its cap.
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  # The break check diffs the reports against the base and reads the branch's
+                  # commit messages for a `type!:`, so it needs the history, not a single commit.
+                  fetch-depth: 0
+            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+              with:
+                  node-version-file: .nvmrc
+                  cache: pnpm
+            # Repeated per job — see the `verify-static` job for why this is a lockfile-integrity
+            # gate, not just dependency setup.
+            - run: pnpm install --frozen-lockfile
+            # The base the break check compares against: the PR merge commit's first parent (the
+            # base branch as GitHub merged it), the merge group's base, or the push's previous tip.
+            - run: pnpm api:check
+              env:
+                  API_REPORT_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || github.event.before }}
+
     verify:
         # This job's ONLY purpose is to keep the required-check name `verify`
         # alive for branch protection on `main`. Branch protection requires a
@@ -289,7 +318,7 @@ jobs:
         # cap 10 → 20 as a stopgap and said splitting the job was the real
         # fix. This is that split: the three jobs above now run in parallel,
         # so wall time is max(job) instead of sum(steps).
-        needs: [verify-static, verify-compile-test, verify-docs]
+        needs: [verify-static, verify-compile-test, verify-docs, verify-api]
         # Default `needs` semantics SKIP this job when a dependency fails, and
         # a skipped job is not this required check honestly reporting failure.
         # `always()` makes the job run regardless of its dependencies' outcome,
@@ -313,7 +342,7 @@ jobs:
             - name: Fail if any split verify job failed or was cancelled
               if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
               run: |
-                  echo "::error::one or more of verify-static/verify-compile-test/verify-docs did not succeed"
+                  echo "::error::one or more of verify-static/verify-compile-test/verify-docs/verify-api did not succeed"
                   exit 1
 
     # Bundle-size budget gate (packages/core/scripts/bundle-size.mjs): the core entry

@@ -47,8 +47,9 @@
 // consumer implements is a break the rule does not see (it is an addition), and the report diff is
 // what shows it. That limit is stated in CONTRIBUTING.md, not hidden.
 //
-// Flags: --write | --check (default --check), --no-build, --base <ref> (default: merge-base of HEAD
-// and origin/main). `API_REPORT_ROOT` points the script at another tree (the self-test's fixture).
+// Flags: --write | --check (default --check), --no-build, --base <ref> (or `API_REPORT_BASE`;
+// default: origin/main). The break check compares against the merge-base of HEAD and that ref.
+// `API_REPORT_ROOT` points the script at another tree (the self-test's fixture).
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
     existsSync,
@@ -77,9 +78,12 @@ const GENERATED_BANNER =
 const argv = process.argv.slice(2);
 const mode = argv.includes('--write') ? 'write' : 'check';
 const build = !argv.includes('--no-build');
-const baseArg = argv.includes('--base')
-    ? argv[argv.indexOf('--base') + 1]
-    : undefined;
+// The ref the break check compares against: `--base <ref>`, else `API_REPORT_BASE` (what CI passes:
+// the PR merge commit's first parent, the merge group's base, or the push's previous tip), else the
+// merge-base of HEAD and origin/main.
+const baseArg =
+    (argv.includes('--base') ? argv[argv.indexOf('--base') + 1] : undefined) ??
+    (process.env.API_REPORT_BASE || undefined);
 
 const posix = (p) => p.split(sep).join('/');
 
@@ -681,8 +685,14 @@ function git(args) {
 }
 
 function resolveBase() {
-    if (baseArg)
-        return git(['rev-parse', '--verify', `${baseArg}^{commit}`])?.trim();
+    if (baseArg) {
+        const ref = git([
+            'rev-parse',
+            '--verify',
+            `${baseArg}^{commit}`,
+        ])?.trim();
+        return ref && git(['merge-base', 'HEAD', ref])?.trim();
+    }
     if (!git(['rev-parse', '--verify', 'origin/main^{commit}']))
         return undefined;
     return git(['merge-base', 'HEAD', 'origin/main'])?.trim();
