@@ -48,6 +48,10 @@ updates:
           interval: weekly
           day: monday
       open-pull-requests-limit: 5
+      # A manifest range that already admits the new release is left alone, so a dev-dependency
+      # bump cannot drag a package's `peerDependencies` floor up with it (#855). The lockfile
+      # still moves. `pnpm check:release` fails any floor raised since the last release tag.
+      versioning-strategy: increase-if-necessary
       groups:
           # Minor/patch batched by dependency type. Majors are deliberately excluded from
           # both groups so each one arrives as its own PR — a major here means a real

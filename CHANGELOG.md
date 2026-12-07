@@ -11,6 +11,22 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Added
+
+- **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
+  commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
+increase-if-necessary`, so it leaves a range that already admits the new release alone.
+
+### Changed
+
+- **Peer floors raised by Dependabot dev-dependency bumps are restored.** ([#855](https://github.com/rejifald/StitchAPI/issues/855))
+  The dev-dependency group had rewritten `peerDependencies` along with the dev ranges, locking out
+  consumers on older upstreams. Back to the `1.0.0-rc.7` floors: `@stitchapi/elysia` `elysia`
+  `^1.0.0`, `@stitchapi/fingerprint-arktype` `arktype` `^2.2.3`, `@stitchapi/fingerprint-valibot`
+  `valibot` `^1.4.2`, `@stitchapi/solid` `solid-js` `^1.9.14`, `@stitchapi/vue` `vue` `^3.5.40`,
+  `@stitchapi/docs-mcp` `@huggingface/transformers` `^4.2.0`. Lowering a floor admits more
+  installs and breaks none.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.

@@ -30,6 +30,11 @@
 //      §4 requires the license to accompany each distribution; npm auto-includes a
 //      top-level LICENSE regardless of the `files` field) and a README.md (so the npm
 //      page is not blank).
+//   9. peer-floor guard — no publishable package's `peerDependencies` floor (the lowest
+//      version a range admits) is higher than at the last release tag, unless a `type!:`
+//      commit since the tag names that peer or the package. A raised floor locks out every
+//      consumer on an older upstream: a breaking change, which Dependabot made silently
+//      inside dev-dependency bumps (#855). In-repo siblings are skipped (check 2 owns them).
 //
 // Flags:
 //   --changelog            require a CHANGELOG.md entry (publish-time)
@@ -38,7 +43,7 @@
 //   --print-tag            print the dist-tag derived from the version, then exit 0
 //
 // Exit code is 1 if any check fails; warnings never fail the run.
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -381,6 +386,75 @@ if (canonical) {
         pass(
             `README install-channel: ${installChecks} first-party install spec(s) target "${expectedTag}"`,
         );
+    }
+}
+
+// 9. peer-floor guard ----------------------------------------------------------
+// Compares every publishable package's peerDependencies with the same manifest at the last
+// release tag. Lowering or widening is fine; raising the lowest admitted version is a break.
+// No git history (a published tarball) or no tag: a no-op, like the breaking-commit scan.
+function lowestVersion(range) {
+    try {
+        return semver.minVersion(range);
+    } catch {
+        return null; // `workspace:*`, `latest`, URLs: no comparable floor
+    }
+}
+
+function peerFloorsRaised(tag, breaking) {
+    const raised = [];
+    for (const { path, json } of pkgs) {
+        const rel = path.replace(ROOT + '/', '');
+        let old;
+        try {
+            old = JSON.parse(
+                execFileSync('git', ['show', `${tag}:${rel}`], {
+                    cwd: ROOT,
+                    encoding: 'utf8',
+                    stdio: ['ignore', 'pipe', 'ignore'],
+                }),
+            );
+        } catch {
+            continue; // package is new since the tag
+        }
+        for (const [dep, range] of Object.entries(
+            json.peerDependencies ?? {},
+        )) {
+            const before = old.peerDependencies?.[dep];
+            if (before === undefined || before === range) continue;
+            if (versions.has(dep)) continue; // in-repo sibling: check 2
+            const from = lowestVersion(before);
+            const to = lowestVersion(range);
+            if (!from || !to || !semver.gt(to, from)) continue;
+            const waived = breaking.some(
+                (s) => s.includes(dep) || s.includes(json.name),
+            );
+            raised.push({ name: json.name, dep, before, range, waived });
+        }
+    }
+    return raised;
+}
+
+{
+    const { since, subjects } = breakingSubjects();
+    if (since) {
+        const raised = peerFloorsRaised(since, subjects);
+        const unwaived = raised.filter((r) => !r.waived);
+        for (const r of unwaived) {
+            fail(
+                `${r.name}: peerDependencies "${r.dep}" floor raised "${r.before}" -> "${r.range}" since ${since}. ` +
+                    `A higher floor excludes consumers on older ${r.dep}: restore the old floor, or mark the change ` +
+                    `breaking (a \`type!:\` commit naming \`${r.dep}\`).`,
+            );
+        }
+        if (unwaived.length === 0) {
+            pass(
+                `peer floors: none raised since ${since}` +
+                    (raised.length
+                        ? ` without a breaking commit (${raised.length} waived)`
+                        : ''),
+            );
+        }
     }
 }
 
