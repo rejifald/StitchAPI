@@ -1,0 +1,16 @@
+{
+  "ms": {
+    "url": "https://api.example.test/a",
+    "timeout": {
+      "total": 5000
+    },
+    "kind": "http"
+  },
+  "text": {
+    "url": "https://api.example.test/a",
+    "timeout": {
+      "total": "5s"
+    },
+    "kind": "http"
+  }
+}

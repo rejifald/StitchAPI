@@ -63,3 +63,7 @@ yakir.lock
 # `pnpm api:check`. They keep the declaration emit's own layout — one member per line — so a
 # report diff reads as a shape diff; prettier re-wrapping them would make every regeneration dirty.
 packages/*/api/*.api.md
+
+# Golden files (#854) are byte-for-byte fixtures compared by `toMatchFileSnapshot`; their bytes
+# are the contract, so a formatter must never touch them.
+**/test/__golden__/

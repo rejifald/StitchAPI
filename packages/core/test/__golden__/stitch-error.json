@@ -1,0 +1,21 @@
+{
+  "stitchError": {
+    "name": "StitchError",
+    "message": "HTTP 404 from https://api.example.test/users/7?token=REDACTED",
+    "status": 404,
+    "attempts": 2,
+    "url": "https://api.example.test/users/7?token=REDACTED"
+  },
+  "transport": {
+    "name": "StitchError",
+    "message": "fetch failed",
+    "attempts": 1
+  },
+  "rateLimit": {
+    "name": "RateLimitError",
+    "message": "rate limited (HTTP 429)",
+    "status": 429,
+    "attempts": 3,
+    "retryAfter": 1500
+  }
+}

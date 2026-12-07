@@ -1,0 +1,24 @@
+{
+  "name": "getUser",
+  "baseUrl": "https://api.example.test",
+  "path": "/users/{id}?sig=REDACTED",
+  "method": "GET",
+  "headers": {
+    "accept": "application/json",
+    "authorization": "[REDACTED]"
+  },
+  "timeout": {
+    "total": "5s"
+  },
+  "retry": {
+    "attempts": 3
+  },
+  "throttle": {
+    "rate": "10/s"
+  },
+  "cache": {
+    "ttl": "1m"
+  },
+  "pick": "data",
+  "kind": "http"
+}

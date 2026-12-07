@@ -1,0 +1,45 @@
+{
+  "ok": {
+    "data": {
+      "id": 7,
+      "name": "Ada"
+    },
+    "findings": [],
+    "status": 200,
+    "error": null,
+    "source": "live",
+    "attempts": 1,
+    "timing": {
+      "elapsed": 0
+    },
+    "config": {
+      "name": "getUser",
+      "url": "https://api.example.test/users/7",
+      "pick": "data",
+      "kind": "http"
+    },
+    "cache": "disabled"
+  },
+  "failed": {
+    "data": null,
+    "findings": [],
+    "status": 404,
+    "error": {
+      "name": "StitchError",
+      "message": "HTTP 404",
+      "status": 404,
+      "attempts": 1
+    },
+    "source": "live",
+    "attempts": 1,
+    "timing": {
+      "elapsed": 0
+    },
+    "config": {
+      "name": "getMissing",
+      "url": "https://api.example.test/users/0",
+      "kind": "http"
+    },
+    "cache": "disabled"
+  }
+}

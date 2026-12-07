@@ -1,0 +1,8 @@
+{"name":"getUser","type":"start","method":"GET","url":"https://api.example.test/users/7?token=REDACTED&page=2","input":{"params":{"id":7},"query":{"page":2,"api_key":"[REDACTED]"},"headers":{"authorization":"[REDACTED]","accept":"application/json"},"body":{"password":"[REDACTED]","note":"kept"}},"surface":"http","transport":"http","template":"/users/{id}","at":1000,"spanId":"00f067aa0ba902b7","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}
+{"name":"getUser","type":"progress","phase":"retry","attempt":2,"detail":"HTTP 503","waited":200,"status":503,"errorType":"503","spanId":"b7ad6b7169203331","parentSpanId":"00f067aa0ba902b7","at":1200}
+{"name":"getUser","type":"info","topic":"throttle.per-process","detail":"rate: the store has no reserve or increment","at":1201}
+{"name":"getUser","type":"drift","finding":{"level":"warn","path":"data.email","change":"invalid","detail":"expected string","sample":"undefined"},"at":1300}
+{"name":"getUser","type":"delta","chunk":{"text":"hel"},"at":1301}
+{"name":"getUser","type":"result","data":{"id":7,"access_token":"[REDACTED]"},"status":200,"attempts":2,"at":1400}
+{"name":"RateLimitError","type":"error","message":"HTTP 429","errorType":"429","status":429,"retryAfter":1500,"attempts":3,"at":1500}
+{"name":"getUser","type":"done","ok":false,"elapsed":500,"attempts":3,"at":1500}

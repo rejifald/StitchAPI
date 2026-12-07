@@ -1,0 +1,78 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "tools": [
+      {
+        "name": "run_stitch",
+        "description": "Run a named stitch and return its validated result. Code-mode: this one tool covers every registered endpoint — pass { name, input } where input is { params?, query?, body? } (and headers? only for a stitch that declares a headers schema). Use list_stitches to discover names and describe_stitch to learn a stitch's shape, schema, and diagram before running it.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The stitch to run."
+            },
+            "input": {
+              "type": "object",
+              "description": "The stitch input object.",
+              "properties": {
+                "params": {
+                  "type": "object"
+                },
+                "query": {
+                  "type": "object"
+                },
+                "body": {},
+                "headers": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "required": [
+            "name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "list_stitches",
+        "description": "List the stitches this server exposes (name, method, path) so you know what to pass to run_stitch.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "describe_stitch",
+        "description": "Describe a named stitch's shape WITHOUT running it: its endpoint, surface, per-slot input presence, output (validated/pick), auth scheme (never the credential), the configured policies (retry/throttle/cache/timeout), the request pipeline in engine order, and a Mermaid flowchart. Call this to learn a stitch before run_stitch.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The stitch to describe."
+            }
+          },
+          "required": [
+            "name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "openWorldHint": false
+        }
+      }
+    ]
+  }
+}
