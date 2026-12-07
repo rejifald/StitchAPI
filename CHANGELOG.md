@@ -11,6 +11,17 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Added
+
+- **The API contract states that a union core emits may gain members in a minor release.**
+  ([#840](https://github.com/rejifald/StitchAPI/issues/840)) New rule P27 in `docs/CONTRACT.md`:
+  `StitchEvent`'s `type`, `ProgressPhase`, `DriftChange`, `CacheOutcome`, `Inspection.source`,
+  `SecurityScheme`, `AuthFailureResult.category` and the `StitchError` subclasses are
+  open for extension, consumers handle an unknown value in a `default` branch, and removing or
+  renaming a member is still breaking. Config inputs stay closed. The Stability page gains an
+  "Adding union members" section, and each of those unions carries the line in its JSDoc. No union
+  member changes.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.
