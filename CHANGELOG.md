@@ -11,6 +11,15 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
+  `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
+  stitch's `__config` always carries its surface id: `'http'` for a plain stitch. The type is now
+  `kind: string`, so `__config.kind ?? 'http'` is no longer needed. `stubStitch` (`stitchapi/testing`)
+  sets `kind: 'http'` on its `__config` too, matching a real stitch. Code that builds a
+  `RedactedStitchConfig` by hand must add `kind`.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.

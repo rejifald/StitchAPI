@@ -1177,8 +1177,9 @@ Holding two of the three leaves a surface experimental in one place and promised
   `0.x` line and not a prerelease tag — and MAY change shape or behaviour in a **minor**
   release. Every such change is listed in `CHANGELOG.md` with a one-line migration. The
   surface is **exempt from [P19](#p19--the-alias-obligation-is-scoped-to-the-ga-channel)'s
-  deprecation obligation** (no `@deprecated` alias is owed) and will be exempt from the
-  API-report break check (#854). **Every other rule in this contract still applies to it**:
+  deprecation obligation** (no `@deprecated` alias is owed) and is exempt from the
+  API-report break check (`pnpm api:check`, CONTRIBUTING.md § API reports): its report still
+  changes with it, but a loss there needs no `!:`. **Every other rule in this contract still applies to it**:
   naming (P1–P4, P24), typing, shorthands and envelopes bind an experimental surface exactly as
   they bind a stable one, and the ratchet in [§7](#7-enforcement) gates it identically. The
   tier relaxes how a change ships, never what the surface may look like.

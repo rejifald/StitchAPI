@@ -169,6 +169,58 @@ Exercise the behaviour through the public API rather than reaching into
 internals: a test that pins an implementation detail blocks the next refactor
 without protecting a user.
 
+## API reports
+
+Every published entry point has a committed report of its public types: every key of every
+publishable package's `exports` map, written to `packages/<dir>/api/<entry>.api.md` (`index` for
+`.`, the subpath otherwise). The script that writes them, [`scripts/api-report.mjs`](scripts/api-report.mjs),
+reads the built `.d.mts` and keeps each export's declaration plus every unexported declaration the
+exports reach. It drops comments except a `@deprecated` or `@experimental` marker, and keeps the
+declaration emit's own layout, so a report diff reads as a shape diff.
+
+```sh
+pnpm api:report   # rebuild what is stale, rewrite every report
+pnpm api:check    # what CI (verify-api) and pre-push run
+```
+
+**When a report changes.** Any change to a published type changes a report, and `api:check` fails
+until the new report is committed. Run `pnpm api:report`, read the diff, and commit it with the
+change. The diff is what the reviewer reads to judge compatibility.
+
+**When a `!:` is required.** A change that breaks a consumer needs a `type!:` commit subject (or a
+`BREAKING CHANGE:` footer) **and** a `**BREAKING CHANGE**` entry under `[Unreleased]` in
+`CHANGELOG.md`. A break is:
+
+- removing an export, or a member a consumer reads or implements (`StitchStore`, `Adapter`,
+  `TraceSink`, `AuthStrategy`, `Surface`, `SchemaFingerprinter` and the like);
+- narrowing what a consumer may pass in: a union member, a parameter type or an optional member
+  that becomes required;
+- widening what a consumer reads back: a new union member in a return, field or event type;
+- adding a required member to an interface a consumer implements.
+
+`api:check` enforces the first two kinds. It compares each stable report with the one at the
+merge-base. When a report has lost an export, a member, a union constituent or part of a declaration,
+the branch must carry both markers above. The last two kinds are additions, so the check cannot see
+them; the report diff is the review signal for those. A loss that is not a break (an input union
+widened, a member re-typed to something wider, an output field that is now always present) is
+declared instead with a commit trailer, which the check prints and the reviewer reads:
+
+```text
+API-Compatible: <why no consumer breaks>
+```
+
+**Experimental surfaces are exempt.** A report for a surface in the
+[P26 member table](docs/CONTRACT.md#p26--an-experimental-tier-sits-outside-the-freeze) says
+`Stability: **experimental**`. A declaration tagged `@experimental` is exempt too. Such a change
+still updates the report, and still needs its one-line CHANGELOG migration under P26.
+
+**Serialized outputs** a consumer parses as text have byte-exact goldens under `test/__golden__/`:
+the `__config` JSON, `StitchError` and `RunReport` JSON, the JSONL trace record, the OTLP/JSON body,
+the MCP `tools/list` and `describe_stitch` payloads (core), and the SSE output of each HTTP host
+(elysia, express, fastify, hono, nest, next). Update one with
+`pnpm --filter <pkg> exec vitest run <spec> -u` and treat its diff like a report diff: a removed or
+renamed field needs the same `!:` and CHANGELOG entry.
+
 ## Opening a pull request
 
 - **Target `main`.** It's the default branch and the base every worktree branches
