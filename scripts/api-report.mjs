@@ -193,10 +193,17 @@ function buildStale(packages) {
         `api-report: building ${stale.length} package(s) with stale or missing declarations…`,
     );
     const filters = stale.flatMap((p) => ['--filter', p.name]);
-    execFileSync('pnpm', [...filters, 'build'], {
-        cwd: ROOT,
-        stdio: ['ignore', 'ignore', 'inherit'],
-    });
+    try {
+        execFileSync('pnpm', [...filters, 'build'], {
+            cwd: ROOT,
+            stdio: ['ignore', 'ignore', 'inherit'],
+        });
+    } catch {
+        console.error(
+            `✗ api-report: \`pnpm ${filters.join(' ')} build\` failed (its errors are above); no report can be checked against a build that does not compile.`,
+        );
+        process.exit(1);
+    }
 }
 
 // ─── rendering ─────────────────────────────────────────────────────────────────────────────────
@@ -711,11 +718,9 @@ function breakCheck(packages) {
         console.log(`${msg} — break check skipped.`);
         return true;
     }
-    const head = git(['rev-parse', 'HEAD'])?.trim();
-    if (head === base) {
-        console.log('api-report: HEAD is the base — no break check.');
-        return true;
-    }
+    // No early exit when HEAD is the base (a checkout of the default branch itself): the working
+    // tree's reports are still compared with the committed ones, which is a no-op on a clean tree and
+    // catches an uncommitted loss before it is committed.
     const baseFiles = (
         git(['ls-tree', '-r', '--name-only', base, '--', 'packages']) ?? ''
     )
