@@ -63,13 +63,13 @@ Snapshots are **identity-stable** between real changes — the store only hands 
 
 ### TanStack Query interop
 
-`@stitchapi/query-core` also owns the one shared implementation behind every framework binding's TanStack adapter — the key format cannot drift between frameworks:
+`@stitchapi/query-core` also owns the one shared implementation behind every framework binding's TanStack adapter — the key format cannot drift between frameworks (`@stitchapi/swr` forks it and is pinned to it by a shared fixture table):
 
 ```ts
 import { stitchKey, stitchQueryOptions } from '@stitchapi/query-core';
 import type { StitchQueryOptions } from '@stitchapi/query-core';
 
-// [name, sanitised input] — signal/onProgress dropped, secret header values redacted
+// [name, sanitised input] — signal/onProgress dropped, secret values replaced by a digest
 const key = stitchKey.of(getUser, { params: { id: '1' } });
 
 // A TanStack-compatible `{ queryKey, queryFn }` POJO — no @tanstack/* dependency
@@ -78,7 +78,8 @@ const options = stitchQueryOptions(getUser, { params: { id: '1' } });
 
 - **`stitchQueryOptions(stitch, input)`** returns a `StitchQueryOptions<T>` (`{ queryKey, queryFn }` — TanStack's own field names, kept verbatim as a standards-interop carve-out). Pass it straight to `useQuery` / `createQuery` / `injectQuery`.
 - **`stitchKey.of(stitch, input)`** builds the canonical cache key: a stable stitch name plus a sanitised input.
-- **`stitchKey.name(stitch)`** and **`stitchKey.input(input)`** expose the two key segments for bindings that compose keys themselves. `stitchKey.input` never puts the raw input in a key: it drops runtime-only `signal`/`onProgress` and redacts the values of secret-bearing headers (`authorization`, `cookie`, `*-token`, `*-api-key`, plus core's `secrets.has` names — including anything widened via `secrets.register`).
+- **`stitchKey.name(stitch)`** and **`stitchKey.input(input)`** expose the two key segments for bindings that compose keys themselves. The name is the stitch's `name`, else its surface kind (unless `http`), method (unless `GET`), endpoint and a `doc:<digest>` of a GraphQL document, so two different nameless stitches never share a key. `stitchKey.input` never puts a secret in a key: it drops runtime-only `signal`/`onProgress` and replaces the value of every secret-named field, at any depth (`authorization`, `cookie`, `*-key`, `*session*`, plus core's `secrets.has` names — including anything widened via `secrets.register`), with `[redacted:<digest>]`, a 64-bit digest that tells two tokens apart without showing either. A `bigint` is tagged `{ $bigint: '…' }`; a circular input throws.
+- The digest is deterministic, so it cannot protect a low-entropy secret (a PIN, a short password) from anyone who can read the cache and guess. See the [TanStack Query guide](https://stitchapi.dev/docs/integrations/tanstack-query#derived-keys-stitchkey).
 
 ## Example
 

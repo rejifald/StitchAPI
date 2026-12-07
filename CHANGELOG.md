@@ -11,6 +11,55 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING CHANGE (`@stitchapi/query-core`, `@stitchapi/swr` and every binding that re-exports
+  `stitchKey`): the query-key format changes, once, before it freezes at 1.0.**
+  ([#880](https://github.com/rejifald/StitchAPI/issues/880)) Query keys are persisted by cache
+  providers (`persistQueryClient`, SWR cache providers), so every persisted entry misses once
+  after the upgrade and refills; a hand-written key passed to `invalidateQueries` or `mutate` must
+  be rebuilt with `stitchKey.of` / `stitchKey.name` / `swrKey`. The key is still
+  `[name, input]`. What changed:
+    - **The name of a nameless stitch describes its request.** It was `path ?? url`, so two
+      nameless stitches differing only by `baseUrl`, `method` or GraphQL `document` shared one
+      cache entry. It is now the surface kind (left out for `http`), the method (left out for
+      `GET`), the endpoint (`url`, else `baseUrl` joined to `path`) and `doc:<digest>` for a
+      GraphQL document: `POST https://api.example.com/users`,
+      `graphql https://api.example.com/graphql doc:…`. When core scrubbed a literal secret out of
+      the endpoint (#892), `[redacted:<digest>]` of the real endpoint is appended, so stitches
+      differing only by that secret differ too. A stitch with a `name` keys by its name, as
+      before.
+    - **A redacted value is `[redacted:<digest>]`, not the constant `[redacted]`.** The digest is
+      a 64-bit non-cryptographic hash of the value, so two different tokens give two different
+      keys without either appearing in one. It is deterministic and unsalted, so it does not
+      protect a low-entropy secret (a PIN, a short password) from someone who can read the cache
+      and test guesses.
+    - **Redaction reaches every depth of the input** — `headers`, `query`, `params`, `body` and
+      `variables` — by the same rule as before (the header denylist, a name ending in `-key` or
+      containing `session`, and `secrets.has`).
+    - **A `bigint` is written as `{ $bigint: '<digits>' }`**, so the key survives
+      `JSON.stringify`; a circular input throws a `TypeError` naming the path of the cycle.
+
+### Fixed
+
+- **`@stitchapi/react` and `@stitchapi/vue` refetch when an `Authorization` header changes, and a
+  `bigint` input no longer refetches on every render.**
+  ([#880](https://github.com/rejifald/StitchAPI/issues/880)) The hooks detected input changes with
+  the redacted query key, so a new token looked like the old one and the call was not re-run; a
+  `bigint` made `JSON.stringify` throw, and the fallback was a random key that re-ran the call on
+  every render. Each binding now keeps a private change key that holds the raw input in memory
+  only — it is not returned, logged, exported or put in a query key — and serialises a `bigint`,
+  a function and a cycle deterministically.
+
+### Security
+
+- **A secret nested in a query input no longer reaches the query key.**
+  ([#880](https://github.com/rejifald/StitchAPI/issues/880)) `stitchKey` and `swrKey` redacted
+  header values only, so `query: { access_token }`, `params: { apiKey }` or a `password` inside
+  `body` was written in clear into keys that cache providers persist and devtools display —
+  although the docs said registered secret names were redacted from keys. Every secret-named
+  field is now replaced at any depth.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.
