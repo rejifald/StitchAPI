@@ -2051,11 +2051,14 @@ export class StitchError extends Error {
      * The parsed response body of the failing response (an API's `{ error: "..." }` payload),
      * when the failure came from an HTTP response; `undefined` for transport/internal errors. Only
      * populated on the awaited / `.safe()` path — it is carried over the non-enumerable error
-     * channel and so never serialises into a trace sink. It is UNREDACTED upstream data, so
-     * {@link StitchError.toJSON} leaves it out: read `err.body` deliberately, never via
-     * `JSON.stringify(err)`.
+     * channel and so never serialises into a trace sink. It is UNREDACTED upstream data, so it is a
+     * NON-enumerable property (readable as `err.body`, invisible to `Object.keys`, spread and
+     * structural serializers such as pino's `err`) and {@link StitchError.toJSON} leaves it out:
+     * read `err.body` deliberately.
      */
-    readonly body?: unknown;
+    // `declare`: a real field would be emitted as an own enumerable `body = undefined` before the
+    // constructor's `defineProperty` runs, and `defineProperty` keeps an existing slot enumerable.
+    declare readonly body?: unknown;
     /**
      * The final request URL (after redirects) of the failing response, when the transport exposes
      * it. The live value, unscrubbed — {@link StitchError.toJSON} emits it with userinfo and secret
@@ -2080,7 +2083,10 @@ export class StitchError extends Error {
         Object.defineProperty(this, STITCH_ERROR, { value: true });
         this.status = opts.status;
         this.attempts = opts.attempts ?? 0;
-        if (opts.body !== undefined) this.body = opts.body;
+        // Non-enumerable (still readable): a serializer that copies own enumerable keys (pino's
+        // `err`, a spread) must not carry the unredacted upstream body.
+        if (opts.body !== undefined)
+            Object.defineProperty(this, 'body', { value: opts.body });
         if (opts.url !== undefined) this.url = opts.url;
     }
 

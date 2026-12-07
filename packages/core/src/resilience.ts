@@ -295,7 +295,8 @@ export class RateLimitError extends StitchError {
      * `useDefineForClassFields` a real field here would clobber it with `undefined`.
      */
     declare readonly status: number;
-    readonly response: AdapterResult;
+    /** The raw response. Non-enumerable (readable, but never copied by a key-enumerating serializer). */
+    declare readonly response: AdapterResult;
     constructor(opts: {
         status: number;
         retryAfter?: number | undefined;
@@ -315,7 +316,7 @@ export class RateLimitError extends StitchError {
         });
         this.name = 'RateLimitError';
         this.retryAfter = opts.retryAfter;
-        this.response = opts.response;
+        Object.defineProperty(this, 'response', { value: opts.response });
     }
 
     /**

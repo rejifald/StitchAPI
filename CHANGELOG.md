@@ -11,6 +11,17 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking, pre-GA: `StitchError.body` and `RateLimitError.response` are now non-enumerable.**
+  ([#893](https://github.com/rejifald/StitchAPI/issues/893)) Both stay readable as `err.body` and
+  `err.response`, but `Object.keys`, `for…in`, spread, `Object.assign` and structural serializers no
+  longer see them. pino's standard `err` serializer used to write the unredacted upstream body
+  (tokens, customer records) into the log line, bypassing `toJSON`. Code that copied an error's keys
+  to read `body` must read `err.body` directly. `@stitchapi/rtk-query`'s serialized error no longer
+  carries `body` and now emits the scrubbed `url` and `message` from `toJSON`; `StitchQueryFnError`
+  drops its `body` field.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.
