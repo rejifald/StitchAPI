@@ -1255,6 +1255,31 @@ rule that cannot be baselined: P26 has no exceptions to record. The banner, the 
 pages that teach a member, and the CLI clause are review obligations: R12 reads declarations and
 imports, not prose or flags.
 
+### P28 · A fingerprint token's tag is pinned by a golden test
+
+A fingerprint token is a **cache key** ([ADR 0004](adr/0004-standard-schema-fingerprint-for-cache-invalidation.md)):
+the response cache keeps serving an entry for as long as the token is unchanged. Each vendor
+fingerprint package (`@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect`,
+`-typebox`) hashes a hand-written format tag (`zfp1`, `afp1`, `vfp1`, `efp1`, `tbfp1`) into
+every token. A walker change that alters which schemas separate, without a new tag, leaves
+entries cached under the old collision in place.
+
+- **MUST** bump a walker's `fpN` tag in the same change that alters any token it produces. That
+  is a soundness change in the broad sense: a collision closed, a distinction added or merged,
+  a descriptor reordered, a constraint newly folded or dropped.
+- **MUST** pin it. Each fingerprint package holds a golden fixture (`test/golden.json`, read by
+  `test/golden.spec.ts`) mapping representative schemas to their exact tokens, including at
+  least one pair that must stay distinct. The tag is hashed into every token, so a change to
+  the walker **or** to the tag fails that package's tests until the golden file is regenerated
+  (`UPDATE_GOLDEN=1 pnpm --filter <package> test`).
+- **Regenerating the golden file is the act of acknowledging the bump.** A reviewer reading a
+  `golden.json` diff without a tag change in `src/index.ts` is looking at a missing bump.
+- Does **not** apply to `SchemaFingerprinter.range` (the peer range, #848) or to which schema
+  libraries a package can dispatch to.
+
+_Why:_ the failure is silent. Nothing breaks when a walker is fixed: a cache simply keeps
+returning data validated against the schema as it used to be, until its entry expires.
+
 ---
 
 ## 6. Migration record (2026-07-08 hard-break sweep)
