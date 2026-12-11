@@ -237,15 +237,29 @@ jobs:
             # pnpm by absolute path: the scope's command is looked up on sudo's PATH,
             # not the runner's. --uid/--gid run the build as the runner user, so it
             # writes nothing root-owned into the workspace.
+            #
+            # Every variable the build reads goes through an explicit --setenv, never
+            # through sudo. sudo resets the environment, and `sudo --preserve-env`
+            # (keep all of it) only worked on ubuntu-24.04's classic sudo: the
+            # ubuntu-26.04 image that `ubuntu-latest` serves from 2026-11-16 ships
+            # sudo-rs, which prints "preserving the entire environment is not
+            # supported, '--preserve-env' is ignored" and drops it. BUILD_SEARCH_INDEX
+            # then never reached the build, the search index was skipped, and the
+            # function-size gate below failed every run on that image. The same
+            # drop lost GITHUB_STEP_SUMMARY, so check-build-memory's summary vanished
+            # without a word.
             - name: Build the docs in Vercel's build envelope (2 CPUs, 8 GB, no swap)
               env:
                   BUILD_SEARCH_INDEX: '1'
                   VENDORED_EMBED_MODEL: '1'
               run: >-
-                  sudo --preserve-env systemd-run --scope --quiet --collect
+                  sudo systemd-run --scope --quiet --collect
                   --property=MemoryMax=8G --property=MemorySwapMax=0
                   --property=CPUQuota=200% --property=AllowedCPUs=0-1
                   --uid="$(id -u)" --gid="$(id -g)" --setenv=PATH="$PATH"
+                  --setenv=BUILD_SEARCH_INDEX="$BUILD_SEARCH_INDEX"
+                  --setenv=VENDORED_EMBED_MODEL="$VENDORED_EMBED_MODEL"
+                  --setenv=GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY"
                   "$(command -v pnpm)" --filter @stitchapi/docs check:build-memory
             # Function-trace gate (#829): the build above compiles but never packages
             # functions, so it went green while Vercel's deploy failed at "Deploying
