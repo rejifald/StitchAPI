@@ -105,14 +105,15 @@ OTLP.
    names you enumerate; a renamed key and an address in free text are unreachable by
    construction. There is no stitch-level or process-level default — ADR 0018's `defaultInspect`
    was never implemented.
-3. **`err.body` still holds the whole record; only `JSON.stringify` leaves it out.**
-   `StitchError.toJSON()` emits `{ name, message, status, attempts, url }` (since
-   [#873](https://github.com/rejifald/StitchAPI/issues/873)), so `JSON.stringify(err)` and a logger
-   that serializes through it are clean. `body` is still an own enumerable property, so a
-   serializer that copies the error's fields itself — pino's `err` serializer does — still writes
-   it: under pino, **`logger.error({ err })` is the leak.** The same shape repeats on success:
-   ADR 0016's non-enumerability protects `.inspect().raw` and nothing else, because
-   `.inspect().data` holds the same record enumerably.
+3. **`err.body` holds the whole record, and only a deliberate read finds it.** `body` and
+   `RateLimitError.response` are non-enumerable (since
+   [#893](https://github.com/rejifald/StitchAPI/issues/893)), and `StitchError.toJSON()` emits
+   `{ name, message, status, attempts, url }` (since
+   [#873](https://github.com/rejifald/StitchAPI/issues/873)). So `JSON.stringify(err)`, spread, and
+   a serializer that copies the error's own keys, pino's `err` among them, are clean:
+   `logger.error({ err })` writes no body. The same shape repeats on success: ADR 0016's
+   non-enumerability protects `.inspect().raw` and nothing else, because `.inspect().data` holds
+   the same record enumerably.
 4. **A validation error can carry the value into a log — when the validator's message echoes
    it.** `validationErrors` (`drift.ts:50-56`) copies the validator's own message into `detail`
    verbatim, so what escapes is decided by the message's wording, not by anything in this

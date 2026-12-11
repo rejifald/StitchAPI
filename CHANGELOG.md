@@ -16,6 +16,15 @@ npm release are grouped under the in-development version that introduced them.
 - **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
   commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
 increase-if-necessary`, so it leaves a range that already admits the new release alone.
+- **The API contract states that a union core emits may gain members in a minor release.**
+  ([#840](https://github.com/rejifald/StitchAPI/issues/840)) New rule P27 in `docs/CONTRACT.md`:
+  `StitchEvent`'s `type`, `ProgressPhase`, `DriftChange`, `CacheOutcome`, `Inspection.source`,
+  `SecurityScheme`, `AuthFailureResult.category` and the `StitchError` subclasses are
+  open for extension, consumers handle an unknown value in a `default` branch, and removing or
+  renaming a member is still breaking. Config inputs stay closed. The Stability page gains an
+  "Adding union members" section, and each of those unions carries the line in its JSDoc. No union
+  member changes.
+- **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
 
 ### Changed
 
@@ -26,6 +35,34 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `valibot` `^1.4.2`, `@stitchapi/solid` `solid-js` `^1.9.14`, `@stitchapi/vue` `vue` `^3.5.40`,
   `@stitchapi/docs-mcp` `@huggingface/transformers` `^4.2.0`. Lowering a floor admits more
   installs and breaks none.
+- **Breaking, pre-GA: `StitchError.body` and `RateLimitError.response` are now non-enumerable.**
+  ([#893](https://github.com/rejifald/StitchAPI/issues/893)) Both stay readable as `err.body` and
+  `err.response`, but `Object.keys`, `for…in`, spread, `Object.assign` and structural serializers no
+  longer see them. pino's standard `err` serializer used to write the unredacted upstream body
+  (tokens, customer records) into the log line, bypassing `toJSON`. Code that copied an error's keys
+  to read `body` must read `err.body` directly. `@stitchapi/rtk-query`'s serialized error no longer
+  carries `body` and now emits the scrubbed `url` and `message` from `toJSON`; `StitchQueryFnError`
+  drops its `body` field.
+
+### Fixed
+
+- **Under CommonJS, `stitchapi` and every `stitchapi/*` subpath share one `StitchError` and one
+  `RateLimitError` class.** ([#896](https://github.com/rejifald/StitchAPI/issues/896)) The CJS
+  build did not code-split, so `lib/graphql.js`, `lib/sse.js`, `lib/stream.js`, `lib/llm.js`,
+  `lib/postmessage.js`, `lib/download.js` and `lib/testing.js` each carried their own copy of both
+  classes beside the root's: 8 definitions of each in the CJS output. An error thrown through a
+  subpath failed `e instanceof StitchError` / `e instanceof RateLimitError` against the classes
+  `require('stitchapi')` exports. The CJS build now code-splits like the ESM one, so each class is
+  defined once and `instanceof` holds across the root and every subpath. The CJS output shrinks
+  from 587 KB to 150 KB in all, and `require('stitchapi')` now loads the cache engine and the OTLP
+  exporter lazily, with a `require` on first use, as the ESM build does. The ESM build's tree-shaken
+  size is unchanged. Across two copies of the package in one process (the CJS build beside the ESM
+  one, or two installed versions) `instanceof` still cannot hold: check with `isStitchError`.
+- **`throttle: { delegate: true }` now throws `RateLimitError` when an `sse` or `stream` stitch is
+  rate-limited on open.** It used to throw a plain `StitchError`, so `retryAfter` and the
+  response were only reachable on the buffered path, and the `error` event carried no
+  `retryAfter`. Both surfaces now match the buffered call, and the rejection is still terminal
+  (no reconnect). `RateLimitError` subclasses `StitchError`, so existing `instanceof` checks keep working.
 
 ## [1.0.0-rc.9] — 2026-10-22
 
