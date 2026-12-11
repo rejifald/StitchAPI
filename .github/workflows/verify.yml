@@ -42,6 +42,10 @@ jobs:
         timeout-minutes: 10
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  # check:release's breaking-commit and peer-floor guards read git history
+                  # and release tags; a depth-1 checkout has neither.
+                  fetch-depth: 0
             # Workflow-SCHEMA lint, first because it needs no toolchain and fails in ~2s.
             #
             # Nothing here validated workflow files, and the gap is not academic: this very
@@ -70,8 +74,8 @@ jobs:
                   tar -xzf actionlint.tar.gz actionlint
                   ./actionlint -color
                   rm -f actionlint actionlint.tar.gz
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -132,8 +136,8 @@ jobs:
         timeout-minutes: 15
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -169,8 +173,8 @@ jobs:
         timeout-minutes: 15
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -237,15 +241,29 @@ jobs:
             # pnpm by absolute path: the scope's command is looked up on sudo's PATH,
             # not the runner's. --uid/--gid run the build as the runner user, so it
             # writes nothing root-owned into the workspace.
+            #
+            # Every variable the build reads goes through an explicit --setenv, never
+            # through sudo. sudo resets the environment, and `sudo --preserve-env`
+            # (keep all of it) only worked on ubuntu-24.04's classic sudo: the
+            # ubuntu-26.04 image that `ubuntu-latest` serves from 2026-11-16 ships
+            # sudo-rs, which prints "preserving the entire environment is not
+            # supported, '--preserve-env' is ignored" and drops it. BUILD_SEARCH_INDEX
+            # then never reached the build, the search index was skipped, and the
+            # function-size gate below failed every run on that image. The same
+            # drop lost GITHUB_STEP_SUMMARY, so check-build-memory's summary vanished
+            # without a word.
             - name: Build the docs in Vercel's build envelope (2 CPUs, 8 GB, no swap)
               env:
                   BUILD_SEARCH_INDEX: '1'
                   VENDORED_EMBED_MODEL: '1'
               run: >-
-                  sudo --preserve-env systemd-run --scope --quiet --collect
+                  sudo systemd-run --scope --quiet --collect
                   --property=MemoryMax=8G --property=MemorySwapMax=0
                   --property=CPUQuota=200% --property=AllowedCPUs=0-1
                   --uid="$(id -u)" --gid="$(id -g)" --setenv=PATH="$PATH"
+                  --setenv=BUILD_SEARCH_INDEX="$BUILD_SEARCH_INDEX"
+                  --setenv=VENDORED_EMBED_MODEL="$VENDORED_EMBED_MODEL"
+                  --setenv=GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY"
                   "$(command -v pnpm)" --filter @stitchapi/docs check:build-memory
             # Function-trace gate (#829): the build above compiles but never packages
             # functions, so it went green while Vercel's deploy failed at "Deploying
@@ -325,8 +343,8 @@ jobs:
         timeout-minutes: 10
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -345,8 +363,8 @@ jobs:
         timeout-minutes: 10
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -365,8 +383,8 @@ jobs:
         timeout-minutes: 10
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -392,8 +410,8 @@ jobs:
         timeout-minutes: 10
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -415,8 +433,8 @@ jobs:
         timeout-minutes: 15
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
@@ -439,8 +457,8 @@ jobs:
         timeout-minutes: 10
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-            - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
                   cache: pnpm

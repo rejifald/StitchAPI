@@ -4,10 +4,9 @@
 // an already-principal-bound seam off the context and can never name another identity.
 //
 // Borrow, don't own: the app builds and `seam.close()`s the seam — this package never tears it down
-// (the seam outlives any one request). Edge-safe: imports only Hono's factory (Fetch-based), no
+// (the seam outlives any one request). Edge-safe: imports only Hono's types (Fetch-based), no
 // `node:*`, so it runs on Node, Cloudflare Workers, Deno, Bun and Vercel Edge alike.
 import type { Context, Env, MiddlewareHandler } from 'hono';
-import { createMiddleware } from 'hono/factory';
 import type { PrincipalSeam, Seam } from 'stitchapi';
 
 /**
@@ -82,9 +81,10 @@ export function stitch(
     options: HonoStitchMiddlewareOptions,
 ): MiddlewareHandler {
     const { seam, principal } = options;
-    return createMiddleware<StitchEnv>(async (c, next) => {
+    const handler: MiddlewareHandler<StitchEnv> = async (c, next) => {
         const id = principal?.(c);
         c.set(STITCH_VAR, id !== undefined ? seam.as(id) : seam);
         await next();
-    });
+    };
+    return handler;
 }

@@ -1,11 +1,14 @@
 // CJS entries share the registries that must agree across them (#898).
 //
 // The ESM build code-splits, so every entry imports one shared chunk and a module-level `Map`/`Set`
-// is one object. The CJS build does not: each `lib/*.js` entry bundles its own copy of every module
-// it reaches, so a module-level registry exists once PER ENTRY. A host that registers into one
-// entry and reads through another then sees an empty registry — for the secret-key denylist that is
-// a credential in a trace (`require('stitchapi/auth').apiKey({ in: 'query', name })` registers in
-// auth.js; the engine in index.js and the sink in otlp.js scrub against their own copies).
+// is one object. The CJS build used not to: each `lib/*.js` entry bundled its own copy of every
+// module it reached, so a module-level registry existed once PER ENTRY. A host that registered into
+// one entry and read through another then saw an empty registry — for the secret-key denylist that
+// is a credential in a trace (`require('stitchapi/auth').apiKey({ in: 'query', name })` registered in
+// auth.js; the engine in index.js and the sink in otlp.js scrubbed against their own copies).
+//
+// Since #896 the CJS build code-splits too, so the entries share one chunk per module. The
+// registries stay on globalThis anyway: that also covers two copies of the package in one process.
 //
 // These tests load the BUILT CJS entries with a real `require`, the way a CommonJS consumer does,
 // and drive one entry through another. They need the build, so — like mcp-e2e.spec.ts — they skip
@@ -48,10 +51,10 @@ const unique = (label: string): string =>
     `x-cjs-${label}-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 
 describe.skipIf(!BUILT)('CJS entries share process-wide registries', () => {
-    test('the CJS build really does duplicate module state per entry (the premise)', () => {
-        // Two `require`s of different entries return different module objects; the registries they
-        // would hold are only shared because `processWide` puts them on globalThis. If a future
-        // build starts splitting CJS this premise goes away and the suite can be retired.
+    test('each CJS entry is its own module object', () => {
+        // Two `require`s of different entries return different module objects, and one entry
+        // required twice returns the same one. The registries shared between entries live in a
+        // split chunk and on globalThis (`processWide`); class identity is cjs-class-identity.spec.ts.
         expect(root()).not.toBe(auth());
         expect(requireCjs(join(LIB, 'index.js'))).toBe(root());
     });

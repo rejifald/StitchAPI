@@ -7,7 +7,13 @@
 // transport (newline-delimited JSON), with no SDK — consistent with the library's
 // zero-dependency stance. `handle()` is transport-agnostic, so the same core can back a
 // Streamable HTTP transport too (see the `serve` surface for the HTTP pattern).
-import { endpointLabel, pipelineStages, policySummary } from './config-summary';
+import {
+    endpointLabel,
+    endpointTarget,
+    pipelineStages,
+    policySummary,
+    wireMethod,
+} from './config-summary';
 import { toMermaid } from './diagram';
 import { type StitchRegistry, selectStitch } from './registry';
 import type {
@@ -20,7 +26,12 @@ import { envelope, scrubUrl, topLevelQueryIndex } from './util';
 
 import type { Readable, Writable } from 'node:stream';
 
-const PROTOCOL_VERSION = '2025-06-18';
+// Protocol revisions this server speaks, newest last. The newest is what a client asking for an
+// unknown version is offered (MCP lifecycle: "the server MUST respond with another protocol version
+// it supports", SHOULD be its latest). The tool annotations and `CallToolResult` shape this server
+// emits exist from 2025-03-26; 2025-06-18 is the revision it targets.
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2025-06-18'] as const;
+const LATEST_PROTOCOL_VERSION = '2025-06-18';
 const SERVER_NAME = 'stitchapi';
 // Derived at build time from packages/core/package.json `version` via an esbuild
 // `define` (see tsup.config.ts / vitest.config.ts and src/version.d.ts), so the
@@ -84,7 +95,7 @@ const RUN_STITCH_TOOL = {
 const LIST_STITCHES_TOOL = {
     name: 'list_stitches',
     description:
-        'List the stitches this server exposes (name, method, path) so you know what ' +
+        'List the stitches this server exposes (name, surface, method, endpoint, path) so you know what ' +
         'to pass to run_stitch.',
     inputSchema: {
         type: 'object',
@@ -114,10 +125,25 @@ const DESCRIBE_STITCH_TOOL = {
     annotations: { readOnlyHint: true, openWorldHint: false },
 } as const;
 
+// A BigInt is a decimal string in the JSON a tool returns (`JSON.stringify` throws on one, which
+// would turn a completed side effect into an error result).
+function bigintAsString(_key: string, value: unknown): unknown {
+    return typeof value === 'bigint' ? value.toString() : value;
+}
+
+// The result encoding, pinned: a string is sent raw; `undefined` (a 204, a void stitch) is an empty
+// `content` array — still a valid `CallToolResult`, where `{ type: 'text' }` with no `text` is not;
+// anything else is JSON, so the string `"123"` and the number `123` stay distinguishable.
 function textResult(value: unknown): ToolResult {
-    const text =
-        typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-    return { content: [{ type: 'text', text }] };
+    if (value === undefined) return { content: [] };
+    // `JSON.stringify` returns `undefined` for a function or symbol (typed `string`): no value.
+    const text: unknown =
+        typeof value === 'string'
+            ? value
+            : JSON.stringify(value, bigintAsString, 2);
+    return typeof text === 'string'
+        ? { content: [{ type: 'text', text }] }
+        : { content: [] };
 }
 // EVERY error text that crosses the MCP boundary goes through here, and is URL-scrubbed on the way:
 // a message the transport wrote quotes the request URL verbatim (`Failed to parse URL from
@@ -160,10 +186,19 @@ function sanitizeAgentInput(stitch: Stitch, input: unknown): StitchInput {
     return obj;
 }
 
+function listedEndpoint(cfg: RedactedStitchConfig): string {
+    const target = endpointTarget(cfg) || '(no endpoint)';
+    const q = topLevelQueryIndex(target);
+    return scrubUrl(q < 0 ? target : target.slice(0, q));
+}
+
 function pickProtocol(params: unknown): string {
     const v = (params as { protocolVersion?: unknown } | undefined)
         ?.protocolVersion;
-    return typeof v === 'string' ? v : PROTOCOL_VERSION;
+    return typeof v === 'string' &&
+        (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(v)
+        ? v
+        : LATEST_PROTOCOL_VERSION;
 }
 
 export interface McpServer {
@@ -196,6 +231,14 @@ export function createMcpServer(
     };
 
     async function callRunStitch(args: unknown): Promise<ToolResult> {
+        // `arguments` itself must be an object: `null`, a number, an array or a string is malformed.
+        if (
+            args !== undefined &&
+            (args === null || typeof args !== 'object' || Array.isArray(args))
+        )
+            return errorResult(
+                'run_stitch "arguments" must be an object: { name, input? }.',
+            );
         const a = (args ?? {}) as { name?: unknown; input?: unknown };
         if (typeof a.name !== 'string')
             return errorResult(
@@ -224,7 +267,11 @@ export function createMcpServer(
                 const q = topLevelQueryIndex(path);
                 return {
                     name,
-                    method: (cfg?.method ?? 'GET').toUpperCase(),
+                    surface: cfg?.kind ?? 'http',
+                    method: cfg ? wireMethod(cfg) : 'GET',
+                    // The target (a `url:`-configured stitch has no `path`), cut at its literal query
+                    // like `path` and scrubbed of userinfo like `describe_stitch`'s endpoint.
+                    endpoint: cfg ? listedEndpoint(cfg) : '',
                     path: q < 0 ? path : path.slice(0, q),
                 };
             });
