@@ -107,8 +107,10 @@ for (const c of cases) {
 // Check 9, the peer-floor guard: a real git history (tag, then a commit that edits a peer
 // range), because the guard compares against the last release tag.
 const peerCases = [];
-const peerGate = (name, { range, subject, code, includes = [] }) =>
-    peerCases.push({ name, range, subject, code, includes });
+const peerGate = (
+    name,
+    { range, subject, code, includes = [], tagHead = false },
+) => peerCases.push({ name, range, subject, code, includes, tagHead });
 const BASE_RANGE = '^1.0.0';
 
 peerGate('a raised peer floor with no `!:` commit fails', {
@@ -127,6 +129,13 @@ peerGate('a `!:` commit that does not name the peer does not waive it', {
     subject: 'feat(core)!: rename `pick`',
     code: 1,
     includes: ['floor raised'],
+});
+peerGate('a raise still fails when HEAD itself carries the release tag', {
+    range: '^1.4.30',
+    subject: 'chore(deps): bump the dev-dependencies group',
+    tagHead: true,
+    code: 1,
+    includes: ['floor raised "^1.0.0" -> "^1.4.30"'],
 });
 peerGate('widening a peer range passes', {
     range: '^1.0.0 || ^2.0.0',
@@ -189,6 +198,7 @@ for (const c of peerCases) {
         write(c.range);
         git(dir, 'add', '-A');
         git(dir, 'commit', '-q', '-m', c.subject);
+        if (c.tagHead) git(dir, 'tag', 'v1.0.0-rc.2');
         const run = spawnSync(process.execPath, [SCRIPT], {
             encoding: 'utf8',
             env: { ...process.env, CHECK_RELEASE_ROOT: dir },

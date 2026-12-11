@@ -147,21 +147,24 @@ function notesSince(body, version) {
 // Conventional-commit subjects marked breaking (`type(scope)!:`) since the previous
 // release tag, and that tag. Returns no subjects when git is unavailable (a published
 // tarball has no history), which makes this check a no-op rather than a spurious failure.
+function breakingSubjectsSince(since) {
+    const range = since ? `${since}..HEAD` : 'HEAD';
+    return execSync(`git log --format=%s ${range}`, {
+        cwd: ROOT,
+        encoding: 'utf8',
+    })
+        .split('\n')
+        .filter((s) => /^[a-z]+(\([^)]*\))?!:/.test(s.trim()))
+        .map((s) => s.trim());
+}
+
 function breakingSubjects() {
     try {
         const since = execSync('git describe --tags --abbrev=0 2>/dev/null', {
             cwd: ROOT,
             encoding: 'utf8',
         }).trim();
-        const range = since ? `${since}..HEAD` : 'HEAD';
-        const subjects = execSync(`git log --format=%s ${range}`, {
-            cwd: ROOT,
-            encoding: 'utf8',
-        })
-            .split('\n')
-            .filter((s) => /^[a-z]+(\([^)]*\))?!:/.test(s.trim()))
-            .map((s) => s.trim());
-        return { since, subjects };
+        return { since, subjects: breakingSubjectsSince(since) };
     } catch {
         return { since: '', subjects: [] };
     }
@@ -427,7 +430,8 @@ function peerFloorsRaised(tag, breaking) {
             const to = lowestVersion(range);
             if (!from || !to || !semver.gt(to, from)) continue;
             const waived = breaking.some(
-                (s) => s.includes(dep) || s.includes(json.name),
+                (s) =>
+                    s.includes(`\`${dep}\``) || s.includes(`\`${json.name}\``),
             );
             raised.push({ name: json.name, dep, before, range, waived });
         }
@@ -435,9 +439,48 @@ function peerFloorsRaised(tag, breaking) {
     return raised;
 }
 
+// The tag to compare against: the latest release tag that is not on HEAD itself. On a
+// publish run HEAD carries the release tag, and comparing the tree with itself would let
+// a raised floor through. `inGit` tells "no history" (a tarball: silent no-op) from "git
+// but no tag reachable" (a shallow checkout: the guard is off, so say so).
+function previousReleaseTag() {
+    const run = (args) =>
+        execFileSync('git', args, {
+            cwd: ROOT,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+    try {
+        run(['rev-parse', '--git-dir']);
+    } catch {
+        return { inGit: false, since: '' };
+    }
+    try {
+        const onHead = run(['tag', '--points-at', 'HEAD'])
+            .split('\n')
+            .filter(Boolean);
+        const since = run([
+            'describe',
+            '--tags',
+            '--abbrev=0',
+            ...onHead.map((t) => `--exclude=${t}`),
+            'HEAD',
+        ]);
+        return { inGit: true, since };
+    } catch {
+        return { inGit: true, since: '' };
+    }
+}
+
 {
-    const { since, subjects } = breakingSubjects();
+    const { inGit, since } = previousReleaseTag();
+    if (inGit && !since) {
+        warn(
+            'peer floors: no release tag reachable from HEAD (shallow checkout?), so the peer-floor guard did not run; fetch full history with tags',
+        );
+    }
     if (since) {
+        const subjects = breakingSubjectsSince(since);
         const raised = peerFloorsRaised(since, subjects);
         const unwaived = raised.filter((r) => !r.waived);
         for (const r of unwaived) {
