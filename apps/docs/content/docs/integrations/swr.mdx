@@ -71,20 +71,25 @@ const { data } = useSWR(id ? swrKey(getUser, { params: { id } }) : null, () =>
 ```
 
 The key is `[name, input]`, but never your raw input. `name` is the stitch's
-`name ?? path ?? url ?? 'stitch'` (so two nameless stitches on different paths
-can't collide on one entry), and the input is sanitised: the runtime-only `signal` and
-`onProgress` are dropped — `onProgress` changes identity every render, which would
-refetch forever — and the **values** of secret-bearing headers are replaced with
-`[redacted]`. The header itself stays, so a call that legitimately varies by
-`accept-language` still gets its own entry.
+`name`, or, for a nameless stitch, its kind, method, endpoint and a digest of its
+GraphQL document, so two different nameless stitches can't collide on one entry.
+The input is sanitised: the runtime-only `signal` and `onProgress` are dropped
+(`onProgress` changes identity every render, which would refetch forever), and the
+**value** of every secret-named field, at any depth, is replaced with
+`[redacted:<digest>]`. The field itself stays, so a call that legitimately varies by
+`accept-language` still gets its own entry, and two different tokens get two
+entries.
 
-Secret headers are the fixed denylist (`authorization`, `proxy-authorization`,
-`cookie`, `set-cookie`, `x-api-key`, `x-auth-token`), any `*-token` / `*-api-key`
-spelling, and anything [`secrets.register`](/docs/reference/helpers) has widened —
-the same rule `@stitchapi/query-core` applies to every other binding's query key,
-so a credential redacted in a React app is redacted here too. This matters because
-SWR keys are persisted by cache providers and shown in devtools: a token in one
-outlives the request.
+Secret names are the header denylist (`authorization`, `proxy-authorization`,
+`cookie`, `set-cookie`, `x-api-key`, `x-auth-token`, a name ending in `-key` or
+containing `session`) and anything [`secrets.has`](/docs/reference/helpers) matches,
+names you register included. That is the same rule `@stitchapi/query-core` applies
+to every other binding's query key, so `swrKey` returns exactly what
+[`stitchKey.of`](/docs/integrations/tanstack-query#derived-keys-stitchkey) does. This
+matters because SWR keys are persisted by cache providers and shown in devtools: a
+token in one outlives the request. The digest is deterministic, so a short secret
+such as a PIN can still be guessed from it; see the
+[warning on `stitchKey`](/docs/integrations/tanstack-query#derived-keys-stitchkey).
 
 <Callout type="info">
     `useStitchSWR` is for when SWR already owns your view state and you want a
