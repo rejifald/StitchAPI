@@ -15,6 +15,20 @@ const cfg = (o: Record<string, unknown>): RedactedStitchConfig => ({
 });
 
 describe('endpointLabel', () => {
+    it('reports POST for a graphql or llm surface, honouring an explicit method', () => {
+        expect(
+            endpointLabel(cfg({ kind: 'graphql', url: 'https://x/g' })),
+        ).toBe('POST https://x/g');
+        expect(endpointLabel(cfg({ kind: 'llm', url: 'https://x/c' }))).toBe(
+            'POST https://x/c',
+        );
+        expect(
+            endpointLabel(
+                cfg({ kind: 'graphql', method: 'get', url: 'https://x/g' }),
+            ),
+        ).toBe('GET https://x/g');
+    });
+
     it('defaults the method to GET for a string url', () => {
         expect(endpointLabel(cfg({ url: 'https://x/y' }))).toBe(
             'GET https://x/y',
@@ -133,7 +147,7 @@ describe('pipelineStages', () => {
     it('a non-http surface inserts a "<kind> interpret" stage', () => {
         expect(
             pipelineStages(cfg({ url: 'https://x', kind: 'graphql' })),
-        ).toEqual(['call', 'GET https://x', 'graphql interpret', 'result']);
+        ).toEqual(['call', 'POST https://x', 'graphql interpret', 'result']);
     });
 });
 

@@ -1,5 +1,5 @@
 // Set the trace file before importing ../src so the JSONL sink is captured/quiet.
-import { stitch } from '../src';
+import { graphql, stitch } from '../src';
 import { apiKey, bearer } from '../src/auth';
 import { createMcpServer, serveStdio } from '../src/mcp';
 import type { JsonRpcMessage } from '../src/mcp';
@@ -84,12 +84,27 @@ test('initialize advertises tools capability and server info', async () => {
         capabilities: { tools?: unknown };
         serverInfo: { name: string; version: string };
     };
-    expect(result.protocolVersion).toBe('x'); // echoes the client's version
+    expect(result.protocolVersion).toBe('2025-06-18'); // unknown 'x' → latest supported
     expect(result.capabilities.tools).toBeDefined();
     expect(result.serverInfo.name).toBe('stitchapi');
     // The reported version is derived from package.json at build time, so it can
     // never drift from the published release (the bug this guards against).
     expect(result.serverInfo.version).toBe(PKG_VERSION);
+});
+
+test('initialize echoes a supported protocol version and offers the latest for anything else', async () => {
+    const ask = async (protocolVersion: unknown): Promise<string> => {
+        const res = await server.handle(req('initialize', { protocolVersion }));
+        return (res?.result as { protocolVersion: string }).protocolVersion;
+    };
+    expect(await ask('2025-03-26')).toBe('2025-03-26');
+    expect(await ask('2025-06-18')).toBe('2025-06-18');
+    expect(await ask('2099-01-01')).toBe('2025-06-18');
+    expect(await ask(20250618)).toBe('2025-06-18');
+    const bare = await server.handle(req('initialize'));
+    expect((bare?.result as { protocolVersion: string }).protocolVersion).toBe(
+        '2025-06-18',
+    );
 });
 
 test('an explicit server.version overrides the derived package version', async () => {
@@ -140,6 +155,88 @@ test('tools/call run_stitch maps input and returns the validated result', async 
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(result.content[0]!.text)).toEqual({ id: 7 });
     expect(api.callCount('/widgets/7')).toBe(1);
+});
+
+// ---- result encoding ------------------------------------------------------
+
+const runResult = async (
+    adapterBody: unknown,
+    status = 200,
+): Promise<ToolCallResult> => {
+    const op = stitch({
+        url: 'https://x.test/op',
+        adapter: () =>
+            Promise.resolve({ status, headers: {}, body: adapterBody }),
+    });
+    const res = await createMcpServer({ op }).handle(
+        req('tools/call', { name: 'run_stitch', arguments: { name: 'op' } }),
+    );
+    return res?.result as ToolCallResult;
+};
+
+describe('run_stitch result encoding', () => {
+    test('a stitch resolving to undefined yields a valid result with empty content', async () => {
+        const op = stitch({
+            url: 'https://x.test/op',
+            adapter: () =>
+                Promise.resolve({ status: 204, headers: {}, body: undefined }),
+        });
+        const res = await createMcpServer({ op }).handle(
+            req('tools/call', {
+                name: 'run_stitch',
+                arguments: { name: 'op' },
+            }),
+        );
+        const result = res?.result as ToolCallResult;
+        expect(result.isError).toBeFalsy();
+        expect(result.content).toEqual([]); // never { type: 'text' } without text
+    });
+
+    test('a BigInt result serialises as a decimal string instead of throwing', async () => {
+        const result = await runResult({
+            id: BigInt('9007199254740993'),
+            n: [1n],
+        });
+        expect(result.isError).toBeFalsy();
+        expect(JSON.parse(result.content[0]!.text)).toEqual({
+            id: '9007199254740993',
+            n: ['1'],
+        });
+    });
+
+    test('a string is sent raw, any other value is JSON', async () => {
+        expect((await runResult('123')).content[0]!.text).toBe('123');
+        expect((await runResult(123)).content[0]!.text).toBe('123');
+        expect((await runResult('"q"')).content[0]!.text).toBe('"q"');
+        expect((await runResult(null)).content[0]!.text).toBe('null');
+    });
+});
+
+describe('run_stitch non-object arguments', () => {
+    test.each([null, 42, [], 'getWidget', true])(
+        'arguments %j is an isError result and makes no upstream call',
+        async (bad) => {
+            let calls = 0;
+            const op = stitch({
+                url: 'https://x.test/op',
+                adapter: () => {
+                    calls++;
+                    return Promise.resolve({
+                        status: 200,
+                        headers: {},
+                        body: {},
+                    });
+                },
+            });
+            const res = await createMcpServer({ op }).handle(
+                req('tools/call', { name: 'run_stitch', arguments: bad }),
+            );
+            const result = res?.result as ToolCallResult;
+            expect(result.isError).toBe(true);
+            expect(result.content[0]!.text).toContain('must be an object');
+            expect(calls).toBe(0);
+        },
+    );
 });
 
 test('run_stitch drops an agent-injected header when the stitch declares no input.headers schema', async () => {
@@ -214,6 +311,54 @@ test('tools/call run_stitch on an unknown stitch is a tool error, not a crash', 
     const result = res?.result as ToolCallResult;
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('unknown stitch "nope"');
+});
+
+test('list_stitches reports the wire method, the endpoint and the surface', async () => {
+    const adapter = () =>
+        Promise.resolve({ status: 200, headers: {}, body: {} });
+    const mcp = createMcpServer({
+        byUrl: stitch({ url: 'https://api.vendor.test/v1/x', adapter }),
+        gql: graphql({
+            url: 'https://api.vendor.test/graphql',
+            document: '{ a }',
+            adapter,
+        }),
+        gqlPath: graphql({
+            baseUrl: 'https://api.vendor.test',
+            document: '{ a }',
+            adapter,
+        }),
+        leaky: stitch({
+            url: 'https://api.vendor.test/v1/x?sig=tok_live_123',
+            adapter,
+        }),
+    });
+    const res = await mcp.handle(req('tools/call', { name: 'list_stitches' }));
+    const list = JSON.parse(
+        (res?.result as ToolCallResult).content[0]!.text,
+    ) as {
+        name: string;
+        method: string;
+        endpoint: string;
+        surface: string;
+        path: string;
+    }[];
+    const by = Object.fromEntries(list.map((s) => [s.name, s]));
+    expect(by['byUrl']).toMatchObject({
+        method: 'GET',
+        surface: 'http',
+        endpoint: 'https://api.vendor.test/v1/x',
+    });
+    expect(by['gql']).toMatchObject({
+        method: 'POST',
+        surface: 'graphql',
+        endpoint: 'https://api.vendor.test/graphql',
+    });
+    expect(by['gqlPath']).toMatchObject({
+        method: 'POST',
+        endpoint: 'https://api.vendor.test/graphql',
+    });
+    expect(JSON.stringify(by['leaky'])).not.toContain('tok_live_123');
 });
 
 test('tools/call list_stitches enumerates name/method/path', async () => {

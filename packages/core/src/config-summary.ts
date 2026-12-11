@@ -11,23 +11,33 @@ import type {
 } from './config-anatomy';
 import type { RedactedStitchConfig } from './types';
 
+// The HTTP method the stitch's surface actually sends. A bare `cfg.method ?? 'GET'` is wrong for the
+// surfaces whose request builder defaults to POST (`graphql`, `llm`): the read-out would say `GET`
+// for a call that goes out as `POST`. Other surfaces use the engine default.
+export function wireMethod(cfg: RedactedStitchConfig): string {
+    const fallback =
+        cfg.kind === 'graphql' || cfg.kind === 'llm' ? 'POST' : 'GET';
+    return (cfg.method ?? fallback).toUpperCase();
+}
+
 // A compact "METHOD endpoint" label for the request node. Reused by `stitch init --project` (the
 // consumer rule list) and the MCP `endpoint` field, so the one-line summary stays identical.
 export function endpointLabel(cfg: RedactedStitchConfig): string {
-    const method = (cfg.method ?? 'GET').toUpperCase();
-    let where: string;
-    if (typeof cfg.url === 'string') where = cfg.url;
-    else if (typeof cfg.url === 'function') where = '(dynamic url)';
-    else {
-        const base =
-            typeof cfg.baseUrl === 'string'
-                ? cfg.baseUrl
-                : cfg.baseUrl
-                  ? '(dynamic)'
-                  : '';
-        where = base + (cfg.path ?? '');
-    }
-    return `${method} ${where || '(no endpoint)'}`;
+    return `${wireMethod(cfg)} ${endpointTarget(cfg) || '(no endpoint)'}`;
+}
+
+// The target half of the label: the configured url, or baseUrl + path; a placeholder for a dynamic
+// one, `''` for none. Not scrubbed — a caller crossing a trust boundary scrubs it (`scrubUrl`).
+export function endpointTarget(cfg: RedactedStitchConfig): string {
+    if (typeof cfg.url === 'string') return cfg.url;
+    if (typeof cfg.url === 'function') return '(dynamic url)';
+    const base =
+        typeof cfg.baseUrl === 'string'
+            ? cfg.baseUrl
+            : cfg.baseUrl
+              ? '(dynamic)'
+              : '';
+    return base + (cfg.path ?? '');
 }
 
 // How each staged slot renders, keyed off the config anatomy. `at` must equal the anatomy's declared

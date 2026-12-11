@@ -1,12 +1,13 @@
 // @stitchapi/react hook behaviour, rendered into jsdom with @testing-library.
 // Driven by FAKE stitches — no engine, no network.
+import * as reactApi from '../src';
 import { stitchQueryOptions, useStitch, useStitchStream } from '../src';
 
 import type { StitchCallResult, StitchLike } from '@stitchapi/query-core';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import type { StitchEvent } from 'stitchapi';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 afterEach(cleanup);
 
@@ -407,5 +408,167 @@ describe('stitchQueryOptions — no refetch storm from runtime-only input fields
         }).queryKey;
 
         expect(withSignal).toEqual(without);
+    });
+});
+
+// --- #880: the change key — detects every input change, never leaves memory ------------
+
+describe('useStitch — the change key (#880)', () => {
+    function Echo({
+        stitch,
+        token,
+    }: {
+        stitch: StitchLike<{ name: string }>;
+        token: string;
+    }): React.ReactElement {
+        const { data } = useStitch(stitch, {
+            headers: { Authorization: `Bearer ${token}` },
+        });
+        return <span data-testid="who">{data?.name ?? '...'}</span>;
+    }
+
+    test('changing an Authorization header refetches', async () => {
+        const seen: string[] = [];
+        const stitch = unaryStitch(async (input) => {
+            const auth = (input as { headers: { Authorization: string } })
+                .headers.Authorization;
+            seen.push(auth);
+            return { name: auth };
+        });
+
+        function Wrapper(): React.ReactElement {
+            const [token, setToken] = React.useState('tok-A');
+            return (
+                <div>
+                    <Echo stitch={stitch} token={token} />
+                    <button
+                        onClick={() => {
+                            setToken('tok-B');
+                        }}
+                    >
+                        swap
+                    </button>
+                </div>
+            );
+        }
+        render(<Wrapper />);
+        await waitFor(() => {
+            expect(screen.getByTestId('who').textContent).toBe('Bearer tok-A');
+        });
+        act(() => {
+            screen.getByText('swap').click();
+        });
+        await waitFor(() => {
+            expect(screen.getByTestId('who').textContent).toBe('Bearer tok-B');
+        });
+        expect(seen).toEqual(['Bearer tok-A', 'Bearer tok-B']);
+    });
+
+    test('a bigint input does not refetch on every render', async () => {
+        let calls = 0;
+        const stitch = unaryStitch(async () => {
+            calls += 1;
+            return { name: `call-${calls}` };
+        });
+
+        function Comp(): React.ReactElement {
+            const [, force] = React.useState(0);
+            // A fresh literal each render, carrying a bigint `JSON.stringify` throws on.
+            const { data } = useStitch(stitch, { params: { id: 10n } });
+            return (
+                <div>
+                    <span data-testid="name">{data?.name ?? '...'}</span>
+                    <button
+                        onClick={() => {
+                            force((n) => n + 1);
+                        }}
+                    >
+                        rerender
+                    </button>
+                </div>
+            );
+        }
+        render(<Comp />);
+        await waitFor(() => {
+            expect(screen.getByTestId('name').textContent).toBe('call-1');
+        });
+        act(() => {
+            screen.getByText('rerender').click();
+        });
+        act(() => {
+            screen.getByText('rerender').click();
+        });
+        await Promise.resolve();
+        expect(calls).toBe(1);
+    });
+
+    test('a bigint change still refetches', async () => {
+        const stitch = unaryStitch(async (input) => ({
+            name: String((input as { params: { id: bigint } }).params.id),
+        }));
+        function Comp(): React.ReactElement {
+            const [id, setId] = React.useState(1n);
+            const { data } = useStitch(stitch, { params: { id } });
+            return (
+                <div>
+                    <span data-testid="name">{data?.name ?? '...'}</span>
+                    <button
+                        onClick={() => {
+                            setId(2n);
+                        }}
+                    >
+                        next
+                    </button>
+                </div>
+            );
+        }
+        render(<Comp />);
+        await waitFor(() => {
+            expect(screen.getByTestId('name').textContent).toBe('1');
+        });
+        act(() => {
+            screen.getByText('next').click();
+        });
+        await waitFor(() => {
+            expect(screen.getByTestId('name').textContent).toBe('2');
+        });
+    });
+
+    // The change key holds the raw input — it has to, to see a token change. It must stay in the
+    // hook: not returned, not logged, not on the barrel where it could be put in a query key.
+    test('the raw input never leaves the hook', async () => {
+        const secret = 'sk-react-880-NEVER';
+        const logged: unknown[] = [];
+        const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+            (m) =>
+                vi
+                    .spyOn(console, m)
+                    .mockImplementation((...args: unknown[]) => {
+                        logged.push(...args);
+                    }),
+        );
+        let returned: unknown;
+        const stitch = unaryStitch(async () => ({ name: 'ok' }));
+        function Comp(): React.ReactElement {
+            const result = useStitch(stitch, {
+                headers: { authorization: `Bearer ${secret}` },
+                body: { password: secret },
+            });
+            returned = result;
+            return <span data-testid="s">{result.status}</span>;
+        }
+        render(<Comp />);
+        await waitFor(() => {
+            expect(screen.getByTestId('s').textContent).toBe('success');
+        });
+        for (const s of spies) s.mockRestore();
+
+        expect(JSON.stringify(returned)).not.toContain(secret);
+        expect(JSON.stringify(logged)).not.toContain(secret);
+        expect(
+            Object.keys(reactApi).filter((k) =>
+                /change|dep|defaultKey/i.test(k),
+            ),
+        ).toEqual([]);
     });
 });

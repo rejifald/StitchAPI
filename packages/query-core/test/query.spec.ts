@@ -4,8 +4,9 @@
 import * as api from '../src';
 import { createStitchQuery, stitchKey, stitchQueryOptions } from '../src';
 import type { StitchCallResult, StitchLike } from '../src';
+import { KEY_FIXTURES, fixtureStitch } from './support/key-fixtures';
 
-import { stitch as createStitch, secrets } from 'stitchapi';
+import { stitch as createStitch, graphql, secrets } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -442,6 +443,9 @@ describe('onSuccess / onError callbacks', () => {
 
 // --- key derivation (the one shared implementation behind every binding) ----
 
+/** A redacted value: a 64-bit digest of the secret, never the secret and never a constant. */
+const REDACTED = /^\[redacted:[0-9a-f]{16}\]$/;
+
 describe('stitchKey.name()', () => {
     const withConfig = (cfg: Record<string, unknown>): StitchLike<string> =>
         Object.assign(
@@ -493,9 +497,9 @@ describe('stitchKey.input()', () => {
                 'accept-language': 'uk',
             },
         }) as { headers: Record<string, unknown> };
-        expect(out.headers['Authorization']).toBe('[redacted]');
-        expect(out.headers['x-csrf-token']).toBe('[redacted]');
-        expect(out.headers['x-goog-api-key']).toBe('[redacted]');
+        expect(out.headers['Authorization']).toMatch(REDACTED);
+        expect(out.headers['x-csrf-token']).toMatch(REDACTED);
+        expect(out.headers['x-goog-api-key']).toMatch(REDACTED);
         expect(out.headers['accept-language']).toBe('uk');
     });
 
@@ -534,7 +538,8 @@ describe('stitchKey.input()', () => {
         const out = stitchKey.input({ headers: { [name]: 'value' } }) as {
             headers: Record<string, unknown>;
         };
-        expect(out.headers[name]).toBe(secret ? '[redacted]' : 'value');
+        expect(REDACTED.test(String(out.headers[name]))).toBe(secret);
+        expect(out.headers[name] === 'value').toBe(!secret);
     });
 
     test("reuses core's secrets.has: secrets.register widens header redaction", () => {
@@ -548,7 +553,7 @@ describe('stitchKey.input()', () => {
         const out = stitchKey.input({
             headers: { 'x-acme-cred': 'v', 'x-acme-region': 'eu' },
         }) as { headers: Record<string, unknown> };
-        expect(out.headers['x-acme-cred']).toBe('[redacted]');
+        expect(out.headers['x-acme-cred']).toMatch(REDACTED);
         // An unregistered neutral header is untouched, so it still varies the key.
         expect(out.headers['x-acme-region']).toBe('eu');
     });
@@ -556,8 +561,8 @@ describe('stitchKey.input()', () => {
 
 describe('stitchKey.of() / stitchQueryOptions()', () => {
     // #873: the name segment reads the stitch's redacted `__config`, so a literal URL secret never
-    // lands in a persisted / devtools-visible query key. (Two stitches differing ONLY by that secret
-    // now share a name segment — key derivation is #880's to fix, with the hashing it plans.)
+    // lands in a persisted / devtools-visible query key. #880: a digest of the RAW endpoint is
+    // appended when scrubbing changed it, so two stitches differing only by that secret still differ.
     test('the name segment of a string-form stitch carries no URL secret', () => {
         const real = createStitch({
             path: 'https://svc:pw873@h.test/x?page=1&api_key=key873',
@@ -569,7 +574,9 @@ describe('stitchKey.of() / stitchQueryOptions()', () => {
             }),
         });
         const [name] = stitchKey.of(real, {});
-        expect(name).toBe('https://h.test/x?page=1&api_key=REDACTED');
+        expect(name).toMatch(
+            /^https:\/\/h\.test\/x\?page=1&api_key=REDACTED \[redacted:[0-9a-f]{16}\]$/,
+        );
         expect(JSON.stringify(stitchKey.of(real, {}))).not.toMatch(
             /pw873|key873/,
         );
@@ -587,7 +594,10 @@ describe('stitchKey.of() / stitchQueryOptions()', () => {
             }),
         ).toEqual([
             '/users/{id}',
-            { params: { id: '1' }, headers: { authorization: '[redacted]' } },
+            {
+                params: { id: '1' },
+                headers: { authorization: expect.stringMatching(REDACTED) },
+            },
         ]);
     });
 
@@ -601,6 +611,229 @@ describe('stitchKey.of() / stitchQueryOptions()', () => {
         await expect(options.queryFn()).resolves.toEqual({
             echoed: { body: { a: 1 } },
         });
+    });
+});
+
+// --- #880: distinct, secret-safe keys -------------------------------------------
+
+describe('stitchKey — distinct keys for distinct nameless stitches (#880)', () => {
+    const real = (cfg: Record<string, unknown>) =>
+        createStitch({
+            ...cfg,
+            adapter: async () => ({
+                status: 200,
+                headers: {},
+                body: {},
+                url: '',
+            }),
+        } as never);
+    const nameOfCfg = (cfg: Record<string, unknown>): string =>
+        stitchKey.name(real(cfg));
+
+    test('two nameless graphql stitches differing only by document get different keys', () => {
+        const a = graphql({
+            url: 'https://h.test/graphql',
+            document: 'query A { a }',
+        });
+        const b = graphql({
+            url: 'https://h.test/graphql',
+            document: 'query B { b }',
+        });
+        expect(stitchKey.of(a, {})).not.toEqual(stitchKey.of(b, {}));
+        // The document is digested, not echoed: a key stays short and carries no query text.
+        expect(stitchKey.name(a)).toMatch(
+            /^graphql https:\/\/h\.test\/graphql doc:[0-9a-f]{16}$/,
+        );
+    });
+
+    test('two nameless stitches differing only by baseUrl get different keys', () => {
+        expect(
+            nameOfCfg({ baseUrl: 'https://a.test', path: '/users' }),
+        ).not.toBe(nameOfCfg({ baseUrl: 'https://b.test', path: '/users' }));
+    });
+
+    test('two nameless stitches differing only by method get different keys', () => {
+        expect(nameOfCfg({ path: '/users', method: 'POST' })).not.toBe(
+            nameOfCfg({ path: '/users', method: 'PUT' }),
+        );
+        // GET is the default, so spelling it out does not split one endpoint's cache.
+        expect(nameOfCfg({ path: '/users', method: 'get' })).toBe(
+            nameOfCfg({ path: '/users' }),
+        );
+    });
+
+    test('two nameless stitches differing only by a scrubbed URL secret get different keys', () => {
+        const a = real({ url: 'https://h.test/x?api_key=first-secret' });
+        const b = real({ url: 'https://h.test/x?api_key=second-secret' });
+        expect(stitchKey.name(a)).not.toBe(stitchKey.name(b));
+        expect(stitchKey.name(a) + stitchKey.name(b)).not.toMatch(
+            /first-secret|second-secret/,
+        );
+    });
+
+    test('a named stitch keys by its name alone', () => {
+        expect(
+            nameOfCfg({
+                name: 'getUser',
+                baseUrl: 'https://a.test',
+                path: '/u',
+                method: 'POST',
+            }),
+        ).toBe('getUser');
+    });
+});
+
+describe('stitchKey — secrets redacted at every depth, by digest (#880)', () => {
+    const SECRETS = ['tok-AAA', 'tok-BBB'] as const;
+    const placements = [
+        ['query', (s: string) => ({ query: { access_token: s, page: 1 } })],
+        ['params', (s: string) => ({ params: { id: '1', apiKey: s } })],
+        [
+            'body (nested)',
+            (s: string) => ({ body: { user: { profile: { password: s } } } }),
+        ],
+        [
+            'body (in an array)',
+            (s: string) => ({ body: { items: [{ client_secret: s }] } }),
+        ],
+        [
+            'variables',
+            (s: string) => ({ variables: { auth: { refresh_token: s } } }),
+        ],
+        [
+            'headers',
+            (s: string) => ({ headers: { Authorization: `Bearer ${s}` } }),
+        ],
+        [
+            'headers (-key rule)',
+            (s: string) => ({ headers: { 'X-RapidAPI-Key': s } }),
+        ],
+    ] as const;
+
+    test.each(placements)(
+        'a secret in %s never appears in the key',
+        (_where, make) => {
+            for (const secret of SECRETS) {
+                expect(
+                    JSON.stringify(stitchKey.input(make(secret))),
+                ).not.toContain(secret);
+            }
+        },
+    );
+
+    test.each(placements)(
+        'two different secrets in %s give two different keys',
+        (_where, make) => {
+            expect(stitchKey.input(make(SECRETS[0]))).not.toEqual(
+                stitchKey.input(make(SECRETS[1])),
+            );
+            // …and the same secret gives the same key (a digest, not a nonce).
+            expect(stitchKey.input(make(SECRETS[0]))).toEqual(
+                stitchKey.input(make(SECRETS[0])),
+            );
+        },
+    );
+
+    test('a registered name is redacted at depth too', () => {
+        secrets.register('acme_ref880');
+        const out = JSON.stringify(
+            stitchKey.input({ body: { deep: { acme_ref880: 'R-880' } } }),
+        );
+        expect(out).not.toContain('R-880');
+    });
+
+    test('a non-string secret value is digested, not echoed', () => {
+        const out = stitchKey.input({
+            body: { credentials: { user: 'u-880', pin: 1234 } },
+        });
+        expect(JSON.stringify(out)).not.toMatch(/u-880|1234/);
+        expect(
+            (out as { body: { credentials: unknown } }).body.credentials,
+        ).toMatch(REDACTED);
+    });
+
+    test('benign fields keep their values', () => {
+        expect(
+            stitchKey.input({ query: { page: 2 }, body: { name: 'Ada' } }),
+        ).toEqual({
+            query: { page: 2 },
+            body: { name: 'Ada' },
+        });
+    });
+});
+
+describe('stitchKey — unserialisable input (#880)', () => {
+    test('a bigint input keys deterministically', () => {
+        const a = stitchKey.input({ params: { id: 10n } });
+        expect(a).toEqual(stitchKey.input({ params: { id: 10n } }));
+        expect(a).not.toEqual(stitchKey.input({ params: { id: 11n } }));
+        // …and the key survives JSON, which every cache serialises it with.
+        expect(() => JSON.stringify(a)).not.toThrow();
+        expect(stitchKey.input(7n)).toEqual(stitchKey.input(7n));
+    });
+
+    test('a circular input throws a descriptive error, never a random key', () => {
+        const body: Record<string, unknown> = { a: 1 };
+        body['self'] = body;
+        expect(() => stitchKey.input({ body })).toThrow(
+            /circular reference at body\.self/,
+        );
+    });
+
+    test('a shared (non-circular) reference is fine', () => {
+        const shared = { x: 1 };
+        expect(stitchKey.input({ body: { a: shared, b: shared } })).toEqual({
+            body: { a: { x: 1 }, b: { x: 1 } },
+        });
+    });
+});
+
+// The shared fixture table: swr's spec runs the SAME rows against `swrKey`.
+describe('stitchKey.of — the shared key fixture table (pinned against @stitchapi/swr)', () => {
+    test('the table is not empty', () => {
+        expect(KEY_FIXTURES.length).toBeGreaterThan(10);
+    });
+
+    test.each(KEY_FIXTURES.map((f) => [f.title, f] as const))(
+        '%s',
+        (_title, f) => {
+            expect(stitchKey.of(fixtureStitch(f), f.input)).toEqual(f.key);
+        },
+    );
+});
+
+// The key is persisted and shown in devtools; the raw input never is. Every public output of this
+// package that carries a key is checked for the raw secret.
+describe('no public key output carries a raw secret (#880)', () => {
+    const secret = 'sk-live-880-NEVER';
+    const input = {
+        headers: { authorization: `Bearer ${secret}` },
+        query: { api_key: secret },
+        body: { nested: [{ password: secret }] },
+    };
+    const s = Object.assign(
+        unaryStitch<string>(async () => 'x'),
+        {
+            __config: { path: '/x' },
+        },
+    );
+
+    test('stitchKey.of / .input / stitchQueryOptions().queryKey', () => {
+        for (const out of [
+            stitchKey.of(s, input),
+            stitchKey.input(input),
+            stitchQueryOptions(s, input).queryKey,
+        ]) {
+            expect(JSON.stringify(out)).not.toContain(secret);
+        }
+    });
+
+    test('nothing on the barrel returns a non-redacting key', () => {
+        // The change detector the react/vue bindings keep is private to each binding: a public,
+        // non-redacting serialiser here would be one `queryKey: …` away from a leak.
+        expect(Object.keys(api).filter((k) => /change|dep/i.test(k))).toEqual(
+            [],
+        );
     });
 });
 

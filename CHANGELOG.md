@@ -11,6 +11,82 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Added
+
+- **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
+  commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
+increase-if-necessary`, so it leaves a range that already admits the new release alone.
+- **The API contract states that a union core emits may gain members in a minor release.**
+  ([#840](https://github.com/rejifald/StitchAPI/issues/840)) New rule P27 in `docs/CONTRACT.md`:
+  `StitchEvent`'s `type`, `ProgressPhase`, `DriftChange`, `CacheOutcome`, `Inspection.source`,
+  `SecurityScheme`, `AuthFailureResult.category` and the `StitchError` subclasses are
+  open for extension, consumers handle an unknown value in a `default` branch, and removing or
+  renaming a member is still breaking. Config inputs stay closed. The Stability page gains an
+  "Adding union members" section, and each of those unions carries the line in its JSDoc. No union
+  member changes.
+- **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
+
+### Changed
+
+- **Peer floors raised by Dependabot dev-dependency bumps are restored.** ([#855](https://github.com/rejifald/StitchAPI/issues/855))
+  The dev-dependency group had rewritten `peerDependencies` along with the dev ranges, locking out
+  consumers on older upstreams. Back to the `1.0.0-rc.7` floors: `@stitchapi/elysia` `elysia`
+  `^1.0.0`, `@stitchapi/fingerprint-arktype` `arktype` `^2.2.3`, `@stitchapi/fingerprint-valibot`
+  `valibot` `^1.4.2`, `@stitchapi/solid` `solid-js` `^1.9.14`, `@stitchapi/vue` `vue` `^3.5.40`,
+  `@stitchapi/docs-mcp` `@huggingface/transformers` `^4.2.0`. Lowering a floor admits more
+  installs and breaks none.
+- **Breaking, pre-GA: `StitchError.body` and `RateLimitError.response` are now non-enumerable.**
+  ([#893](https://github.com/rejifald/StitchAPI/issues/893)) Both stay readable as `err.body` and
+  `err.response`, but `Object.keys`, `for…in`, spread, `Object.assign` and structural serializers no
+  longer see them. pino's standard `err` serializer used to write the unredacted upstream body
+  (tokens, customer records) into the log line, bypassing `toJSON`. Code that copied an error's keys
+  to read `body` must read `err.body` directly. `@stitchapi/rtk-query`'s serialized error no longer
+  carries `body` and now emits the scrubbed `url` and `message` from `toJSON`; `StitchQueryFnError`
+  drops its `body` field.
+
+- **BREAKING (pre-GA): the MCP server's wire outputs are valid and truthful.**
+  ([#865](https://github.com/rejifald/StitchAPI/issues/865)) Agents key on these, so read them
+  before upgrading:
+    - A `run_stitch` result for `undefined` (a 204) is now an empty `content` array, not
+      `{ type: 'text' }` with no `text` (an invalid `CallToolResult`). A `BigInt` in a result is a
+      decimal string instead of throwing; a string is sent raw and any other value as JSON.
+    - `initialize` echoes `protocolVersion` only for a supported version (`2025-03-26`,
+      `2025-06-18`); any other string now gets `2025-06-18`, where it used to be echoed back.
+    - `list_stitches` reports the method the surface sends (`POST` for GraphQL and LLM stitches, not
+      `GET`) and gains `endpoint` (the URL-scrubbed target, so a `url:` stitch no longer shows only
+      `path: ''`) and `surface`. `describe_stitch`, `stitch diagram` and `stitch init --project`
+      share the method fix: a GraphQL or LLM stitch reads `POST` there too.
+    - `run_stitch` with a non-object `arguments` (`null`, a number, an array, a string) returns an
+      `isError` result and makes no request; it used to run with `{}`.
+    - The MCP docs state three tools and use the `arguments` key of `tools/call`.
+
+- **BREAKING CHANGE (`@stitchapi/query-core`, `@stitchapi/swr` and every binding that re-exports
+  `stitchKey`): the query-key format changes, once, before it freezes at 1.0.**
+  ([#880](https://github.com/rejifald/StitchAPI/issues/880)) Query keys are persisted by cache
+  providers (`persistQueryClient`, SWR cache providers), so every persisted entry misses once
+  after the upgrade and refills; a hand-written key passed to `invalidateQueries` or `mutate` must
+  be rebuilt with `stitchKey.of` / `stitchKey.name` / `swrKey`. The key is still
+  `[name, input]`. What changed:
+    - **The name of a nameless stitch describes its request.** It was `path ?? url`, so two
+      nameless stitches differing only by `baseUrl`, `method` or GraphQL `document` shared one
+      cache entry. It is now the surface kind (left out for `http`), the method (left out for
+      `GET`), the endpoint (`url`, else `baseUrl` joined to `path`) and `doc:<digest>` for a
+      GraphQL document: `POST https://api.example.com/users`,
+      `graphql https://api.example.com/graphql doc:…`. When core scrubbed a literal secret out of
+      the endpoint (#892), `[redacted:<digest>]` of the real endpoint is appended, so stitches
+      differing only by that secret differ too. A stitch with a `name` keys by its name, as
+      before.
+    - **A redacted value is `[redacted:<digest>]`, not the constant `[redacted]`.** The digest is
+      a 64-bit non-cryptographic hash of the value, so two different tokens give two different
+      keys without either appearing in one. It is deterministic and unsalted, so it does not
+      protect a low-entropy secret (a PIN, a short password) from someone who can read the cache
+      and test guesses.
+    - **Redaction reaches every depth of the input** — `headers`, `query`, `params`, `body` and
+      `variables` — by the same rule as before (the header denylist, a name ending in `-key` or
+      containing `session`, and `secrets.has`).
+    - **A `bigint` is written as `{ $bigint: '<digits>' }`**, so the key survives
+      `JSON.stringify`; a circular input throws a `TypeError` naming the path of the cycle.
+
 ### Fixed
 
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
@@ -19,6 +95,42 @@ npm release are grouped under the in-development version that introduced them.
   `kind: string`, so `__config.kind ?? 'http'` is no longer needed. `stubStitch` (`stitchapi/testing`)
   sets `kind: 'http'` on its `__config` too, matching a real stitch. Code that builds a
   `RedactedStitchConfig` by hand must add `kind`.
+
+- **Under CommonJS, `stitchapi` and every `stitchapi/*` subpath share one `StitchError` and one
+  `RateLimitError` class.** ([#896](https://github.com/rejifald/StitchAPI/issues/896)) The CJS
+  build did not code-split, so `lib/graphql.js`, `lib/sse.js`, `lib/stream.js`, `lib/llm.js`,
+  `lib/postmessage.js`, `lib/download.js` and `lib/testing.js` each carried their own copy of both
+  classes beside the root's: 8 definitions of each in the CJS output. An error thrown through a
+  subpath failed `e instanceof StitchError` / `e instanceof RateLimitError` against the classes
+  `require('stitchapi')` exports. The CJS build now code-splits like the ESM one, so each class is
+  defined once and `instanceof` holds across the root and every subpath. The CJS output shrinks
+  from 587 KB to 150 KB in all, and `require('stitchapi')` now loads the cache engine and the OTLP
+  exporter lazily, with a `require` on first use, as the ESM build does. The ESM build's tree-shaken
+  size is unchanged. Across two copies of the package in one process (the CJS build beside the ESM
+  one, or two installed versions) `instanceof` still cannot hold: check with `isStitchError`.
+- **`throttle: { delegate: true }` now throws `RateLimitError` when an `sse` or `stream` stitch is
+  rate-limited on open.** It used to throw a plain `StitchError`, so `retryAfter` and the
+  response were only reachable on the buffered path, and the `error` event carried no
+  `retryAfter`. Both surfaces now match the buffered call, and the rejection is still terminal
+  (no reconnect). `RateLimitError` subclasses `StitchError`, so existing `instanceof` checks keep working.
+
+- **`@stitchapi/react` and `@stitchapi/vue` refetch when an `Authorization` header changes, and a
+  `bigint` input no longer refetches on every render.**
+  ([#880](https://github.com/rejifald/StitchAPI/issues/880)) The hooks detected input changes with
+  the redacted query key, so a new token looked like the old one and the call was not re-run; a
+  `bigint` made `JSON.stringify` throw, and the fallback was a random key that re-ran the call on
+  every render. Each binding now keeps a private change key that holds the raw input in memory
+  only — it is not returned, logged, exported or put in a query key — and serialises a `bigint`,
+  a function and a cycle deterministically.
+
+### Security
+
+- **A secret nested in a query input no longer reaches the query key.**
+  ([#880](https://github.com/rejifald/StitchAPI/issues/880)) `stitchKey` and `swrKey` redacted
+  header values only, so `query: { access_token }`, `params: { apiKey }` or a `password` inside
+  `body` was written in clear into keys that cache providers persist and devtools display —
+  although the docs said registered secret names were redacted from keys. Every secret-named
+  field is now replaced at any depth.
 
 ## [1.0.0-rc.9] — 2026-10-22
 

@@ -28,6 +28,10 @@ const output = S.standardSchemaV1(S.Struct({ id: S.Number }));
 `effect` is a **peer dependency**. Compliance is proven against
 `conformance.fingerprint` from `stitchapi/testing`.
 
+## Token stability
+
+Tokens are cache keys, so a walker change that moves any token must bump this package's `fpN` tag. A golden test (`test/golden.spec.ts`) pins the tokens; see [CONTRACT P28](../../docs/CONTRACT.md#p28--a-fingerprint-tokens-tag-is-pinned-by-a-golden-test).
+
 ## Contributing
 
 Issues and pull requests are welcome — see the [contributing guide](../../CONTRIBUTING.md) for local setup, the verify gate, and how to open a PR against `main`.

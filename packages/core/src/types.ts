@@ -70,6 +70,8 @@ export type DriftLevel = 'error' | 'warn' | 'info' | 'verbose';
  * schema coerced — a hidden wire-type shift), `defaulted` (a `.default()` fired because the field
  * was absent). `invalid` is the **hard** validation failure (missing-required / incompatible) that
  * throws.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type DriftChange = 'undeclared' | 'coerced' | 'defaulted' | 'invalid';
 /** The soft (diff-derived) drift kinds — the ones whose level is configurable. */
@@ -1444,6 +1446,8 @@ export interface AuthContext {
  * JSON (the contract gate) and `stitch export --openapi` can emit `components.securitySchemes`. It
  * NEVER carries a token, key value, or password — only the scheme's type and the parameter
  * names/URLs that are public in any OpenAPI document.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type SecurityScheme =
     | { type: 'http'; scheme: 'bearer' | 'basic'; bearerFormat?: string }
@@ -1522,6 +1526,11 @@ export interface Hooks {
 }
 
 // ---- Events (the streaming spine) -----------------------------------------
+/**
+ * The phase a `progress` event reports.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
+ */
 export type ProgressPhase =
     | 'auth'
     | 'request'
@@ -1544,6 +1553,8 @@ export type ProgressPhase =
  * 'request'`, the PAGE that just completed on `phase: 'paginate'`. Only those carry ids today; the
  * meaning is the same wherever one is added, so a later change that stamps ids on every event
  * (#874) fills in fields that already exist rather than renaming any.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type StitchEvent<T = unknown> =
     | {
@@ -2044,6 +2055,9 @@ export interface StitchErrorResult {
  * URL holds the key): userinfo dropped, secret query values read `REDACTED`, in an absolute,
  * schemeless or relative URL alike. The original error rides on `cause`, unmodified and so with its
  * raw message.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a subclass, so test `instanceof
+ * StitchError` and handle an unknown subclass generically.
  */
 export class StitchError extends Error {
     /** HTTP status when the failure came from a response; `undefined` for transport/internal errors. */
@@ -2054,11 +2068,14 @@ export class StitchError extends Error {
      * The parsed response body of the failing response (an API's `{ error: "..." }` payload),
      * when the failure came from an HTTP response; `undefined` for transport/internal errors. Only
      * populated on the awaited / `.safe()` path — it is carried over the non-enumerable error
-     * channel and so never serialises into a trace sink. It is UNREDACTED upstream data, so
-     * {@link StitchError.toJSON} leaves it out: read `err.body` deliberately, never via
-     * `JSON.stringify(err)`.
+     * channel and so never serialises into a trace sink. It is UNREDACTED upstream data, so it is a
+     * NON-enumerable property (readable as `err.body`, invisible to `Object.keys`, spread and
+     * structural serializers such as pino's `err`) and {@link StitchError.toJSON} leaves it out:
+     * read `err.body` deliberately.
      */
-    readonly body?: unknown;
+    // `declare`: a real field would be emitted as an own enumerable `body = undefined` before the
+    // constructor's `defineProperty` runs, and `defineProperty` keeps an existing slot enumerable.
+    declare readonly body?: unknown;
     /**
      * The final request URL (after redirects) of the failing response, when the transport exposes
      * it. The live value, unscrubbed — {@link StitchError.toJSON} emits it with userinfo and secret
@@ -2083,7 +2100,10 @@ export class StitchError extends Error {
         Object.defineProperty(this, STITCH_ERROR, { value: true });
         this.status = opts.status;
         this.attempts = opts.attempts ?? 0;
-        if (opts.body !== undefined) this.body = opts.body;
+        // Non-enumerable (still readable): a serializer that copies own enumerable keys (pino's
+        // `err`, a spread) must not carry the unredacted upstream body.
+        if (opts.body !== undefined)
+            Object.defineProperty(this, 'body', { value: opts.body });
         if (opts.url !== undefined) this.url = opts.url;
     }
 
@@ -2183,6 +2203,8 @@ export interface Inspection<T> {
      * killed the request before any body arrived (then `raw` is `null` and `source` is still `'live'`).
      * The contract is "`source` tells you whether `raw` _could_ exist," not "`source === 'live'` ⟹
      * `raw !== null`."
+     *
+     * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
      */
     source: 'live' | 'cache' | 'stream';
 }
@@ -2192,6 +2214,8 @@ export interface Inspection<T> {
  * `'hit'` / `'hit (revalidated)'` / `'miss'` mirror the engine's `phase:'cache'` events; `'bypass'`
  * is a run that skipped the cache (the default `.report()` probe, or a runtime non-cacheable case);
  * `'disabled'` is a stitch with no `cache` block configured at all.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type CacheOutcome =
     'hit' | 'hit (revalidated)' | 'miss' | 'bypass' | 'disabled';

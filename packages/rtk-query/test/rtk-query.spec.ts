@@ -9,6 +9,7 @@ import type {
 } from '../src';
 
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query';
+import { StitchError } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
 import { describe, expect, test } from 'vitest';
 
@@ -85,12 +86,12 @@ describe('stitchQueryFn', () => {
         expect(result.error && typeof result.error).toBe('object');
     });
 
-    test('preserves the P10 field set — body included — across serialisation', async () => {
+    test('preserves the P10 field set — except the unredacted body — across serialisation', async () => {
         class RichError extends Error {
             override name = 'StitchError';
             status = 502;
             attempts = 3;
-            body = { error: 'bad gateway', upstream: ['a', 'b'] }; // parsed JSON payload → carried
+            body = { error: 'bad gateway', upstream: ['a', 'b'] }; // unredacted upstream data → dropped
             url = 'https://api.example.com/users/1';
         }
         const qfn = stitchQueryFn(
@@ -105,11 +106,30 @@ describe('stitchQueryFn', () => {
             message: 'bad gateway',
             status: 502,
             attempts: 3,
-            body: { error: 'bad gateway', upstream: ['a', 'b'] },
             url: 'https://api.example.com/users/1',
         });
         // The whole error survives a real JSON round trip intact (Redux persistence).
         expect(JSON.parse(JSON.stringify(result.error))).toEqual(result.error);
+    });
+
+    test('a real StitchError serialises with no body and a scrubbed url (#893)', async () => {
+        const qfn = stitchQueryFn(
+            unaryStitch(async () => {
+                throw new StitchError('bad gateway', {
+                    status: 502,
+                    attempts: 1,
+                    body: { access_token: 'bsecret893' },
+                    url: 'https://u:upass893@api.example.test/x?api_key=qsecret893&a=1',
+                });
+            }),
+        );
+        const result = await qfn({});
+        expect(result.error).not.toHaveProperty('body');
+        const out = JSON.stringify(result.error);
+        for (const s of ['bsecret893', 'upass893', 'qsecret893'])
+            expect(out).not.toContain(s);
+        expect(result.error).toMatchObject({ status: 502, attempts: 1 });
+        expect(result.error?.url).toContain('api.example.test');
     });
 
     test('drops non-JSON-survivable fields and the raw response carrier', async () => {
