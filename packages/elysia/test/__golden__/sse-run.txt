@@ -1,0 +1,10 @@
+data: hello
+
+data: {"text":"wor","n":1}
+
+data: two
+data: lines
+
+event: error
+data: error
+

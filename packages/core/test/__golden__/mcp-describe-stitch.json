@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\n  \"name\": \"getUser\",\n  \"endpoint\": \"GET https://api.example.test/users/{id}?sig=REDACTED\",\n  \"surface\": \"http\",\n  \"input\": {\n    \"params\": false,\n    \"query\": false,\n    \"body\": false,\n    \"headers\": false\n  },\n  \"output\": {\n    \"validated\": false,\n    \"pick\": null\n  },\n  \"auth\": null,\n  \"policies\": {\n    \"retry\": true,\n    \"throttle\": false,\n    \"cache\": false,\n    \"timeout\": false\n  },\n  \"pipeline\": [\n    \"call\",\n    \"GET https://api.example.test/users/{id}?sig=REDACTED\",\n    \"retry\",\n    \"http interpret\",\n    \"result\"\n  ],\n  \"diagram\": \"flowchart TD\\n  subgraph s0_getUser[\\\"getUser\\\"]\\n    direction LR\\n    s0_getUser_0([\\\"call\\\"]) --> s0_getUser_1[\\\"GET https://api.example.test/users/{id}?sig=REDACTED\\\"] --> s0_getUser_2[\\\"retry ×3\\\"] --> s0_getUser_3[\\\"http interpret\\\"] --> s0_getUser_4([\\\"result\\\"])\\n  end\\n\"\n}"
+      }
+    ]
+  }
+}

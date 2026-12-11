@@ -296,7 +296,7 @@ export function createMcpServer(
         return textResult({
             name: a.name,
             endpoint: scrubUrl(endpointLabel(cfg)),
-            surface: cfg.kind ?? 'http', // __config.kind is the surface id string
+            surface: cfg.kind, // __config.kind is the surface id string
             input: {
                 params: inputSlots.params !== undefined,
                 query: inputSlots.query !== undefined,

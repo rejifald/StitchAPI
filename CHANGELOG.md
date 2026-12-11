@@ -112,6 +112,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
+  `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
+  stitch's `__config` always carries its surface id: `'http'` for a plain stitch. The type is now
+  `kind: string`, so `__config.kind ?? 'http'` is no longer needed. `stubStitch` (`stitchapi/testing`)
+  sets `kind: 'http'` on its `__config` too, matching a real stitch. Code that builds a
+  `RedactedStitchConfig` by hand must add `kind`.
+
 - **Under CommonJS, `stitchapi` and every `stitchapi/*` subpath share one `StitchError` and one
   `RateLimitError` class.** ([#896](https://github.com/rejifald/StitchAPI/issues/896)) The CJS
   build did not code-split, so `lib/graphql.js`, `lib/sse.js`, `lib/stream.js`, `lib/llm.js`,

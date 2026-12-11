@@ -88,7 +88,11 @@ Flags: `--print-tag` (print the derived dist-tag and exit), `--changelog`,
        missed, a peer range is stale, scoped access is absent, or the CHANGELOG
        lacks the entry.
 6. [ ] Run the full gate (the same checks CI runs):
-       `pnpm check:format && pnpm check:lint && pnpm check:types && pnpm test && pnpm check:exports`.
+       `pnpm check:format && pnpm check:lint && pnpm check:types && pnpm test && pnpm check:exports && pnpm api:check`.
+       `api:check` holds the committed API reports (`packages/*/api/*.api.md`) to the built
+       declarations; a report diff since the last release is the list of surface changes this
+       release ships, and every loss on a stable surface in it should have a **BREAKING CHANGE**
+       entry (CONTRIBUTING.md § API reports).
 7. [ ] _(optional)_ Dry-run the publish — builds, packs, and resolves the tag
        without uploading:
        `pnpm -r publish --dry-run --no-git-checks --tag "$(node scripts/check-release.mjs --print-tag)"`.

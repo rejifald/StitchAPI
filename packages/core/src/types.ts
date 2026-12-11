@@ -2010,8 +2010,11 @@ export type ResolvedStitchConfig = Omit<StitchConfig, NormalizedSlot | 'kind'> &
  * composition.)
  */
 export type RedactedStitchConfig = Omit<ResolvedStitchConfig, RedactedSlot> & {
-    /** The surface's `id` string (never the live {@link Surface}); absent for the default `http`. */
-    kind?: string;
+    /**
+     * The surface's `id` string (never the live {@link Surface}). Always present: `compose` resolves
+     * an omitted `kind` to the `http` surface, so a plain stitch reads `'http'`.
+     */
+    kind: string;
     /** Non-secret auth scheme projected from the (stripped) live `auth`; feeds `export --openapi`. */
     authScheme?: SecurityScheme;
 };

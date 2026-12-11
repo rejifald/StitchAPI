@@ -1,0 +1,134 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "golden"
+            }
+          },
+          {
+            "key": "telemetry.sdk.version",
+            "value": {
+              "stringValue": "0.0.0-golden"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "stitchapi",
+            "version": "<version>"
+          },
+          "spans": [
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "00f067aa0ba902b7",
+              "name": "getUser",
+              "kind": 1,
+              "startTimeUnixNano": "1000000000",
+              "endTimeUnixNano": "1500000000",
+              "attributes": [
+                {
+                  "key": "stitch.name",
+                  "value": {
+                    "stringValue": "getUser"
+                  }
+                },
+                {
+                  "key": "stitch.attempts",
+                  "value": {
+                    "intValue": "2"
+                  }
+                }
+              ],
+              "status": {
+                "code": 2,
+                "message": "HTTP 429"
+              },
+              "events": [
+                {
+                  "name": "stitch.drift",
+                  "timeUnixNano": "1300000000",
+                  "attributes": [
+                    {
+                      "key": "stitch.drift.path",
+                      "value": {
+                        "stringValue": "data.email"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "b7ad6b7169203331",
+              "parentSpanId": "00f067aa0ba902b7",
+              "name": "GET /users/{id}",
+              "kind": 3,
+              "startTimeUnixNano": "1001000000",
+              "endTimeUnixNano": "1199000000",
+              "attributes": [
+                {
+                  "key": "http.request.method",
+                  "value": {
+                    "stringValue": "GET"
+                  }
+                },
+                {
+                  "key": "http.response.status_code",
+                  "value": {
+                    "intValue": "503"
+                  }
+                },
+                {
+                  "key": "url.full",
+                  "value": {
+                    "stringValue": "https://api.example.test/users/7"
+                  }
+                },
+                {
+                  "key": "stitch.tags",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "a"
+                        },
+                        {
+                          "stringValue": "b"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "stitch.ratio",
+                  "value": {
+                    "doubleValue": 0.5
+                  }
+                },
+                {
+                  "key": "stitch.cached",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ],
+              "status": {
+                "code": 2
+              },
+              "events": []
+            }
+          ],
+          "schemaUrl": "https://opentelemetry.io/schemas/1.44.0"
+        }
+      ],
+      "schemaUrl": "https://opentelemetry.io/schemas/1.44.0"
+    }
+  ]
+}

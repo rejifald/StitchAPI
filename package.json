@@ -32,7 +32,9 @@
         "gen:media": "node scripts/gen-demo.mjs",
         "gen:readme": "node scripts/gen-readme-metrics.mjs",
         "metrics": "mkdir -p .metrics && pnpm exec fallow --format json --score > .metrics/fallow.json && pnpm --filter stitchapi test:coverage && node scripts/gen-readme-metrics.mjs --refresh",
-        "prepare": "lefthook install"
+        "prepare": "lefthook install",
+        "api:report": "node scripts/api-report.mjs --write",
+        "api:check": "node scripts/api-report.mjs --check && node scripts/api-report-selftest.mjs"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",

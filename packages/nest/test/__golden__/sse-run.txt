@@ -1,0 +1,4 @@
+{"data":"hello"}
+{"data":"{\"text\":\"wor\",\"n\":1}"}
+{"data":"two\nlines"}
+error: error

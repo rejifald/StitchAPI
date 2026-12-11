@@ -7,8 +7,12 @@ import { endpointLabel, pipelineStages } from '../src/config-summary';
 import type { RedactedStitchConfig } from '../src/types';
 
 // The functions read __config purely (structurally); a redacted config is otherwise large and
-// resolved, so build minimal shapes and assert through this single boundary cast.
-const cfg = (o: Record<string, unknown>): RedactedStitchConfig => o;
+// resolved, so build minimal shapes and assert through this single boundary cast. `kind` is always
+// present on a real `__config` (the surface id, `'http'` for a plain stitch), so it defaults here.
+const cfg = (o: Record<string, unknown>): RedactedStitchConfig => ({
+    kind: 'http',
+    ...o,
+});
 
 describe('endpointLabel', () => {
     it('reports POST for a graphql or llm surface, honouring an explicit method', () => {

@@ -130,3 +130,9 @@ pre-push:
         # quote matches it, catching the stale-but-consistent case before the push.
         - name: yakir
           run: '{setup} pnpm --filter stitchapi build && npx --yes ./tools/yakir.tgz check'
+        # API-report gate (#854) — mirrors CI's verify-api job. Rebuilds only the packages whose
+        # declarations are stale, then fails on a report that drifted from them, and on a stable
+        # surface that lost something against origin/main without a declared break. Regenerate with
+        # `pnpm api:report`; see CONTRIBUTING.md § API reports.
+        - name: api-report
+          run: '{setup} pnpm api:check'
