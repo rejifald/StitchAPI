@@ -15,6 +15,21 @@ npm release are grouped under the in-development version that introduced them.
 
 - **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
 
+### Fixed
+
+- **Under CommonJS, `stitchapi` and every `stitchapi/*` subpath share one `StitchError` and one
+  `RateLimitError` class.** ([#896](https://github.com/rejifald/StitchAPI/issues/896)) The CJS
+  build did not code-split, so `lib/graphql.js`, `lib/sse.js`, `lib/stream.js`, `lib/llm.js`,
+  `lib/postmessage.js`, `lib/download.js` and `lib/testing.js` each carried their own copy of both
+  classes beside the root's: 8 definitions of each in the CJS output. An error thrown through a
+  subpath failed `e instanceof StitchError` / `e instanceof RateLimitError` against the classes
+  `require('stitchapi')` exports. The CJS build now code-splits like the ESM one, so each class is
+  defined once and `instanceof` holds across the root and every subpath. The CJS output shrinks
+  from 587 KB to 150 KB in all, and `require('stitchapi')` now loads the cache engine and the OTLP
+  exporter lazily, with a `require` on first use, as the ESM build does. The ESM build's tree-shaken
+  size is unchanged. Across two copies of the package in one process (the CJS build beside the ESM
+  one, or two installed versions) `instanceof` still cannot hold: check with `isStitchError`.
+
 ## [1.0.0-rc.9] — 2026-10-22
 
 `1.0.0-rc.8` was never tagged or published, so this is the first release since `1.0.0-rc.7`.

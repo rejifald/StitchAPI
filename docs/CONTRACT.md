@@ -305,7 +305,7 @@ branches on once the instance is gone (rtk-query stores a plain object).
 While the instance is alive, "is this a stitch failure?" is core's **`isStitchError(err)`**
 (root export), never `err.name === 'StitchError'` (a subclass keeps its own `name`, so that
 check misses `RateLimitError`) and never `instanceof` alone (a second copy of `stitchapi` — the
-CJS build's per-entry bundles, or two installed versions — has its own class). Every
+CJS build loaded beside the ESM one, or two installed versions — has its own class). Every
 `@stitchapi/*` host's `stitchError.is` runs it. The guard reads the
 **`Symbol.for('stitchapi.error')` brand** that `StitchError`'s constructor sets
 (non-enumerable, so a spread or a JSON copy does not carry it). That key is a **frozen
