@@ -922,9 +922,9 @@ const URL_REDACTED = 'REDACTED';
 // default `api_key` already matches a stem; this covers an arbitrary configured name too.
 // Lower-cased on insert so the membership test in `isSecretKey` stays case-insensitive.
 //
-// Process-wide, not module-local: the CJS build bundles one copy of this module per entry, and
-// `require('stitchapi/auth')` registers a key that `require('stitchapi')`'s engine and
-// `require('stitchapi/otlp')`'s sink must both honour (#898). See `processWide`.
+// Process-wide, not module-local: a key registered through one copy of this module must be honoured
+// by every other copy in the process (the CJS and ESM builds side by side, or two installed
+// versions), the engine and the OTLP sink included (#898). See `processWide`.
 const registeredSecretKeys = (): Set<string> =>
     processWide('stitchapi.secretKeys/1', Set<string>);
 

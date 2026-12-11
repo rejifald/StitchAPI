@@ -36,8 +36,9 @@ import type {
 import { envelope, systemClock } from './util';
 
 // Per-seam id so the shared bucket's store-counter key never collides across seams sharing a store.
-// Process-wide: the CJS build bundles `seam` into several entries (`stitchapi`, `/graphql`, `/sse`, …),
-// and a counter per copy would hand two seams that share a store the same id. See `processWide`.
+// Process-wide: a process can hold two copies of `seam` (the CJS and ESM builds side by side, or two
+// installed versions), and a counter per copy would hand two seams that share a store the same id.
+// See `processWide`.
 const seamIds = (): Set<string> =>
     processWide('stitchapi.seamIds/1', Set<string>);
 
