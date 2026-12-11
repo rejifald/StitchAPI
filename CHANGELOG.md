@@ -11,6 +11,21 @@ npm release are grouped under the in-development version that introduced them.
 
 ## [Unreleased]
 
+### Added
+
+- **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
+  commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
+increase-if-necessary`, so it leaves a range that already admits the new release alone.
+- **The API contract states that a union core emits may gain members in a minor release.**
+  ([#840](https://github.com/rejifald/StitchAPI/issues/840)) New rule P27 in `docs/CONTRACT.md`:
+  `StitchEvent`'s `type`, `ProgressPhase`, `DriftChange`, `CacheOutcome`, `Inspection.source`,
+  `SecurityScheme`, `AuthFailureResult.category` and the `StitchError` subclasses are
+  open for extension, consumers handle an unknown value in a `default` branch, and removing or
+  renaming a member is still breaking. Config inputs stay closed. The Stability page gains an
+  "Adding union members" section, and each of those unions carries the line in its JSDoc. No union
+  member changes.
+- **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
+
 ### Changed
 
 - **The bindings' barrels are trimmed to the types their own signatures name, and no barrel
@@ -35,23 +50,6 @@ npm release are grouped under the in-development version that introduced them.
 'fetcher'>`; passing `fetcher` is a type error (it was silently overridden by the stitch).
     - Each of these barrels is now pinned by a `public-surface.spec.ts` / `surface.spec.ts`
       that lists its exports exactly.
-
-### Added
-
-- **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
-  commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
-increase-if-necessary`, so it leaves a range that already admits the new release alone.
-- **The API contract states that a union core emits may gain members in a minor release.**
-  ([#840](https://github.com/rejifald/StitchAPI/issues/840)) New rule P27 in `docs/CONTRACT.md`:
-  `StitchEvent`'s `type`, `ProgressPhase`, `DriftChange`, `CacheOutcome`, `Inspection.source`,
-  `SecurityScheme`, `AuthFailureResult.category` and the `StitchError` subclasses are
-  open for extension, consumers handle an unknown value in a `default` branch, and removing or
-  renaming a member is still breaking. Config inputs stay closed. The Stability page gains an
-  "Adding union members" section, and each of those unions carries the line in its JSDoc. No union
-  member changes.
-- **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
-
-### Changed
 
 - **Peer floors raised by Dependabot dev-dependency bumps are restored.** ([#855](https://github.com/rejifald/StitchAPI/issues/855))
   The dev-dependency group had rewritten `peerDependencies` along with the dev ranges, locking out
