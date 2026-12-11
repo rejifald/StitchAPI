@@ -51,6 +51,34 @@ The changelog records the graduation, and from that release the surface carries 
 
 The rule is [P26 of the API contract](https://github.com/rejifald/StitchAPI/blob/main/docs/CONTRACT.md#p26--an-experimental-tier-sits-outside-the-freeze); a lint reads its member list and fails the build if an exported symbol of a listed surface is missing its tag, or if a stable file imports one.
 
+## Adding union members
+
+A minor release can add a member to a union StitchAPI hands to you. A new event `type`, a new `ProgressPhase`, a new `DriftChange`, a new `CacheOutcome`, a new `SecurityScheme`, a new auth failure `category`, a new `StitchError` subclass: none of these is a breaking change. Removing or renaming a member still is.
+
+This covers only what you read. A value you pass in, such as a `DriftLevel` or a `BackoffCurve`, is a closed set, and narrowing it is breaking.
+
+So give every `switch` over an emitted union a `default` branch:
+
+```ts
+import type { StitchEvent } from 'stitchapi';
+
+function describe(event: StitchEvent): string {
+    switch (event.type) {
+        case 'start':
+            return `${event.method} ${event.url}`;
+        case 'done':
+            return 'finished';
+        default:
+            // A type added in a later minor lands here. Ignore it or log it.
+            return event.type;
+    }
+}
+```
+
+For errors, test `err instanceof StitchError`. A subclass added later is still a `StitchError`.
+
+The rule is [P27 of the API contract](https://github.com/rejifald/StitchAPI/blob/main/docs/CONTRACT.md#p27--a-union-core-emits-is-open-for-extension). Each emitted union carries an "Open for extension" line in its JSDoc.
+
 ## See also
 
 <Cards>
