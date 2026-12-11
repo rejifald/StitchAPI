@@ -70,6 +70,8 @@ export type DriftLevel = 'error' | 'warn' | 'info' | 'verbose';
  * schema coerced — a hidden wire-type shift), `defaulted` (a `.default()` fired because the field
  * was absent). `invalid` is the **hard** validation failure (missing-required / incompatible) that
  * throws.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type DriftChange = 'undeclared' | 'coerced' | 'defaulted' | 'invalid';
 /** The soft (diff-derived) drift kinds — the ones whose level is configurable. */
@@ -1444,6 +1446,8 @@ export interface AuthContext {
  * JSON (the contract gate) and `stitch export --openapi` can emit `components.securitySchemes`. It
  * NEVER carries a token, key value, or password — only the scheme's type and the parameter
  * names/URLs that are public in any OpenAPI document.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type SecurityScheme =
     | { type: 'http'; scheme: 'bearer' | 'basic'; bearerFormat?: string }
@@ -1522,6 +1526,11 @@ export interface Hooks {
 }
 
 // ---- Events (the streaming spine) -----------------------------------------
+/**
+ * The phase a `progress` event reports.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
+ */
 export type ProgressPhase =
     | 'auth'
     | 'request'
@@ -1544,6 +1553,8 @@ export type ProgressPhase =
  * 'request'`, the PAGE that just completed on `phase: 'paginate'`. Only those carry ids today; the
  * meaning is the same wherever one is added, so a later change that stamps ids on every event
  * (#874) fills in fields that already exist rather than renaming any.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type StitchEvent<T = unknown> =
     | {
@@ -2041,6 +2052,9 @@ export interface StitchErrorResult {
  * URL holds the key): userinfo dropped, secret query values read `REDACTED`, in an absolute,
  * schemeless or relative URL alike. The original error rides on `cause`, unmodified and so with its
  * raw message.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a subclass, so test `instanceof
+ * StitchError` and handle an unknown subclass generically.
  */
 export class StitchError extends Error {
     /** HTTP status when the failure came from a response; `undefined` for transport/internal errors. */
@@ -2180,6 +2194,8 @@ export interface Inspection<T> {
      * killed the request before any body arrived (then `raw` is `null` and `source` is still `'live'`).
      * The contract is "`source` tells you whether `raw` _could_ exist," not "`source === 'live'` ⟹
      * `raw !== null`."
+     *
+     * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
      */
     source: 'live' | 'cache' | 'stream';
 }
@@ -2189,6 +2205,8 @@ export interface Inspection<T> {
  * `'hit'` / `'hit (revalidated)'` / `'miss'` mirror the engine's `phase:'cache'` events; `'bypass'`
  * is a run that skipped the cache (the default `.report()` probe, or a runtime non-cacheable case);
  * `'disabled'` is a stitch with no `cache` block configured at all.
+ *
+ * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
  */
 export type CacheOutcome =
     'hit' | 'hit (revalidated)' | 'miss' | 'bypass' | 'disabled';
