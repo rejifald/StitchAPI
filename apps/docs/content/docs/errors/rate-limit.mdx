@@ -79,7 +79,8 @@ purpose.
 - **Read it off the stream instead.** If you consume
   [the event stream](/docs/concepts/event-stream) rather than awaiting, the same
   outcome arrives as an `error` event carrying `status` and `retryAfter` — no
-  `try`/`catch` needed.
+  `try`/`catch` needed. The `sse` and `stream` surfaces raise it the same way
+  when the opening request is rate-limited, and never reconnect.
 - **Branch without throwing.** `.safe()` returns the very same `RateLimitError`
   in `error` — `SafeResult.error` is typed `StitchError`, and this is one, so
   nothing is downgraded. `instanceof RateLimitError`, `retryAfter`, `body` and

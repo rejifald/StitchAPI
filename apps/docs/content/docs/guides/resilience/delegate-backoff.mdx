@@ -91,6 +91,10 @@ for await (const ev of fetchPage.stream({ params: { id: '42' } })) {
 }
 ```
 
+The `sse` and `stream` surfaces behave the same: a
+rate-limit status on the request that opens the stream rejects with the same
+`RateLimitError` (same `retryAfter`, same `response`) and is never reconnected.
+
 ## What still runs
 
 Delegate mode changes _only_ how a rate-limit status is handled. Everything else

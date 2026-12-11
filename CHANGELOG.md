@@ -37,6 +37,11 @@ npm release are grouped under the in-development version that introduced them.
   exporter lazily, with a `require` on first use, as the ESM build does. The ESM build's tree-shaken
   size is unchanged. Across two copies of the package in one process (the CJS build beside the ESM
   one, or two installed versions) `instanceof` still cannot hold: check with `isStitchError`.
+- **`throttle: { delegate: true }` now throws `RateLimitError` when an `sse` or `stream` stitch is
+  rate-limited on open.** It used to throw a plain `StitchError`, so `retryAfter` and the
+  response were only reachable on the buffered path, and the `error` event carried no
+  `retryAfter`. Both surfaces now match the buffered call, and the rejection is still terminal
+  (no reconnect). `RateLimitError` subclasses `StitchError`, so existing `instanceof` checks keep working.
 
 ## [1.0.0-rc.9] — 2026-10-22
 
