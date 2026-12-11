@@ -32,12 +32,6 @@ export type { AsyncStorageLike } from '@stitchapi/react-native';
 export type { AsyncStorageStoreOptions } from '@stitchapi/react-native';
 ```
 
-### `CreateStitchQueryOptions`
-
-```ts
-export type { CreateStitchQueryOptions } from '@stitchapi/query-core';
-```
-
 ### `EventSubscriptionLike`
 
 ```ts
@@ -73,13 +67,13 @@ export type { NetInfoStateLike } from '@stitchapi/react-native';
 ### `QueryInput`
 
 ```ts
-export type { QueryInput } from '@stitchapi/query-core';
+export type { QueryInput } from '@stitchapi/react-native';
 ```
 
 ### `QueryOutput`
 
 ```ts
-export type { QueryOutput } from '@stitchapi/query-core';
+export type { QueryOutput } from '@stitchapi/react-native';
 ```
 
 ### `ReconnectRefetchOptions`
@@ -92,24 +86,6 @@ export type { ReconnectRefetchOptions } from '@stitchapi/react-native';
 
 ```ts
 export type { Refetchable } from '@stitchapi/react-native';
-```
-
-### `RnStreamAdapterOptions`
-
-```ts
-export type { RnStreamAdapterOptions } from '@stitchapi/react-native';
-```
-
-### `RnStreamingXhr`
-
-```ts
-export type { RnStreamingXhr } from '@stitchapi/react-native';
-```
-
-### `RnStreamingXhrCtor`
-
-```ts
-export type { RnStreamingXhrCtor } from '@stitchapi/react-native';
 ```
 
 ### `SecureStoreLike`
@@ -125,37 +101,31 @@ interface SecureStoreLike {
 ### `StitchLike`
 
 ```ts
-export type { StitchLike } from '@stitchapi/query-core';
-```
-
-### `StitchQuery`
-
-```ts
-export type { StitchQuery } from '@stitchapi/query-core';
+export type { StitchLike } from '@stitchapi/react-native';
 ```
 
 ### `StitchQueryOptions`
 
 ```ts
-export type { StitchQueryOptions } from '@stitchapi/query-core';
+export type { StitchQueryOptions } from '@stitchapi/react-native';
 ```
 
 ### `StitchQueryResult`
 
 ```ts
-export type { StitchQueryResult } from '@stitchapi/query-core';
+export type { StitchQueryResult } from '@stitchapi/react-native';
 ```
 
 ### `UseStitchOptions`
 
 ```ts
-export type { UseStitchOptions } from '@stitchapi/react';
+export type { UseStitchOptions } from '@stitchapi/react-native';
 ```
 
 ### `UseStitchResult`
 
 ```ts
-export type { UseStitchResult } from '@stitchapi/react';
+export type { UseStitchResult } from '@stitchapi/react-native';
 ```
 
 ### `asyncStorageStore`
@@ -188,28 +158,16 @@ export { onAppActive } from '@stitchapi/react-native';
 export { onReconnect } from '@stitchapi/react-native';
 ```
 
-### `rnStreamAdapter`
-
-```ts
-export { rnStreamAdapter } from '@stitchapi/react-native';
-```
-
-### `rnStreamingPolyfills`
-
-```ts
-export { rnStreamingPolyfills } from '@stitchapi/react-native';
-```
-
 ### `stitchKey`
 
 ```ts
-export { stitchKey } from '@stitchapi/query-core';
+export { stitchKey } from '@stitchapi/react-native';
 ```
 
 ### `stitchQueryOptions`
 
 ```ts
-export { stitchQueryOptions } from '@stitchapi/query-core';
+export { stitchQueryOptions } from '@stitchapi/react-native';
 ```
 
 ### `useAppActiveRefetch`
@@ -227,11 +185,11 @@ export { useReconnectRefetch } from '@stitchapi/react-native';
 ### `useStitch`
 
 ```ts
-export { useStitch } from '@stitchapi/react';
+export { useStitch } from '@stitchapi/react-native';
 ```
 
 ### `useStitchStream`
 
 ```ts
-export { useStitchStream } from '@stitchapi/react';
+export { useStitchStream } from '@stitchapi/react-native';
 ```

@@ -8,12 +8,6 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 
 ## Exports
 
-### `CreateStitchQueryOptions`
-
-```ts
-export type { CreateStitchQueryOptions } from '@stitchapi/query-core';
-```
-
 ### `InjectStitchOptions`
 
 ```ts
@@ -63,12 +57,6 @@ export type { QueryOutput } from '@stitchapi/query-core';
 
 ```ts
 export type { StitchLike } from '@stitchapi/query-core';
-```
-
-### `StitchQuery`
-
-```ts
-export type { StitchQuery } from '@stitchapi/query-core';
 ```
 
 ### `StitchQueryOptions`

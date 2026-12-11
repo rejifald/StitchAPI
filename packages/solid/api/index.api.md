@@ -15,12 +15,6 @@ interface CreateStitchOptions<T> extends Omit<CreateStitchQueryOptions<T>, 'stre
 }
 ```
 
-### `CreateStitchQueryOptions`
-
-```ts
-export type { CreateStitchQueryOptions } from '@stitchapi/query-core';
-```
-
 ### `MaybeAccessor`
 
 ```ts
@@ -53,12 +47,6 @@ interface SolidStitchStore<T> {
 
 ```ts
 export type { StitchLike } from '@stitchapi/query-core';
-```
-
-### `StitchQuery`
-
-```ts
-export type { StitchQuery } from '@stitchapi/query-core';
 ```
 
 ### `StitchQueryOptions`

@@ -42,6 +42,6 @@ declare function swrKey<T, Input = unknown>(stitch: StitchLike<T, Input>, input:
 ### `useStitchSWR`
 
 ```ts
-declare function useStitchSWR<S extends StitchLike<unknown, never>>(stitch: S, input: QueryInput<S>, options?: SWRConfiguration<QueryOutput<S>>): SWRResponse<QueryOutput<S>>;
-declare function useStitchSWR<T, Input = unknown>(stitch: StitchLike<T, Input>, input: Input, options?: SWRConfiguration<T>): SWRResponse<T>;
+declare function useStitchSWR<S extends StitchLike<unknown, never>>(stitch: S, input: QueryInput<S>, options?: Omit<SWRConfiguration<QueryOutput<S>>, 'fetcher'>): SWRResponse<QueryOutput<S>>;
+declare function useStitchSWR<T, Input = unknown>(stitch: StitchLike<T, Input>, input: Input, options?: Omit<SWRConfiguration<T>, 'fetcher'>): SWRResponse<T>;
 ```

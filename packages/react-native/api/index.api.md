@@ -45,12 +45,6 @@ interface AsyncStorageStoreOptions {
 }
 ```
 
-### `CreateStitchQueryOptions`
-
-```ts
-export type { CreateStitchQueryOptions } from '@stitchapi/query-core';
-```
-
 ### `EventSubscriptionLike`
 
 ```ts
@@ -78,13 +72,13 @@ interface NetInfoStateLike {
 ### `QueryInput`
 
 ```ts
-export type { QueryInput } from '@stitchapi/query-core';
+export type { QueryInput } from '@stitchapi/react';
 ```
 
 ### `QueryOutput`
 
 ```ts
-export type { QueryOutput } from '@stitchapi/query-core';
+export type { QueryOutput } from '@stitchapi/react';
 ```
 
 ### `ReconnectRefetchOptions`
@@ -143,25 +137,19 @@ type RnStreamingXhrCtor = new () => RnStreamingXhr;
 ### `StitchLike`
 
 ```ts
-export type { StitchLike } from '@stitchapi/query-core';
-```
-
-### `StitchQuery`
-
-```ts
-export type { StitchQuery } from '@stitchapi/query-core';
+export type { StitchLike } from '@stitchapi/react';
 ```
 
 ### `StitchQueryOptions`
 
 ```ts
-export type { StitchQueryOptions } from '@stitchapi/query-core';
+export type { StitchQueryOptions } from '@stitchapi/react';
 ```
 
 ### `StitchQueryResult`
 
 ```ts
-export type { StitchQueryResult } from '@stitchapi/query-core';
+export type { StitchQueryResult } from '@stitchapi/react';
 ```
 
 ### `UseStitchOptions`
@@ -212,13 +200,13 @@ declare const rnStreamingPolyfills: {
 ### `stitchKey`
 
 ```ts
-export { stitchKey } from '@stitchapi/query-core';
+export { stitchKey } from '@stitchapi/react';
 ```
 
 ### `stitchQueryOptions`
 
 ```ts
-export { stitchQueryOptions } from '@stitchapi/query-core';
+export { stitchQueryOptions } from '@stitchapi/react';
 ```
 
 ### `useAppActiveRefetch`

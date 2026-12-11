@@ -32,24 +32,6 @@ type QueryInput<S> = S extends Stitch<infer _O, infer I> ? I : S extends StitchL
 type QueryOutput<S> = S extends Stitch<infer O, infer _I> ? O : S extends StitchLike<infer O, infer _I2> ? O : unknown;
 ```
 
-### `Stitch`
-
-```ts
-export type { Stitch } from 'stitchapi';
-```
-
-### `StitchCallResult`
-
-```ts
-type StitchCallResult<T> = PromiseLike<T> & StreamableResult<T>;
-```
-
-### `StitchEvent`
-
-```ts
-export type { StitchEvent } from 'stitchapi';
-```
-
 ### `StitchLike`
 
 ```ts
@@ -100,20 +82,6 @@ interface StitchQueryResult<T> {
 type StitchQueryStatus = 'idle' | 'pending' | 'streaming' | 'success' | 'error';
 ```
 
-### `StitchResult`
-
-```ts
-export type { StitchResult } from 'stitchapi';
-```
-
-### `StreamableResult`
-
-```ts
-interface StreamableResult<T> {
-    stream(): AsyncIterable<StitchEvent<T>>;
-}
-```
-
 ### `createStitchQuery`
 
 ```ts
@@ -141,6 +109,20 @@ declare function stitchQueryOptions<T, Input = unknown>(stitch: StitchLike<T, In
 ## Referenced, not exported
 
 Declarations the exports above reach without exporting them. A consumer still depends on their shape.
+
+### `StitchCallResult`
+
+```ts
+type StitchCallResult<T> = PromiseLike<T> & StreamableResult<T>;
+```
+
+### `StreamableResult`
+
+```ts
+interface StreamableResult<T> {
+    stream(): AsyncIterable<StitchEvent<T>>;
+}
+```
 
 ### `deriveQueryKey`
 
