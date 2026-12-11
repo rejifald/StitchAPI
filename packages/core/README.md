@@ -155,9 +155,10 @@ $ pnpm add stitchapi@rc
 Once the package is installed, you can import the library using `import` or `require` approach:
 
 ```js
-import { stitch } from "stitchapi";
+import { stitch } from 'stitchapi';
+
 // either
-const { stitch } = require("stitchapi");
+const { stitch } = require('stitchapi');
 ```
 
 The runtime ships with zero dependencies. Schema validation is bring-your-own — pass a [Zod](https://zod.dev) schema or any [Standard Schema](https://standardschema.dev) validator ([Valibot](https://valibot.dev), [ArkType](https://arktype.io), …); none of them is bundled. The examples below use Zod for familiarity.
