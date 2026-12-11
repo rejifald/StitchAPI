@@ -96,10 +96,10 @@ export interface SchemaFingerprinter {
 // literal to drop a dead property, so routing an internal read through `fingerprinters`
 // would weld all four onto the path of everyone who imports the caller.
 
-// Process-wide, not module-local: the CJS build bundles one copy of this module per entry, so
-// `require('stitchapi/fingerprint')` (where `@stitchapi/fingerprint-*` registers) and the cache
-// engine inside `require('stitchapi')` would otherwise hold two registries, and every schema would
-// land on rung 5 (`refuse`) in the engine's copy. See `processWide`.
+// Process-wide, not module-local: a process can hold two copies of this module (the CJS and ESM
+// builds side by side, or two installed versions), so the copy `@stitchapi/fingerprint-*` registers
+// into and the cache engine's copy would otherwise be two registries, and every schema would land on
+// rung 5 (`refuse`) in the engine's copy. See `processWide`.
 const registry = (): Map<string, SchemaFingerprinter> =>
     processWide('stitchapi.fingerprinters/1', Map<string, SchemaFingerprinter>);
 

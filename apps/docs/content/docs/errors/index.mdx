@@ -31,8 +31,10 @@ try {
 ```
 
 `instanceof` holds while the error and the check share one copy of
-`stitchapi`. Two copies can meet in one process: a CommonJS build, where each
-`stitchapi/*` subpath carries its own copy of the class, or two installed
+`stitchapi`. The root and every `stitchapi/*` subpath share one class, in the
+ES module build and the CommonJS build alike. Two copies can still meet in one
+process: the CommonJS build loaded beside the ES module build (a CommonJS
+dependency `require`s the package your app `import`s), or two installed
 versions. Where that can happen, check with `isStitchError(e)` instead. It is
 true for `StitchError` and every subclass, `RateLimitError` included, and it is
 the check every `@stitchapi/*` host adapter's `stitchError.is` starts from:

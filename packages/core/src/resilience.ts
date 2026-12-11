@@ -94,9 +94,9 @@ interface KeyState {
 // host"). Closure-local maps can't do that, so host-pooled throttles share their KeyState
 // here, keyed by the host. A configured `store` still overrides for cross-process pooling.
 //
-// Process-wide, not module-local: the CJS build bundles one engine per entry (`stitchapi`,
-// `stitchapi/graphql`, `/sse`, …), so a stitch from one and a stitch from another would otherwise
-// each draw from a budget of their own and together exceed the host's rate. `/1` is the layout
+// Process-wide, not module-local: a process can hold two copies of the engine (the CJS and ESM
+// builds side by side, or two installed versions), so a stitch from one and a stitch from another
+// would otherwise each draw from a budget of their own and together exceed the host's rate. `/1` is the layout
 // number of `KeyState`; bump it when that shape changes. See `processWide`.
 const hostStates = (): Map<string, KeyState> =>
     processWide('stitchapi.hostStates/1', Map<string, KeyState>);
