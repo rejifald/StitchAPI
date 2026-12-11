@@ -766,6 +766,8 @@ export interface AuthFailureResult {
      * - `'rate-limited'` — login responded `429` (back off, then retry; see `retryAfter`);
      * - `'network'` — the login stitch threw before any response (DNS/connection/transport);
      * - `'unknown'` — login responded but captured no cookie for some other reason.
+     *
+     * Open for extension (CONTRACT.md P27): a minor release may add a member, so handle an unknown value in a `default` branch.
      */
     category: 'unauthenticated' | 'rate-limited' | 'network' | 'unknown';
 }

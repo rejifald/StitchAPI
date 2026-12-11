@@ -50,8 +50,8 @@ export type StubImpl<TOut> =
 // A thrown StitchError passes through untouched — which since P10 includes a RateLimitError, so a
 // stub that rejects with one keeps that identity all the way to `.safe()` and `.stream()` instead of
 // being flattened to a bare StitchError the way it was when the two classes were siblings.
-// `isStitchError`, not `instanceof`: under CJS `stitchapi/testing` bundles its own StitchError
-// class, so a StitchError built from the root entry is not an `instanceof` this one (#867).
+// `isStitchError`, not `instanceof`: a StitchError from another copy of the package (the CJS build
+// beside the ESM one, or a second installed version) is not an `instanceof` this one (#867).
 const toError = (e: unknown): StitchError =>
     isStitchError(e)
         ? e

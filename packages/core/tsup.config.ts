@@ -1,6 +1,6 @@
 import { version } from './package.json';
 
-import { defineConfig } from 'tsup';
+import { type Options, defineConfig } from 'tsup';
 
 // Inject the canonical package version as a build-time constant so the shipped
 // library never hardcodes it (and never drifts from the published release). Used
@@ -23,6 +23,28 @@ const define = { __PKG_VERSION__: JSON.stringify(version) };
 // `otlp` is its own entry for the same reason (the #871/#872 span-tree rewrite put it over budget):
 // the root barrel no longer exports it, and the only edge from the core path is the lazy
 // `import('./otlp')` behind `STITCH_EXPORT=otlp`, which esm splitting keeps in its own chunk.
+//
+// The CJS build is code-split too (#896): see `splitting` below.
+
+// A split CJS chunk would reach a lazy entry (`cache`, `otlp`) through a native `import()`, which
+// rollup keeps as is in CJS output. A CommonJS consumer's test runner can refuse that (Jest's
+// default runtime throws on a dynamic `import()` without --experimental-vm-modules), and the unsplit
+// CJS build never emitted one. So in the cjs format, a lazy import of one of our own chunks becomes
+// a lazy `require`: still loaded on first use, from the same module cache as `require('stitchapi/cache')`.
+// Every consumer of these imports reads named exports off the module, which a `require` returns too.
+const lazyRequireInCjs: NonNullable<Options['plugins']>[number] = {
+    name: 'lazy-require-in-cjs',
+    renderChunk(code) {
+        if (this.format !== 'cjs') return;
+        return {
+            code: code.replace(
+                /\bimport\((["'])(\.\/[\w.-]+\.js)\1\)/g,
+                'Promise.resolve().then(()=>require($1$2$1))',
+            ),
+        };
+    },
+};
+
 export default defineConfig([
     {
         entry: [
@@ -53,6 +75,18 @@ export default defineConfig([
             'src/xhr-adapter.ts',
         ],
         format: ['cjs', 'esm'],
+        // Code-split BOTH formats (tsup splits esm by default, cjs only on request). Unsplit, every
+        // CJS entry bundled its own copy of each module it reached, so under `require` the subpaths
+        // each carried their own StitchError/RateLimitError class (#896: `instanceof` failed across
+        // `stitchapi/*`) and their own module-level registries (#898). Split, the CJS entries share
+        // chunks exactly as the esm ones do: one class, one registry, per process.
+        splitting: true,
+        // Load-bearing for the CJS split, not an optimisation: with `treeshake` tsup turns each
+        // split chunk into CJS with rollup. Without it tsup uses sucrase, which rewrites `??`/`?.`
+        // into helpers and emits a syntax error for a minified class-field initialiser. The esm
+        // chunks pass through rollup too; their tree-shaken gzip size is unchanged (check:size).
+        treeshake: true,
+        plugins: [lazyRequireInCjs],
         minify: true,
         dts: true,
         outDir: 'lib',

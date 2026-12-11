@@ -56,9 +56,9 @@ export type QueryInput<S> =
 /** A serialisable representation of a thrown reason, safe to hold in Redux state:
  * the error's `name` (the stable discriminator) and `message` plus every
  * JSON-survivable own field. For a `StitchError` / `RateLimitError` that means the
- * whole CONTRACT.md P10 field set — `status?`, `attempts`, `body?`, `url?` — survives
- * into Redux state (`body` is the parsed response payload, plain JSON data), so a
- * consumer can branch on a stored error exactly as on the thrown one. Fields that
+ * CONTRACT.md P10 fields `status?`, `attempts` and `url?` survive into Redux state (the
+ * `url` as `StitchError.toJSON` scrubs it), so a consumer can branch on a stored error.
+ * The unredacted upstream `body` does NOT: Redux state and devtools are a sink. Fields that
  * would not survive `JSON.stringify` intact (functions, class instances, cycles) are
  * dropped, as is `RateLimitError.response`: core documents the raw `AdapterResult`
  * as riding on the live instance only, never a serialized surface. */
@@ -67,7 +67,6 @@ export interface StitchQueryFnError {
     readonly message: string;
     readonly status?: number;
     readonly attempts?: number;
-    readonly body?: unknown;
     readonly url?: string;
     readonly [key: string]: unknown;
 }
@@ -117,10 +116,21 @@ function serializeError(reason: unknown): StitchQueryFnError {
             // sink, and Redux state (devtools, persistence) is exactly such a sink.
             // The P10 projection of it (`status`/`body`/`url`) is already lifted onto
             // the error's own fields and survives below.
-            if (key === 'response') continue;
+            // The upstream `body` is unredacted too (tokens, customer records): a
+            // `StitchError` keeps it non-enumerable, and a look-alike's is dropped here.
+            if (key === 'response' || key === 'body') continue;
             const value = own[key];
             if (value !== undefined && isJsonSurvivable(value, new Set()))
                 extra[key] = value;
+        }
+        // A `StitchError` carries a log-safe view: its `message` and `url` with userinfo and
+        // secret query values scrubbed (the live `url` is not). Prefer it over the raw fields.
+        const view = (reason as { toJSON?: () => unknown }).toJSON?.();
+        if (view && typeof view === 'object') {
+            const safe = view as { message?: unknown; url?: unknown };
+            if (typeof safe.url === 'string') extra['url'] = safe.url;
+            if (typeof safe.message === 'string')
+                return { name: reason.name, ...extra, message: safe.message };
         }
         return { name: reason.name, message: reason.message, ...extra };
     }
