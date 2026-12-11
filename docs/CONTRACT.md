@@ -305,7 +305,7 @@ branches on once the instance is gone (rtk-query stores a plain object).
 While the instance is alive, "is this a stitch failure?" is core's **`isStitchError(err)`**
 (root export), never `err.name === 'StitchError'` (a subclass keeps its own `name`, so that
 check misses `RateLimitError`) and never `instanceof` alone (a second copy of `stitchapi` — the
-CJS build's per-entry bundles, or two installed versions — has its own class). Every
+CJS build loaded beside the ESM one, or two installed versions — has its own class). Every
 `@stitchapi/*` host's `stitchError.is` runs it. The guard reads the
 **`Symbol.for('stitchapi.error')` brand** that `StitchError`'s constructor sets
 (non-enumerable, so a spread or a JSON copy does not carry it). That key is a **frozen
@@ -1298,6 +1298,31 @@ drift change (#654), an auth failure category (#684), a pagination stop reason (
 the llm truncation finding reused `coerced` to avoid widening `DriftChange`.
 
 Held by review and by the JSDoc line; no lint reads it (that is a follow-up, not part of the rule).
+
+### P28 · A fingerprint token's tag is pinned by a golden test
+
+A fingerprint token is a **cache key** ([ADR 0004](adr/0004-standard-schema-fingerprint-for-cache-invalidation.md)):
+the response cache keeps serving an entry for as long as the token is unchanged. Each vendor
+fingerprint package (`@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect`,
+`-typebox`) hashes a hand-written format tag (`zfp1`, `afp1`, `vfp1`, `efp1`, `tbfp1`) into
+every token. A walker change that alters which schemas separate, without a new tag, leaves
+entries cached under the old collision in place.
+
+- **MUST** bump a walker's `fpN` tag in the same change that alters any token it produces. That
+  is a soundness change in the broad sense: a collision closed, a distinction added or merged,
+  a descriptor reordered, a constraint newly folded or dropped.
+- **MUST** pin it. Each fingerprint package holds a golden fixture (`test/golden.json`, read by
+  `test/golden.spec.ts`) mapping representative schemas to their exact tokens, including at
+  least one pair that must stay distinct. The tag is hashed into every token, so a change to
+  the walker **or** to the tag fails that package's tests until the golden file is regenerated
+  (`UPDATE_GOLDEN=1 pnpm --filter <package> test`).
+- **Regenerating the golden file is the act of acknowledging the bump.** A reviewer reading a
+  `golden.json` diff without a tag change in `src/index.ts` is looking at a missing bump.
+- Does **not** apply to `SchemaFingerprinter.range` (the peer range, #848) or to which schema
+  libraries a package can dispatch to.
+
+_Why:_ the failure is silent. Nothing breaks when a walker is fixed: a cache simply keeps
+returning data validated against the schema as it used to be, until its entry expires.
 
 ---
 
