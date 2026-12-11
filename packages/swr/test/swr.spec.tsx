@@ -1,6 +1,10 @@
 // @stitchapi/swr behaviour, driven through SWR in a jsdom env with React Testing
 // Library. Driven by FAKE stitches — no engine, no network. Each render wraps SWR
 // in a fresh in-memory cache so tests don't share state.
+import {
+    KEY_FIXTURES,
+    fixtureStitch,
+} from '../../query-core/test/support/key-fixtures';
 import { swrKey, useStitchSWR } from '../src';
 import type { StitchLike } from '../src';
 
@@ -36,6 +40,44 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 // --- swrKey ----------------------------------------------------------------
+
+/** A redacted value: a 64-bit digest of the secret, never the secret and never a constant. */
+const REDACTED = /^\[redacted:[0-9a-f]{16}\]$/;
+
+// #880: swr forks query-core's key derivation (no query-core dependency, CONTRACT.md P9). This
+// runs query-core's OWN fixture table — the one its `stitchKey.of` is asserted against — so the
+// fork cannot drift: a row that differs fails here or there.
+describe("swrKey — equals query-core's stitchKey.of on the shared fixture table", () => {
+    test('the table is loaded', () => {
+        expect(KEY_FIXTURES.length).toBeGreaterThan(10);
+    });
+
+    test.each(KEY_FIXTURES.map((f) => [f.title, f] as const))(
+        '%s',
+        (_title, f) => {
+            expect(swrKey(fixtureStitch(f), f.input)).toEqual(f.key);
+        },
+    );
+});
+
+describe('swrKey — secrets at depth, distinct secrets (#880)', () => {
+    const stitch = unaryStitch(async () => 1, { name: 'getUser' });
+
+    test('a secret nested in query, params or body never appears in the key', () => {
+        const key = swrKey(stitch, {
+            query: { access_token: 'swr-q-secret' },
+            params: { apiKey: 'swr-p-secret' },
+            body: { user: { password: 'swr-b-secret' } },
+        });
+        expect(JSON.stringify(key)).not.toMatch(/swr-[qpb]-secret/);
+    });
+
+    test('two different tokens give two different keys', () => {
+        const a = swrKey(stitch, { headers: { authorization: 'Bearer A' } });
+        const b = swrKey(stitch, { headers: { authorization: 'Bearer B' } });
+        expect(a).not.toEqual(b);
+    });
+});
 
 describe('swrKey', () => {
     test('uses __config.name + input', () => {
@@ -145,7 +187,8 @@ describe('swrKey — no secret leak in the cache key', () => {
         const [, keyInput] = swrKey(getUser, { headers: { [name]: 'value' } });
         const headers = (keyInput as { headers: Record<string, string> })
             .headers;
-        expect(headers[name]).toBe(secret ? '[redacted]' : 'value');
+        expect(REDACTED.test(String(headers[name]))).toBe(secret);
+        expect(headers[name] === 'value').toBe(!secret);
     });
 
     // The parity pin against `@stitchapi/query-core`. Its `isSecretHeader` ends in
@@ -169,7 +212,7 @@ describe('swrKey — no secret leak in the cache key', () => {
 
         const headers = (keyInput as { headers: Record<string, string> })
             .headers;
-        expect(headers['x-acme-cred']).toBe('[redacted]');
+        expect(headers['x-acme-cred']).toMatch(REDACTED);
         // An unregistered neutral header is untouched, so it still varies the cache.
         expect(headers['x-acme-region']).toBe('eu');
     });

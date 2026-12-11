@@ -147,6 +147,84 @@ for await (const ev of ticks.stream()) {
 }
 ```
 
+## Derived keys: `stitchKey`
+
+Writing `queryKey: ['user', id]` by hand works, and you stay in control of the
+key. When you'd rather derive it from the call, `stitchKey` builds the same key
+`stitchQueryOptions` uses. It ships in `@stitchapi/query-core` and is re-exported
+by [React](/docs/integrations/react), [Vue](/docs/integrations/vue),
+[Svelte](/docs/integrations/svelte) and [Angular](/docs/integrations/angular).
+
+```ts twoslash
+import { stitchKey } from '@stitchapi/react';
+import { useQueryClient } from '@tanstack/react-query';
+import { stitch } from 'stitchapi';
+
+const getUser = stitch({
+    name: 'getUser',
+    baseUrl: 'https://api.example.com',
+    path: '/users/{id}',
+});
+
+// The whole key: [name, input]. Equal to stitchQueryOptions(getUser, input).queryKey.
+export const key = stitchKey.of(getUser, { params: { id: 7 } });
+
+// Invalidate every cached getUser call: TanStack matches keys by prefix.
+export function useRefreshUsers() {
+    const qc = useQueryClient();
+    return () => qc.invalidateQueries({ queryKey: [stitchKey.name(getUser)] });
+}
+```
+
+A key has two segments, and the namespace has one member per segment plus one
+for the whole:
+
+| Member                        | Returns                                  |
+| ----------------------------- | ---------------------------------------- |
+| `stitchKey.of(stitch, input)` | `[name, input]`, the whole key           |
+| `stitchKey.name(stitch)`      | the first segment: the stitch's identity |
+| `stitchKey.input(input)`      | the second segment: the input, made safe |
+
+**The name.** A stitch's `name` when it has one. Without one, the name describes
+the request so that two different stitches never share a cache entry. It holds
+the surface kind (left out for `http`), the method (left out for `GET`), the
+endpoint (`url`, else `baseUrl` joined to `path`) and, for GraphQL, a
+`doc:<digest>` of the document. `POST https://api.example.com/users` and
+`graphql https://api.example.com/graphql doc:a404e77e6311e33d` are two examples.
+The endpoint is the public one, so an API key written into a URL reads `REDACTED`,
+and a digest of the real URL is appended so that two stitches differing only by
+that key still get different names. Name a stitch to get a short, stable key that
+reads well in `invalidateQueries`.
+
+**The input.** A copy of the call input, with three changes:
+
+- `signal` and `onProgress` are dropped. They are runtime-only, and an inline
+  `onProgress` is a new function on every render.
+- Every secret-named field, at any depth of `headers`, `query`, `params`, `body`
+  and `variables`, holds `[redacted:<digest>]` in place of its value. The names
+  are the header denylist (`authorization`, `cookie`, `x-api-key`, a name ending
+  in `-key` or containing `session`) plus everything
+  [`secrets.has`](/docs/reference/helpers) matches, names you register included.
+- A `bigint`, which `JSON.stringify` cannot write, becomes `{ $bigint: '<digits>' }`.
+
+A circular input throws a `TypeError` naming where the cycle is. No stable key
+exists for it.
+
+<Callout type="warn">
+    **What the digest protects, and what it doesn't.** The digest is a 64-bit
+    non-cryptographic hash. Two different tokens get two different keys, so a
+    changed `Authorization` header gets its own cache entry, and the token
+    itself never reaches the key. The digest has to be the same on every run, or
+    a persisted key would never match again, so it can't be salted. That leaves
+    a gap: anyone who can read the cache can hash guesses and compare. A long
+    random token is safe. A PIN or a short password is not. Keep low-entropy
+    secrets out of query inputs, or persist only queries that don't carry them.
+</Callout>
+
+The format is frozen: query keys are persisted by cache providers and written
+into invalidation calls, so a change to them is a breaking change.
+[`swrKey`](/docs/integrations/swr) builds the same key for SWR.
+
 ## Do I still need TanStack Query?
 
 Yes — they solve different problems. The stitch makes a single call dependable;

@@ -311,8 +311,9 @@ value the earlier stitch already shows on `__config`. Register at start-up, ahea
 of the stitches that use the name.
 
 The **query bindings** read from it too. `@stitchapi/query-core` derives every
-cache key through the same predicate, so a registered name is redacted from the
-query keys built by [React](/docs/integrations/react),
+cache key through the same predicate, so a registered name is redacted, at any
+depth of the input and as a digest of its value, from the
+[query keys](/docs/integrations/tanstack-query#derived-keys-stitchkey) built by [React](/docs/integrations/react),
 [Vue](/docs/integrations/vue), [Svelte](/docs/integrations/svelte),
 [Solid](/docs/integrations/solid) and [Angular](/docs/integrations/angular), and
 from [`swrKey`](/docs/integrations/swr). That reach matters more than a trace

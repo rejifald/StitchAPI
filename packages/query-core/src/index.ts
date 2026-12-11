@@ -370,10 +370,11 @@ class DOMExceptionLike extends Error {
 // TanStack Query interop — the canonical options shape + key derivation
 // ---------------------------------------------------------------------------
 // The one shared implementation behind every TanStack binding's
-// `stitchQueryOptions` (react / vue / svelte / solid / angular) and the swr
-// binding's key builder. Bindings import from here instead of carrying private
-// copies, so the key format — and its secret-redaction guarantees — cannot
-// drift between frameworks (CONTRACT.md P9).
+// `stitchQueryOptions` (react / vue / svelte / solid / angular). Those bindings
+// import from here instead of carrying private copies, so the key format — and
+// its secret-redaction guarantees — cannot drift between them. The swr binding
+// carries no query-core dependency (CONTRACT.md P9) and forks this derivation;
+// `test/support/key-fixtures.ts` is the table both packages' specs assert against.
 
 /**
  * The canonical options object a binding's `stitchQueryOptions(...)` returns —
@@ -391,43 +392,121 @@ export interface StitchQueryOptions<T> {
     queryFn: (ctx?: { signal?: AbortSignal }) => Promise<T>;
 }
 
-/** The `__config` slice a key derives from. Mirrors core's `nameOf`
- * (`name ?? path ?? 'stitch'`) plus a `url` fallback for URL-configured stitches. */
+/** The config slice a key's name derives from. Read off the stitch's public `__config` (endpoints
+ * already scrubbed of literal secrets by core) and, for the endpoint alone, off its `__rawConfig`
+ * (as written) — see {@link nameOf}. Every field is `unknown` because a fake or a foreign stitch
+ * may carry anything there, and a thunk endpoint is stripped from `__config` but not the raw one. */
 interface KeyConfig {
-    name?: string;
-    path?: string;
-    url?: string;
+    name?: unknown;
+    kind?: unknown;
+    method?: unknown;
+    url?: unknown;
+    baseUrl?: unknown;
+    path?: unknown;
+    document?: unknown;
+}
+
+// The key's digest: a 64-bit non-cryptographic hash — cyrb53's two 32-bit multiply/xor-shift
+// lanes, both kept, so 64 bits rather than 53 — written as 16 hex chars. Plain `Number` math over
+// UTF-16 code units, synchronous, no dependency: it runs unchanged in browsers, React Native and
+// Node. Core's `xxh128` (`stitchapi/fingerprint`'s `hash`) was the first candidate and is not used
+// here: it needs `TextEncoder` (absent from Hermes before React Native 0.74, and the bindings
+// accept 0.70) and BigInt math, which is slow on Hermes, and this runs on every render.
+//
+// What it protects: a redacted value is shown only as its digest, so a key never carries the secret
+// and two different secrets give two different keys. What it does NOT protect: the digest is
+// deterministic and unsalted (it has to be, or a persisted key would never match after a reload),
+// so anyone who can read a cache can test guesses against it — a low-entropy secret (a PIN, a
+// short password, a dictionary word) can be brute-forced from its digest. A high-entropy token
+// cannot be recovered from 64 bits. FROZEN: changing it re-keys every persisted cache.
+//
+// A FORK of the same function lives in `@stitchapi/swr` (no query-core dependency, CONTRACT.md P9);
+// `test/support/key-fixtures.ts` pins both to one table.
+function digest(text: string): string {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 2654435761);
+        h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+    h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+    h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return hex8(h2) + hex8(h1);
+}
+
+const hex8 = (n: number): string => (n >>> 0).toString(16).padStart(8, '0');
+
+/** The endpoint a config addresses: `url`, else `baseUrl` joined to `path`. A thunk reads as ''. */
+function endpointOf(cfg: KeyConfig): string {
+    if (typeof cfg.url === 'string') return cfg.url;
+    const base = typeof cfg.baseUrl === 'string' ? cfg.baseUrl : '';
+    const path = typeof cfg.path === 'string' ? cfg.path : '';
+    if (!base || !path || base.endsWith('/') || path.startsWith('/'))
+        return base + path;
+    return `${base}/${path}`;
 }
 
 /**
  * Name half of {@link stitchKey}; the namespace carries the contract. Internal —
  * the barrel exports the namespace, not this.
  *
- * A stable, human-meaningful name for the stitch — the first segment of a
- * derived query key. Mirrors core's `nameOf` (`packages/core/src/engine.ts`) —
- * `name ?? path ?? url ?? 'stitch'` — so two DISTINCT nameless stitches
- * (`/users/{id}` vs `/orders/{id}`) don't collapse to the literal `'stitch'`
- * and collide on one cache entry.
+ * The first segment of a derived query key: the stitch's `name` when it has one, otherwise a
+ * description of the request it makes, so two DIFFERENT nameless stitches never share a cache
+ * entry. Space-joined, each part only when it applies:
+ *
+ * - the surface `kind`, unless it is `http` (`graphql`, `sse`, …);
+ * - the `method`, upper-cased, unless it is `GET`;
+ * - the endpoint — `url`, else `baseUrl` + `path` — as the public `__config` shows it, so a literal
+ *   secret in it reads `REDACTED` (#892);
+ * - `doc:<digest>` for a GraphQL `document`, so two queries on one URL differ without the query
+ *   text riding in every key;
+ * - `[redacted:<digest>]` of the RAW endpoint when core scrubbed a secret out of it, so two
+ *   stitches differing only by that secret still differ;
+ * - `'stitch'` when none of that exists (a bare callable with no `__config`).
+ *
+ * This is NOT core's `nameOf` (`packages/core/src/engine.ts`): that one names a stitch in traces
+ * and errors (`name ?? path ?? 'stitch'`, scrubbed) and has no reason to tell two endpoints
+ * apart; this one is a cache identity and must (see #863 for one shared stitch identity).
  */
 function nameOf(stitch: unknown): string {
-    const cfg = (stitch as { __config?: KeyConfig }).__config;
-    return cfg?.name ?? cfg?.path ?? cfg?.url ?? 'stitch';
+    const s = stitch as
+        { __config?: KeyConfig; __rawConfig?: KeyConfig } | null | undefined;
+    const cfg = s?.__config;
+    if (!cfg) return 'stitch';
+    if (typeof cfg.name === 'string') return cfg.name;
+    const parts: string[] = [];
+    if (typeof cfg.kind === 'string' && cfg.kind !== 'http')
+        parts.push(cfg.kind);
+    const method =
+        typeof cfg.method === 'string' ? cfg.method.toUpperCase() : 'GET';
+    if (method !== 'GET') parts.push(method);
+    const endpoint = endpointOf(cfg);
+    if (endpoint) parts.push(endpoint);
+    if (typeof cfg.document === 'string')
+        parts.push(`doc:${digest(cfg.document)}`);
+    const raw = s.__rawConfig ? endpointOf(s.__rawConfig) : endpoint;
+    if (raw !== endpoint) parts.push(`[redacted:${digest(raw)}]`);
+    return parts.length > 0 ? parts.join(' ') : 'stitch';
 }
 
-// Header names whose VALUES are secrets — the header-specific denylist on top of
-// core's `secrets.has` predicate (which contributes the secret stems — `token`,
-// `secret`, `apikey`, … — and any caller-registered names via
-// `secrets.register`). We redact the value (rather than dropping the header) so
-// the key stays stable per token AND callers who legitimately vary a response by
-// a non-secret header (e.g. `accept-language`) keep separate cache entries.
-// Compared case-insensitively; the `*-key` suffix rule catches vendor spellings the stems miss
-// (dashes defeat the `api_key`/`apikey` stems — `api-key`, `Ocp-Apim-Subscription-Key`,
-// `x-goog-api-key`), and `session` catches `x-session-id`. `*-token` / `*-secret` are stems, so
-// `secrets.has` already covers them. A few `*-key` headers are not credentials (`Idempotency-Key`,
-// `Sec-WebSocket-Key`, `Surrogate-Key`, `X-Cache-Key`) and stay readable.
+// Names whose VALUES are secrets, at any depth of the input — the header denylist on top of core's
+// `secrets.has` predicate (which contributes the secret stems — `token`, `secret`, `apikey`, … —
+// and any caller-registered names via `secrets.register`). We redact the value (rather than
+// dropping the field) so the key stays stable per secret AND a call that legitimately varies by a
+// non-secret field (e.g. `accept-language`) keeps a separate cache entry. Compared
+// case-insensitively; the `*-key` suffix rule catches vendor spellings the stems miss (dashes
+// defeat the `api_key`/`apikey` stems — `api-key`, `Ocp-Apim-Subscription-Key`, `x-goog-api-key`),
+// and `session` catches `x-session-id`. `*-token` / `*-secret` are stems, so `secrets.has` already
+// covers them. A few `*-key` headers are not credentials (`Idempotency-Key`, `Sec-WebSocket-Key`,
+// `Surrogate-Key`, `X-Cache-Key`) and stay readable. The header rules apply to body, query and
+// params keys too: over-redacting there costs readability, never correctness, since a redacted
+// value is a digest that still varies the key.
 //
-// A MIRROR of core's `isSecretHeader` (`packages/core/src/util.ts`), which is internal — keep the
-// two in step: `test/query.spec.ts` pins the same name table as core's
+// The header rules MIRROR core's `isSecretHeader` (`packages/core/src/util.ts`), which is internal —
+// keep the two in step: `test/query.spec.ts` pins the same name table as core's
 // `scrub-url-text.spec.ts`.
 const SECRET_HEADERS = new Set([
     'authorization',
@@ -437,9 +516,8 @@ const SECRET_HEADERS = new Set([
     'x-api-key',
     'x-auth-token',
 ]);
-const REDACTED = '[redacted]';
 
-function isSecretHeader(name: string): boolean {
+function isSecretName(name: string): boolean {
     const k = name.toLowerCase();
     return (
         SECRET_HEADERS.has(k) ||
@@ -450,46 +528,107 @@ function isSecretHeader(name: string): boolean {
     );
 }
 
+// A record or an array — what the key walk descends into. A value with its own `toJSON` (a `Date`,
+// a `URL`) and a non-record object (a `Map`, a `Blob`, `FormData`) pass through as written: a cache
+// serialises them as it always did. A class instance (a DTO) is walked by its own fields, as
+// `JSON.stringify` would.
+function isWalkable(value: unknown): value is object {
+    if (typeof value !== 'object' || value === null) return false;
+    if (Array.isArray(value)) return true;
+    return (
+        typeof (value as { toJSON?: unknown }).toJSON !== 'function' &&
+        Object.prototype.toString.call(value) === '[object Object]'
+    );
+}
+
+// A copy of `value` a cache can serialise: every secret-named entry, at any depth, replaced by
+// `[redacted:<digest>]`; a `bigint` (which `JSON.stringify` throws on) tagged as
+// `{ $bigint: '<digits>' }`. A cycle throws: no deterministic key exists for it, and the
+// alternative — a fresh random key — refetched on every render.
+function sanitise(value: unknown, path: string, ancestors: object[]): unknown {
+    if (typeof value === 'bigint') return { $bigint: value.toString() };
+    if (!isWalkable(value)) return value;
+    if (ancestors.includes(value))
+        throw new TypeError(
+            `stitchKey: the input has a circular reference at ${path || 'its root'}. ` +
+                'A query key must be serialisable: pass an acyclic input.',
+        );
+    ancestors.push(value);
+    const out = Array.isArray(value)
+        ? value.map((v, i) => sanitise(v, `${path}[${i}]`, ancestors))
+        : Object.fromEntries(
+              Object.entries(value).map(([k, v]) => {
+                  const at = path ? `${path}.${k}` : k;
+                  return [
+                      k,
+                      isSecretName(k)
+                          ? redact(v, at, ancestors)
+                          : sanitise(v, at, ancestors),
+                  ];
+              }),
+          );
+    ancestors.pop();
+    return out;
+}
+
+// A secret's stand-in: the digest of the value (a string as-is, anything else as sorted-key JSON).
+// `null` / `undefined` carry no secret and stay as they are.
+function redact(value: unknown, path: string, ancestors: object[]): unknown {
+    if (value === null || value === undefined) return value;
+    const text =
+        typeof value === 'string'
+            ? value
+            : stableJson(sanitise(value, path, ancestors));
+    return `[redacted:${digest(text)}]`;
+}
+
+// `JSON.stringify` with every record's keys sorted, so `{ a, b }` and `{ b, a }` digest alike.
+// Wrapped in an array so a value JSON cannot write on its own (a function) still yields a string.
+function stableJson(value: unknown): string {
+    return JSON.stringify([value], (_k, v: unknown) =>
+        isWalkable(v) && !Array.isArray(v)
+            ? Object.fromEntries(
+                  Object.entries(v).sort(([a], [b]) =>
+                      a < b ? -1 : a > b ? 1 : 0,
+                  ),
+              )
+            : v,
+    );
+}
+
 /**
  * Input half of {@link stitchKey}; the namespace carries the contract. Internal —
  * the barrel exports the namespace, not this.
  *
  * Build the value that goes into a cache/query key from a stitch's per-call
- * input — the second segment of a derived query key. Never puts the raw input
- * in the key:
+ * input — the second segment of a derived query key. Never puts a secret in the key:
  *
  * - drops `signal` / `onProgress` — runtime-only, never-serialised (CONTRACT.md);
  *   `onProgress` in particular churns identity every render, which would refetch
  *   forever if it entered the key;
- * - redacts the VALUES of secret-bearing headers (`authorization`, `cookie`, …)
- *   so a bearer token can't leak into a persisted / devtools-visible key, while
- *   keeping non-secret headers so they still vary the cache;
- * - keeps every other field (`params` / `query` / `body` / `variables` / …) as-is.
+ * - replaces the VALUE of every secret-named field, at any depth of `headers`, `query`,
+ *   `params`, `body` and `variables`, with `[redacted:<digest>]` — a 64-bit digest of the
+ *   value, so two different tokens key apart without either reaching a persisted /
+ *   devtools-visible key;
+ * - tags a `bigint` as `{ $bigint: '<digits>' }` so the key survives `JSON.stringify`;
+ * - keeps every other value as-is.
  *
  * `null` / `undefined` inputs stay `null`; a primitive input is returned unchanged.
+ * A circular input throws a `TypeError` naming the path of the cycle.
  */
 function keyInputFor(input: unknown): unknown {
     if (input === null || input === undefined) return null;
-    if (typeof input !== 'object') return input;
-
+    if (typeof input !== 'object' || Array.isArray(input))
+        return sanitise(input, '', []);
     const {
         signal: _signal,
         onProgress: _onProgress,
         ...rest
-    } = input as {
-        signal?: unknown;
-        onProgress?: unknown;
-        headers?: Record<string, unknown>;
-    } & Record<string, unknown>;
-
-    if (rest.headers && typeof rest.headers === 'object') {
-        const headers: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(rest.headers)) {
-            headers[k] = isSecretHeader(k) ? REDACTED : v;
-        }
-        rest.headers = headers;
-    }
-    return rest;
+    } = input as { signal?: unknown; onProgress?: unknown } & Record<
+        string,
+        unknown
+    >;
+    return sanitise(rest, '', []);
 }
 
 /**
@@ -498,9 +637,9 @@ function keyInputFor(input: unknown): unknown {
  *
  * Derive the canonical cache/query key for a stitch call: a stable name for the
  * stitch (see {@link nameOf}) plus a sanitised copy of the input (see
- * {@link keyInputFor}). Every binding — the five TanStack adapters' query keys
- * and the swr key builder — derives from here, so a stitch keys identically no
- * matter which framework reads it.
+ * {@link keyInputFor}). The five TanStack adapters' query keys derive from here,
+ * and `@stitchapi/swr`'s `swrKey` is a byte-for-byte fork pinned to it by a shared
+ * fixture table, so a stitch keys identically no matter which framework reads it.
  */
 function deriveQueryKey(
     stitch: unknown,
@@ -522,13 +661,14 @@ function deriveQueryKey(
  * - `stitchKey.of(stitch, input)` is the whole key, `[name, input]`. This is
  *   what the five TanStack adapters put in `queryKey` and what a caller needs
  *   for invalidation (`queryClient.invalidateQueries({ queryKey: … })`).
- * - `stitchKey.name(stitch)` is the first segment alone — `name ?? path ?? url
- *   ?? 'stitch'`, mirroring core's own naming — for a binding that composes a
- *   wider key (a dep list, a scope prefix) around the stitch's identity.
+ * - `stitchKey.name(stitch)` is the first segment alone — the stitch's `name`,
+ *   else its kind, method, endpoint and a digest of its GraphQL document — for a
+ *   binding that composes a wider key (a dep list, a scope prefix) around the
+ *   stitch's identity.
  * - `stitchKey.input(input)` is the second segment alone: the redaction step.
- *   Runtime-only fields (`signal`, `onProgress`) are dropped and the VALUES of
- *   secret-bearing headers are replaced, so a bearer token cannot reach a
- *   persisted or devtools-visible key.
+ *   Runtime-only fields (`signal`, `onProgress`) are dropped and the VALUE of every
+ *   secret-named field, at any depth, is replaced by a digest, so a bearer token
+ *   cannot reach a persisted or devtools-visible key while two tokens still key apart.
  *
  * **`stitchKey`, not `queryKey`.** TanStack Query owns that word: `queryKey` is
  * the field name on the options object this package builds for it (see

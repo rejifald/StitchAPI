@@ -147,8 +147,8 @@ function otlpResource(resource?: SpanAttributes): SpanAttributes {
 // One warning per process when spans cannot be delivered. Every export path swallows its failure (a
 // collector that is down must never break a stitch call), which left a wrong endpoint, a refused
 // credential or an invalid header silent: every batch dropped and nothing said so. The first failure
-// is reported, the rest are not (one line, not one per call). Process-wide: the CJS build bundles
-// this module into `lib/otlp.js` and, for `STITCH_EXPORT=otlp`, into `lib/index.js` too.
+// is reported, the rest are not (one line, not one per call). Process-wide: a process can hold
+// two copies of this module (the CJS and ESM builds side by side, or two installed versions).
 const warned = (): Set<string> =>
     processWide('stitchapi.otlp.warned/1', Set<string>);
 function warnOnce(where: string, why: unknown): void {

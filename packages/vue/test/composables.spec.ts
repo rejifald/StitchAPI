@@ -3,6 +3,7 @@
 // and the core publishes synchronously on each transition, so a `flush()` (one
 // awaited microtask) is enough to settle the fake stitch's resolved promises.
 // Driven by FAKE stitches — no engine, no network.
+import * as vueApi from '../src';
 import {
     type VueUseStitchOptions,
     stitchQueryOptions,
@@ -12,7 +13,7 @@ import {
 
 import type { StitchLike } from '@stitchapi/query-core';
 import type { StitchEvent } from 'stitchapi';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { type EffectScope, effectScope, ref } from 'vue';
 
 // --- fakes -----------------------------------------------------------------
@@ -330,5 +331,90 @@ describe('P9 — the options type is framework-qualified', () => {
             deps: [1],
         };
         expect(_opts).toBeDefined();
+    });
+});
+
+// --- #880: the change key — detects every input change, never leaves memory ------------
+
+describe('useStitch — the change key (#880)', () => {
+    test('changing an Authorization header refetches', async () => {
+        const seen: string[] = [];
+        const stitch = unaryStitch(async (input) => {
+            const auth = (input as { headers: { Authorization: string } })
+                .headers.Authorization;
+            seen.push(auth);
+            return { name: auth };
+        });
+        const token = ref('tok-A');
+        const { result, scope } = withScope(() =>
+            useStitch(stitch, () => ({
+                headers: { Authorization: `Bearer ${token.value}` },
+            })),
+        );
+        await flush();
+        expect(result.data.value).toEqual({ name: 'Bearer tok-A' });
+
+        token.value = 'tok-B';
+        await flush();
+        expect(result.data.value).toEqual({ name: 'Bearer tok-B' });
+        expect(seen).toEqual(['Bearer tok-A', 'Bearer tok-B']);
+        scope.stop();
+    });
+
+    test('a bigint input does not refetch when nothing changed', async () => {
+        let calls = 0;
+        const stitch = unaryStitch(async () => ({ name: `call-${++calls}` }));
+        const tick = ref(0);
+        const { result, scope } = withScope(() =>
+            // The getter re-runs on `tick` and returns a fresh literal with a bigint in it.
+            useStitch(stitch, () => ({
+                params: { id: 10n },
+                query: { t: tick.value % 1 },
+            })),
+        );
+        await flush();
+        expect(result.data.value).toEqual({ name: 'call-1' });
+
+        tick.value++;
+        await flush();
+        tick.value++;
+        await flush();
+        expect(calls).toBe(1);
+        scope.stop();
+    });
+
+    test('the raw input never leaves the composable', async () => {
+        const secret = 'sk-vue-880-NEVER';
+        const logged: unknown[] = [];
+        const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+            (m) =>
+                vi
+                    .spyOn(console, m)
+                    .mockImplementation((...args: unknown[]) => {
+                        logged.push(...args);
+                    }),
+        );
+        const stitch = unaryStitch(async () => ({ name: 'ok' }));
+        const { result, scope } = withScope(() =>
+            useStitch(stitch, {
+                headers: { authorization: `Bearer ${secret}` },
+                body: { password: secret },
+            }),
+        );
+        await flush();
+        for (const s of spies) s.mockRestore();
+
+        const values = Object.fromEntries(
+            Object.entries(result).map(([k, v]) => [
+                k,
+                (v as { value?: unknown }).value,
+            ]),
+        );
+        expect(JSON.stringify(values)).not.toContain(secret);
+        expect(JSON.stringify(logged)).not.toContain(secret);
+        expect(
+            Object.keys(vueApi).filter((k) => /change|dep|defaultKey/i.test(k)),
+        ).toEqual([]);
+        scope.stop();
     });
 });

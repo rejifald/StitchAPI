@@ -88,18 +88,59 @@ export interface UseStitchResult<T> extends StitchQueryResult<T> {
 // we derive a stable identity from the stitch + a structural key of the input, so
 // `{ id: 1 }` !== `{ id: 2 }` re-fetches but a re-render with an equal-shaped
 // literal does not. A caller who keys differently passes explicit `deps`.
-function defaultKey(input: unknown): string {
-    try {
-        // Sanitise first (via query-core's `stitchKey.input`): an inline `onProgress`
-        // (fresh identity per render) would otherwise churn the structural key
-        // and loop; a per-call `signal` would add non-deterministic noise. Both
-        // are runtime-only, so they are dropped.
-        return JSON.stringify(stitchKey.input(input));
-    } catch {
-        // Non-serialisable input (a function, a cyclic object) → opt out of
-        // structural keying; the caller should pass explicit `deps`.
-        return Math.random().toString(36);
-    }
+//
+// The CHANGE KEY: a string that differs whenever the input differs, so the handle is re-created
+// (and the call re-run) exactly when it should be. It is NOT the query key, and the difference is
+// the point: `stitchKey.input` digests every secret for a key that is persisted and shown in
+// devtools, while this one keeps the raw values so a changed `Authorization` header is a change.
+// So it never leaves this module — not returned, not logged, not exported, never in a query key —
+// and lives only as a dependency in memory. `@stitchapi/vue` carries the same private copy.
+//
+// Deterministic for every input: the runtime-only `signal` / `onProgress` are dropped (an inline
+// `onProgress` is a fresh function each render and would loop), record keys are sorted, a `bigint`
+// is written as its digits plus `n` (`JSON.stringify` throws on it, and the old fallback — a
+// random key — refetched on every render), a function or `undefined` as a bare `u`, and a cycle
+// as a `[Circular]` marker rather than an exception.
+function changeKey(input: unknown): string {
+    if (input === null || input === undefined) return 'null';
+    if (typeof input !== 'object' || Array.isArray(input))
+        return serialise(input, []);
+    const {
+        signal: _signal,
+        onProgress: _onProgress,
+        ...rest
+    } = input as { signal?: unknown; onProgress?: unknown } & Record<
+        string,
+        unknown
+    >;
+    return serialise(rest, []);
+}
+
+function serialise(value: unknown, ancestors: object[]): string {
+    if (typeof value === 'bigint') return `${value.toString()}n`;
+    if (
+        value === undefined ||
+        typeof value === 'function' ||
+        typeof value === 'symbol'
+    )
+        return 'u';
+    if (typeof value !== 'object' || value === null)
+        return JSON.stringify(value);
+    if (typeof (value as { toJSON?: unknown }).toJSON === 'function')
+        return JSON.stringify(value);
+    if (ancestors.includes(value)) return '"[Circular]"';
+    ancestors.push(value);
+    const out = Array.isArray(value)
+        ? `[${value.map((v) => serialise(v, ancestors)).join(',')}]`
+        : `{${Object.keys(value)
+              .sort()
+              .map(
+                  (k) =>
+                      `${JSON.stringify(k)}:${serialise((value as Record<string, unknown>)[k], ancestors)}`,
+              )
+              .join(',')}}`;
+    ancestors.pop();
+    return out;
 }
 
 function useStitchInternal<T>(
@@ -136,7 +177,7 @@ function useStitchInternal<T>(
     // override.
     const depKey = deps
         ? deps
-        : [stitchKey.name(stitch), defaultKey(input), streaming, mode, enabled];
+        : [stitchKey.name(stitch), changeKey(input), streaming, mode, enabled];
 
     const query: StitchQuery<T> = useMemo(
         () =>

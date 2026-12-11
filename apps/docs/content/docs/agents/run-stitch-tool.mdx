@@ -16,16 +16,16 @@ The agent first discovers what is available, then runs one by name. Both are
 plain MCP tool calls — there is no library import on the agent side.
 
 ```json
-{ "name": "list_stitches", "input": {} }
+{ "name": "list_stitches", "arguments": {} }
 ```
 
-`list_stitches` returns the registered stitches with their method and path, so
-the agent knows what to pass to `run_stitch`:
+`list_stitches` returns the registered stitches with their `surface`, `method`,
+`endpoint` and `path`, so the agent knows what to pass to `run_stitch`:
 
 ```json
 {
     "name": "run_stitch",
-    "input": { "name": "getUser", "input": { "params": { "id": 1 } } }
+    "arguments": { "name": "getUser", "input": { "params": { "id": 1 } } }
 }
 ```
 
@@ -48,7 +48,7 @@ takes, whether the output is validated and what it picks, the auth **scheme**
 through, and a Mermaid `diagram`.
 
 ```json
-{ "name": "describe_stitch", "input": { "name": "getWidget" } }
+{ "name": "describe_stitch", "arguments": { "name": "getWidget" } }
 ```
 
 returns one text result whose body is JSON like:
@@ -105,7 +105,7 @@ unknown name is an error result, not a throw:
 
 Three tools make up the whole surface. `run_stitch` takes `{ name, input }`,
 where `input` is the stitch input `{ params?, query?, body?, headers? }`;
-`list_stitches` takes no arguments and returns the names, methods, and paths;
+`list_stitches` takes no arguments and returns each stitch's name, surface, method, endpoint, and path;
 `describe_stitch` takes `{ name }` and returns the JSON shape above.
 
 `name` is always a registry key, exactly as `list_stitches` returns it. A

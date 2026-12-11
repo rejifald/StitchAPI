@@ -144,8 +144,9 @@ describe('failStitch with a { status, message } shape', () => {
     });
 });
 
-// #867: under CommonJS `stitchapi/testing` bundles its own StitchError class, so failStitch's
-// pass-through must not hinge on `instanceof`. A fresh module registry stands in for the root's
+// #867: a StitchError from another copy of the package (the CJS build beside the ESM one, or a
+// second installed version) is a class of its own, so failStitch's pass-through must not hinge on
+// `instanceof`. A fresh module registry stands in for the root's
 // copy: its RateLimitError fails `instanceof` here yet must reach `.safe()` as the same instance.
 describe('failStitch with a StitchError from another copy of the module', () => {
     test('passes it through unchanged instead of flattening it', async () => {
