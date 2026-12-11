@@ -42,7 +42,7 @@
       },
       {
         "name": "list_stitches",
-        "description": "List the stitches this server exposes (name, method, path) so you know what to pass to run_stitch.",
+        "description": "List the stitches this server exposes (name, surface, method, endpoint, path) so you know what to pass to run_stitch.",
         "inputSchema": {
           "type": "object",
           "properties": {},

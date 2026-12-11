@@ -56,7 +56,6 @@ interface StitchQueryFnError {
     readonly message: string;
     readonly status?: number;
     readonly attempts?: number;
-    readonly body?: unknown;
     readonly url?: string;
     readonly [key: string]: unknown;
 }
