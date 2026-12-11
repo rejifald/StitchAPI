@@ -7,7 +7,7 @@
 // builds a one-package workspace in a temp dir per case and drives the real script as a
 // child process (`CHECK_RELEASE_ROOT` points it at the fixture), so what is tested is
 // exactly what the Publish workflow runs.
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -103,6 +103,125 @@ for (const c of cases) {
         rmSync(dir, { recursive: true, force: true });
     }
 }
+
+// Check 9, the peer-floor guard: a real git history (tag, then a commit that edits a peer
+// range), because the guard compares against the last release tag.
+const peerCases = [];
+const peerGate = (
+    name,
+    { range, subject, code, includes = [], tagHead = false },
+) => peerCases.push({ name, range, subject, code, includes, tagHead });
+const BASE_RANGE = '^1.0.0';
+
+peerGate('a raised peer floor with no `!:` commit fails', {
+    range: '^1.4.30',
+    subject: 'chore(deps): bump the dev-dependencies group',
+    code: 1,
+    includes: ['floor raised "^1.0.0" -> "^1.4.30"'],
+});
+peerGate('the same raise under a `!:` commit naming the peer passes', {
+    range: '^1.4.30',
+    subject: 'feat(example)!: require `elysia` 1.4.30',
+    code: 0,
+});
+peerGate('a `!:` commit that does not name the peer does not waive it', {
+    range: '^1.4.30',
+    subject: 'feat(core)!: rename `pick`',
+    code: 1,
+    includes: ['floor raised'],
+});
+peerGate('a raise still fails when HEAD itself carries the release tag', {
+    range: '^1.4.30',
+    subject: 'chore(deps): bump the dev-dependencies group',
+    tagHead: true,
+    code: 1,
+    includes: ['floor raised "^1.0.0" -> "^1.4.30"'],
+});
+peerGate('widening a peer range passes', {
+    range: '^1.0.0 || ^2.0.0',
+    subject: 'chore(deps): widen',
+    code: 0,
+});
+peerGate('lowering a peer floor passes', {
+    range: '^0.9.0',
+    subject: 'fix(example): lower the floor',
+    code: 0,
+});
+
+const git = (dir, ...args) =>
+    execFileSync(
+        'git',
+        [
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@example.com',
+            '-c',
+            'commit.gpgsign=false',
+            '-c',
+            'core.hooksPath=/dev/null',
+            ...args,
+        ],
+        { cwd: dir, stdio: 'ignore' },
+    );
+
+for (const c of peerCases) {
+    const dir = mkdtempSync(join(tmpdir(), 'check-release-selftest-'));
+    try {
+        const write = (peerRange) => {
+            const files = fixture(
+                '1.0.0-rc.1',
+                '# Changelog\n\n## [1.0.0-rc.1]\n',
+            );
+            files['packages/core/package.json'] = JSON.stringify({
+                name: 'stitchapi',
+                version: '1.0.0-rc.1',
+            });
+            files['packages/example/package.json'] = JSON.stringify({
+                name: '@stitchapi/example',
+                version: '1.0.0-rc.1',
+                publishConfig: { access: 'public' },
+                peerDependencies: { elysia: peerRange },
+            });
+            files['packages/example/LICENSE'] = 'fixture\n';
+            files['packages/example/README.md'] = '# fixture\n';
+            for (const [rel, body] of Object.entries(files)) {
+                mkdirSync(dirname(join(dir, rel)), { recursive: true });
+                writeFileSync(join(dir, rel), body);
+            }
+        };
+        git(dir, 'init', '-q');
+        write(BASE_RANGE);
+        git(dir, 'add', '-A');
+        git(dir, 'commit', '-q', '-m', 'chore: release');
+        git(dir, 'tag', 'v1.0.0-rc.1');
+        write(c.range);
+        git(dir, 'add', '-A');
+        git(dir, 'commit', '-q', '-m', c.subject);
+        if (c.tagHead) git(dir, 'tag', 'v1.0.0-rc.2');
+        const run = spawnSync(process.execPath, [SCRIPT], {
+            encoding: 'utf8',
+            env: { ...process.env, CHECK_RELEASE_ROOT: dir },
+        });
+        const out = run.stdout + run.stderr;
+        const missing = c.includes.filter((s) => !out.includes(s));
+        if (run.status !== c.code || missing.length) {
+            failed++;
+            console.error(
+                `  ✗ ${c.name}: exit ${run.status} (want ${c.code})` +
+                    (missing.length
+                        ? `, missing ${JSON.stringify(missing)}`
+                        : '') +
+                    `\n${out.replace(/^/gm, '      ')}`,
+            );
+        } else {
+            console.log(`  ✓ ${c.name}`);
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+cases.push(...peerCases);
 
 if (failed) {
     console.error(

@@ -13,6 +13,9 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
+  commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
+increase-if-necessary`, so it leaves a range that already admits the new release alone.
 - **The API contract states that a union core emits may gain members in a minor release.**
   ([#840](https://github.com/rejifald/StitchAPI/issues/840)) New rule P27 in `docs/CONTRACT.md`:
   `StitchEvent`'s `type`, `ProgressPhase`, `DriftChange`, `CacheOutcome`, `Inspection.source`,
@@ -25,6 +28,13 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Changed
 
+- **Peer floors raised by Dependabot dev-dependency bumps are restored.** ([#855](https://github.com/rejifald/StitchAPI/issues/855))
+  The dev-dependency group had rewritten `peerDependencies` along with the dev ranges, locking out
+  consumers on older upstreams. Back to the `1.0.0-rc.7` floors: `@stitchapi/elysia` `elysia`
+  `^1.0.0`, `@stitchapi/fingerprint-arktype` `arktype` `^2.2.3`, `@stitchapi/fingerprint-valibot`
+  `valibot` `^1.4.2`, `@stitchapi/solid` `solid-js` `^1.9.14`, `@stitchapi/vue` `vue` `^3.5.40`,
+  `@stitchapi/docs-mcp` `@huggingface/transformers` `^4.2.0`. Lowering a floor admits more
+  installs and breaks none.
 - **Breaking, pre-GA: `StitchError.body` and `RateLimitError.response` are now non-enumerable.**
   ([#893](https://github.com/rejifald/StitchAPI/issues/893)) Both stay readable as `err.body` and
   `err.response`, but `Object.keys`, `for…in`, spread, `Object.assign` and structural serializers no

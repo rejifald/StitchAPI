@@ -55,7 +55,7 @@
     },
     "peerDependencies": {
         "stitchapi": "^1.0.0-rc.9",
-        "elysia": "^1.4.30"
+        "elysia": "^1.0.0"
     },
     "devDependencies": {
         "@types/node": "^26.6.3",

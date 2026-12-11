@@ -42,6 +42,10 @@ jobs:
         timeout-minutes: 10
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  # check:release's breaking-commit and peer-floor guards read git history
+                  # and release tags; a depth-1 checkout has neither.
+                  fetch-depth: 0
             # Workflow-SCHEMA lint, first because it needs no toolchain and fails in ~2s.
             #
             # Nothing here validated workflow files, and the gap is not academic: this very
