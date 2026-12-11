@@ -1255,6 +1255,50 @@ rule that cannot be baselined: P26 has no exceptions to record. The banner, the 
 pages that teach a member, and the CLI clause are review obligations: R12 reads declarations and
 imports, not prose or flags.
 
+### P27 · A union core emits is open for extension
+
+A union is closed to **add** members only if a consumer can write an exhaustive `switch` over it
+and have the build keep compiling. That promise is worth little for a union that core _hands to_
+the consumer, and after 1.0 it would turn every new event, phase or finding kind into a major
+release ([P19](#p19--the-alias-obligation-is-scoped-to-the-ga-channel)). So the rule splits by
+direction.
+
+**1. A union core emits to the consumer MAY gain members in a minor release.** That covers the
+`type` discriminant of `StitchEvent`, `ProgressPhase`, `DriftChange`, `CacheOutcome`,
+`Inspection.source`, `SecurityScheme`, `AuthFailureResult.category`, and the set of
+`StitchError` subclasses: anything a consumer reads off a result, an event, a hook argument or a
+caught error. Adding a member is not a breaking change and needs no deprecation cycle.
+
+**2. A consumer MUST handle a value it does not know.** An exhaustive `switch` over an emitted
+union carries a `default` branch that does something safe: ignore the value, log it, or fall back
+to the generic case. For an error, `instanceof StitchError` is the stable test; a subclass added
+later is still a `StitchError`.
+
+**3. A union core accepts from the consumer stays under the existing rules.** A config input
+(`DriftLevel`, `LogLevel`, `CachePolicy`, `BackoffCurve`, `ResponseType`, `BodyEncoding`, and the
+rest of `StitchConfig`) is closed: widening what core accepts is additive and safe, but narrowing
+it is breaking, and a field's spelling is governed by P1-P25.
+
+**4. Removing or renaming a member is still breaking**, for an emitted union as much as any other.
+A member that exists keeps its spelling and its meaning. Only the set may grow.
+
+**5. Each emitted union says so where the consumer reads it.** The declaration carries a JSDoc
+line, "Open for extension (CONTRACT.md P27)", and the line reaches the published `.d.ts`. Adding
+the line to a new emitted union is part of introducing it.
+
+_Why scope the rule to emitted unions:_ the two directions have opposite costs. A new member in
+an input union is a capability the consumer opts into; a new member in an emitted union arrives
+unasked, in code that was compiled before it existed. Only the second needs a rule the consumer
+agrees to in advance. _Why not leave it to `default`-less exhaustiveness:_ a `never` check in a
+consumer's `default` is a compile error after the union grows, and that is the consumer's choice
+to make; the contract says it is theirs, and that the release is still a minor.
+
+_Canonical case:_ the pending additions this rule unblocks, a queue `phase` (#695), a `nullable`
+drift change (#654), an auth failure category (#684), a pagination stop reason (#644). Until now
+the llm truncation finding reused `coerced` to avoid widening `DriftChange`.
+
+Held by review and by the JSDoc line; no lint reads it (that is a follow-up, not part of the rule).
+
 ### P28 · A fingerprint token's tag is pinned by a golden test
 
 A fingerprint token is a **cache key** ([ADR 0004](adr/0004-standard-schema-fingerprint-for-cache-invalidation.md)):

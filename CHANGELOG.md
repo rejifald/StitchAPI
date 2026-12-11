@@ -13,6 +13,14 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **The API contract states that a union core emits may gain members in a minor release.**
+  ([#840](https://github.com/rejifald/StitchAPI/issues/840)) New rule P27 in `docs/CONTRACT.md`:
+  `StitchEvent`'s `type`, `ProgressPhase`, `DriftChange`, `CacheOutcome`, `Inspection.source`,
+  `SecurityScheme`, `AuthFailureResult.category` and the `StitchError` subclasses are
+  open for extension, consumers handle an unknown value in a `default` branch, and removing or
+  renaming a member is still breaking. Config inputs stay closed. The Stability page gains an
+  "Adding union members" section, and each of those unions carries the line in its JSDoc. No union
+  member changes.
 - **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
 
 ### Fixed
