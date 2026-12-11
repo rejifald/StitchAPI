@@ -77,13 +77,10 @@ What that does **not** cover: a secret the upstream or an adapter wrote into
 `message` in a shape that is not a URL (a bare token in an error text), and any
 logger that does not call `toJSON`.
 
-<Callout type="warn">
-    **Anti-pattern:** don't assume every logger goes through `JSON.stringify`.
-    pino's `err` serializer copies each enumerable field of the error itself, so
-    `logger.error({ err })` there still writes `err.body`. Log the fields you
-    want — `logger.error({ err: err.toJSON() })` — when the body may carry
-    customer data or a token.
-</Callout>
+`body` (and a `RateLimitError`'s `response`) is a **non-enumerable** property: `err.body`
+still reads it, but `Object.keys`, `for…in`, spread and structural serializers do not see it.
+That includes pino's `err` serializer, which copies an error's own enumerable fields, so
+`logger.error({ err })` writes no response body.
 
 If you read the [event stream](/docs/concepts/event-stream) instead of awaiting,
 the same failure arrives as an `error` event carrying

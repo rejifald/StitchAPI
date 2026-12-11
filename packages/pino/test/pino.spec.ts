@@ -306,3 +306,44 @@ describe('pinoSink — secret safety', () => {
         expect(text).not.toContain('leak-me');
     });
 });
+
+// #893: pino's standard `err` serializer copies the error's own enumerable keys and bypasses
+// `toJSON`, so `StitchError.body` (unredacted upstream data) used to reach the log line.
+describe('pino standard err serializer over a StitchError', () => {
+    test('writes no response body (nor a RateLimitError response) and a scrubbed url', async () => {
+        const { default: pino } = await import('pino');
+        const { RateLimitError, StitchError } = await import('stitchapi');
+        const lines: string[] = [];
+        const logger = pino(
+            { serializers: { err: pino.stdSerializers.err } },
+            { write: (s: string) => void lines.push(s) },
+        );
+        const body = { access_token: 'bsecret893', customer: 'Ada' };
+        logger.error(
+            {
+                err: new StitchError('bad gateway', {
+                    status: 502,
+                    attempts: 1,
+                    body,
+                }),
+            },
+            'failed',
+        );
+        logger.error({
+            err: new RateLimitError({
+                status: 429,
+                response: {
+                    status: 429,
+                    headers: { 'set-cookie': 'hsecret893' },
+                    body,
+                },
+            }),
+        });
+        const out = lines.join('\n');
+        expect(lines).toHaveLength(2);
+        expect(out).toContain('bad gateway');
+        expect(out).not.toContain('bsecret893');
+        expect(out).not.toContain('hsecret893');
+        expect(out).not.toContain('Ada');
+    });
+});

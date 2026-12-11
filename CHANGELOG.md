@@ -23,6 +23,17 @@ npm release are grouped under the in-development version that introduced them.
   member changes.
 - **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
 
+### Changed
+
+- **Breaking, pre-GA: `StitchError.body` and `RateLimitError.response` are now non-enumerable.**
+  ([#893](https://github.com/rejifald/StitchAPI/issues/893)) Both stay readable as `err.body` and
+  `err.response`, but `Object.keys`, `for…in`, spread, `Object.assign` and structural serializers no
+  longer see them. pino's standard `err` serializer used to write the unredacted upstream body
+  (tokens, customer records) into the log line, bypassing `toJSON`. Code that copied an error's keys
+  to read `body` must read `err.body` directly. `@stitchapi/rtk-query`'s serialized error no longer
+  carries `body` and now emits the scrubbed `url` and `message` from `toJSON`; `StitchQueryFnError`
+  drops its `body` field.
+
 ### Fixed
 
 - **Under CommonJS, `stitchapi` and every `stitchapi/*` subpath share one `StitchError` and one
