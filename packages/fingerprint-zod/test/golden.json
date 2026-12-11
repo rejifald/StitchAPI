@@ -1,0 +1,13 @@
+{
+    "string": "cca0391bd92a00ec7af6bb6395bf9681",
+    "number": "d9f7df2a83b81a5f99251567ec3cff79",
+    "string-min2": "d318a05b67d8dc61b61495053ce89b06",
+    "string-min3": "9600e6cff893cb21b19f088ed842a4ea",
+    "user": "8827dd9da1d0179f9d4fba6c4423bee0",
+    "user-name-optional": "c66860eef9beedcd305a5d27c49e5bd1",
+    "union": "80c6e6203cc4febb0ab36cc5923d60aa",
+    "tuple": "953be2785f647be57b2882c4d7767c09",
+    "enum": "30843d3b46ce1de131ca7e458c7922c5",
+    "array": "22ce2e79a7bc4901d8df1b9967b5a33a",
+    "refined-abstains": null
+}
