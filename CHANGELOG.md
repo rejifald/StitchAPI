@@ -23,6 +23,17 @@ npm release are grouped under the in-development version that introduced them.
   member changes.
 - **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
 
+### Changed
+
+- **Breaking, pre-GA: `StitchError.body` and `RateLimitError.response` are now non-enumerable.**
+  ([#893](https://github.com/rejifald/StitchAPI/issues/893)) Both stay readable as `err.body` and
+  `err.response`, but `Object.keys`, `for…in`, spread, `Object.assign` and structural serializers no
+  longer see them. pino's standard `err` serializer used to write the unredacted upstream body
+  (tokens, customer records) into the log line, bypassing `toJSON`. Code that copied an error's keys
+  to read `body` must read `err.body` directly. `@stitchapi/rtk-query`'s serialized error no longer
+  carries `body` and now emits the scrubbed `url` and `message` from `toJSON`; `StitchQueryFnError`
+  drops its `body` field.
+
 ### Fixed
 
 - **Under CommonJS, `stitchapi` and every `stitchapi/*` subpath share one `StitchError` and one
@@ -37,6 +48,11 @@ npm release are grouped under the in-development version that introduced them.
   exporter lazily, with a `require` on first use, as the ESM build does. The ESM build's tree-shaken
   size is unchanged. Across two copies of the package in one process (the CJS build beside the ESM
   one, or two installed versions) `instanceof` still cannot hold: check with `isStitchError`.
+- **`throttle: { delegate: true }` now throws `RateLimitError` when an `sse` or `stream` stitch is
+  rate-limited on open.** It used to throw a plain `StitchError`, so `retryAfter` and the
+  response were only reachable on the buffered path, and the `error` event carried no
+  `retryAfter`. Both surfaces now match the buffered call, and the rejection is still terminal
+  (no reconnect). `RateLimitError` subclasses `StitchError`, so existing `instanceof` checks keep working.
 
 ## [1.0.0-rc.9] — 2026-10-22
 

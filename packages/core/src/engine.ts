@@ -364,6 +364,26 @@ const ridesThrough = (err: unknown): boolean =>
     err instanceof RateLimitError ||
     (err instanceof Error && !(err instanceof StitchError));
 
+// Delegate-backoff (issue #145): the one place that decides a response is a rate-limit signal the
+// host must own — `throttle.delegate` on AND the status matches `throttle.on` (default [429]) —
+// and builds the error, `Retry-After` parsed by the same helper the internal retry uses. The
+// buffered attempt loop and the streaming open both call it, so the paths cannot drift.
+const delegateRateLimit = (
+    cfg: ResolvedStitchConfig,
+    res: AdapterResult,
+    clock: Runtime['clock'],
+    attempts: number,
+): RateLimitError | undefined =>
+    cfg.throttle?.delegate === true &&
+    acceptsStatus(cfg.throttle.on ?? [429])(res.status)
+        ? new RateLimitError({
+              status: res.status,
+              retryAfter: parseRetryAfter(res.headers['retry-after'], clock),
+              response: res,
+              attempts,
+          })
+        : undefined;
+
 // A non-enumerable channel for the retained pre-validation body (`.inspect()`, ADR 0016). Like
 // ERROR_SOURCE, non-enumerable means a trace sink (Object.entries / JSON.stringify) never sees it, so
 // the unredacted body can't leak into a JSONL/console log. Rides the `result` event on the success
@@ -738,7 +758,6 @@ async function* attemptLoop(
     // surface a RateLimitError instead of retrying. Everything else — auth, the success path,
     // non-rate-limit failures — is unchanged.
     const delegate = cfg.throttle?.delegate === true;
-    const rlMatch = acceptsStatus(cfg.throttle?.on ?? [429]);
 
     for (let attempt = 1; attempt <= max; attempt++) {
         state.attempts = attempt;
@@ -858,17 +877,8 @@ async function* attemptLoop(
             // gate owns the backoff. Checked BEFORE the internal retry-on-status path so it wins even
             // when the same status is also in `retry.on` (the common `429` overlap). `Retry-After` is
             // parsed with the same helper the internal retry uses, so the host gets an identical hint.
-            if (delegate && rlMatch(res.status)) {
-                throw new RateLimitError({
-                    status: res.status,
-                    retryAfter: parseRetryAfter(
-                        res.headers['retry-after'],
-                        rt.clock,
-                    ),
-                    response: res,
-                    attempts: attempt,
-                });
-            }
+            const limited = delegateRateLimit(cfg, res, rt.clock, attempt);
+            if (limited) throw limited;
 
             if (retryMatch(res.status) && attempt < max) {
                 // `!== false`, not a truthy check: `retry.respect` defaults ON. The server's stated
@@ -1533,7 +1543,8 @@ async function* runStreaming(
         // open time there is no buffered body to rule on — only the status is known — so the retry
         // arm and `verdict.flag` cannot apply here. The signature says so, rather than leaving it to
         // a comment. That is a documented limit of the streaming path, not an oversight.
-        if (classifyStatus(res.status, cfg)) {
+        const rateLimited = delegateRateLimit(cfg, res, rt.clock, attempt);
+        if (rateLimited || classifyStatus(res.status, cfg)) {
             // The error response carries the parsed payload, not a live stream — drain the unread
             // body (a small `{ error: "…" }`, not a real stream the caller wants) so
             // StitchError.body is the PARSED payload, matching the buffered path. Pin it (with
@@ -1545,12 +1556,15 @@ async function* runStreaming(
                 // eslint-disable-next-line no-restricted-syntax -- `compact` would optionalize the required `body: unknown`; keep the explicit spread here
                 ...(res.url !== undefined ? { url: res.url } : {}),
             };
-            const e = new Error(`HTTP ${res.status}`) as Error & {
-                status: number;
-                response: AdapterResult;
-            };
-            e.status = res.status;
-            e.response = errored; // body + url for StitchError.body/.url (pinned via ERROR_SOURCE)
+            // A delegate rate-limit rejection is the buffered path's own RateLimitError, built by
+            // the same helper over the drained response; any other status stays a bare Error.
+            const e =
+                (rateLimited &&
+                    delegateRateLimit(cfg, errored, rt.clock, attempt)) ??
+                Object.assign(new Error(`HTTP ${res.status}`), {
+                    status: res.status,
+                    response: errored, // body + url for StitchError.body/.url (pinned via ERROR_SOURCE)
+                });
             yield errEvt(e, name, attempt);
             yield doneEvt(false, t0, attempt);
             return 'fail';
