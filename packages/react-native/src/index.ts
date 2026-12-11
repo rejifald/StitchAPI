@@ -12,7 +12,19 @@
 //   `useReconnectRefetch`       data lifecycle a mobile app expects.
 // - `rnStreamingPolyfills`    — assert/check the streaming globals Hermes lacks
 //                               (TextEncoder/TextDecoder/ReadableStream) are present.
-export * from '@stitchapi/react';
+export {
+    stitchKey,
+    stitchQueryOptions,
+    useStitch,
+    useStitchStream,
+    type QueryInput,
+    type QueryOutput,
+    type StitchLike,
+    type StitchQueryOptions,
+    type StitchQueryResult,
+    type UseStitchOptions,
+    type UseStitchResult,
+} from '@stitchapi/react';
 
 export {
     rnStreamAdapter,
@@ -49,6 +61,6 @@ export {
 // dimension with the verb at the call site, rather than the two verb-prefixed functions
 // (`assertStreamingPolyfills`/`hasStreamingPolyfills`) it replaced — two names on the
 // barrel for one decision. The `rn` qualifier is ADR 0012 rule 6: this is an adapter
-// package, the old names were bare, and `@stitchapi/expo` re-exports this barrel verbatim
-// into a package that needs no polyfill at all.
+// package and the old names were bare. `@stitchapi/expo` republishes this barrel by a named
+// list that leaves the `rn*` streaming glue out, because Expo needs no polyfill at all.
 export { rnStreamingPolyfills } from './polyfills';

@@ -17,7 +17,7 @@
 // surface it consumes `.stream()` and pushes a state update as each `delta`
 // arrives — the reactive differentiator over plain request/response query libs.
 import { secrets } from 'stitchapi';
-import type { Stitch, StitchEvent, StitchResult } from 'stitchapi';
+import type { Stitch, StitchEvent } from 'stitchapi';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -103,12 +103,12 @@ export interface StitchQuery<T> {
 // async-iterable-bearing thenable) drives the store in tests without the engine.
 
 /** The minimal streaming surface the store consumes off a call result. */
-export interface StreamableResult<T> {
+interface StreamableResult<T> {
     stream(): AsyncIterable<StitchEvent<T>>;
 }
 
 /** A value the store can both await and stream — core's `StitchResult<T>`. */
-export type StitchCallResult<T> = PromiseLike<T> & StreamableResult<T>;
+type StitchCallResult<T> = PromiseLike<T> & StreamableResult<T>;
 
 /** A callable that produces a {@link StitchCallResult}. Core's `Stitch` satisfies
  * this; so does a hand-written fake in a test. `Input` defaults to `unknown` so
@@ -723,9 +723,3 @@ export function stitchQueryOptions<T>(
         queryFn: () => Promise.resolve(stitch(input)),
     };
 }
-
-// ---------------------------------------------------------------------------
-// Re-exports for binding authors
-// ---------------------------------------------------------------------------
-
-export type { Stitch, StitchEvent, StitchResult };

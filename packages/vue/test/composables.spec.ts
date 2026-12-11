@@ -11,7 +11,7 @@ import {
     useStitchStream,
 } from '../src';
 
-import type { StitchCallResult, StitchLike } from '@stitchapi/query-core';
+import type { StitchLike } from '@stitchapi/query-core';
 import type { StitchEvent } from 'stitchapi';
 import { describe, expect, test, vi } from 'vitest';
 import { type EffectScope, effectScope, ref } from 'vue';
@@ -22,7 +22,7 @@ function unaryStitch<T>(
     settle: (input: unknown) => Promise<T>,
     config?: { name?: string; path?: string; url?: string },
 ): StitchLike<T> {
-    const fn = (input?: unknown): StitchCallResult<T> => {
+    const fn = (input?: unknown): ReturnType<StitchLike<T>> => {
         const promise = settle(input);
         return {
             then: (onf, onr) => promise.then(onf, onr),
@@ -45,7 +45,7 @@ function unaryStitch<T>(
 }
 
 function streamStitch<T>(events: StitchEvent<T>[]): StitchLike<T> {
-    return (): StitchCallResult<T> => {
+    return (): ReturnType<StitchLike<T>> => {
         const terminal = events.find((e) => e.type === 'result');
         const value =
             terminal?.type === 'result' ? terminal.data : (undefined as T);

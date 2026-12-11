@@ -30,11 +30,9 @@ import { useSyncExternalStore } from 'react';
 import { compact } from 'stitchapi';
 
 export type {
-    CreateStitchQueryOptions,
     QueryInput,
     QueryOutput,
     StitchLike,
-    StitchQuery,
     StitchQueryOptions,
     StitchQueryResult,
 } from '@stitchapi/query-core';

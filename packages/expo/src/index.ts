@@ -13,7 +13,36 @@
 // - `expoFetchAdapter` — streaming transport over `expo/fetch`.
 // - `expoSecureStore`  — a `StitchStore` over `expo-secure-store` (encrypted
 //                        tokens), reusing the AsyncStorage store's logic.
-export * from '@stitchapi/react-native';
+// Named, not `export *`: react-native's barrel also carries the bare-RN streaming glue
+// (`rnStreamAdapter`, `rnStreamingPolyfills`, the `RnStreaming*` types), which Expo has no
+// use for — `expo/fetch` streams natively — and must not republish under this name.
+export {
+    asyncStorageStore,
+    onAppActive,
+    onReconnect,
+    stitchKey,
+    stitchQueryOptions,
+    useAppActiveRefetch,
+    useReconnectRefetch,
+    useStitch,
+    useStitchStream,
+    type AppActiveRefetchOptions,
+    type AppStateLike,
+    type AsyncStorageLike,
+    type AsyncStorageStoreOptions,
+    type EventSubscriptionLike,
+    type NetInfoLike,
+    type NetInfoStateLike,
+    type QueryInput,
+    type QueryOutput,
+    type ReconnectRefetchOptions,
+    type Refetchable,
+    type StitchLike,
+    type StitchQueryOptions,
+    type StitchQueryResult,
+    type UseStitchOptions,
+    type UseStitchResult,
+} from '@stitchapi/react-native';
 
 export { expoFetchAdapter, type ExpoFetchAdapterOptions } from './adapter';
 export {

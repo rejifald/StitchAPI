@@ -68,11 +68,10 @@ export function hasStreamingPolyfills(
  * `xhrAdapter` without ever reaching this guard. `has()` returning `false` means "this app
  * cannot stream", not "this app cannot call".
  *
- * **Not needed on Expo.** `@stitchapi/expo` re-exports this barrel verbatim, so the
- * namespace is reachable from there too — but `expo/fetch` streams natively and needs no
- * polyfill, so on Expo `has()` is answering about a gap that package does not have. The
- * `rn` qualifier is what says so at the call site (ADR 0012 rule 6), matching
- * {@link rnStreamAdapter} in this package.
+ * **Not needed on Expo.** `expo/fetch` streams natively and needs no polyfill, so
+ * `@stitchapi/expo` does not republish this namespace: there `has()` would be answering
+ * about a gap that package does not have. The `rn` qualifier is what says so at the call
+ * site (ADR 0012 rule 6), matching {@link rnStreamAdapter} in this package.
  */
 export const rnStreamingPolyfills = {
     assert: assertStreamingPolyfills,

@@ -48,11 +48,9 @@ import { shareReplay, switchMap } from 'rxjs/operators';
 import { compact } from 'stitchapi';
 
 export type {
-    CreateStitchQueryOptions,
     QueryInput,
     QueryOutput,
     StitchLike,
-    StitchQuery,
     StitchQueryOptions,
     StitchQueryResult,
     StitchQueryStatus,

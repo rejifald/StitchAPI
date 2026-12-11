@@ -320,4 +320,21 @@ describe('useStitchSWR', () => {
             expect(result.current.data).toEqual({ name: 'fresh' }),
         );
     });
+
+    test('passing `fetcher` as an option is a type error (the stitch is the fetcher)', () => {
+        const getUser = unaryStitch(async () => ({ name: 'x' }));
+        // The assertion is the compile-time one: the suppression below fails
+        // typecheck as "unused" if `fetcher` ever becomes accepted again.
+        const { result } = renderHook(
+            () =>
+                useStitchSWR(
+                    getUser,
+                    { params: { id: '1' } },
+                    // @ts-expect-error `fetcher` is omitted from the options type
+                    { fetcher: async () => ({ name: 'ignored' }) },
+                ),
+            { wrapper },
+        );
+        expect(result.current).toBeDefined();
+    });
 });

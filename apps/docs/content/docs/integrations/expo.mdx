@@ -12,7 +12,9 @@ React Native has is already solved at the Expo layer, and this package is thin.
 Everything except the two Expo-specific pieces below is re-exported from
 [`@stitchapi/react-native`](/docs/integrations/react-native): the `useStitch` /
 `useStitchStream` hooks, the `asyncStorageStore`, and the `useAppActiveRefetch` /
-`useReconnectRefetch` lifecycle helpers. You import it all from `@stitchapi/expo`.
+`useReconnectRefetch` lifecycle helpers. You import it all from `@stitchapi/expo`. The bare-RN
+streaming glue (`rnStreamAdapter`, `rnStreamingPolyfills`) is not re-exported: `expo/fetch`
+streams natively, so there is nothing to polyfill.
 
 <Callout type="info">
     Bare React Native needs an XHR shim and `TextEncoder` / `ReadableStream`
