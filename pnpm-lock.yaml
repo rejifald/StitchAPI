@@ -207,8 +207,8 @@ importers:
         specifier: ^5.12.6
         version: 5.12.8
       hono:
-        specifier: ^4.13.9
-        version: 4.13.12
+        specifier: ^4.13.16
+        version: 4.13.24
       pino:
         specifier: ^10.3.1
         version: 10.3.1
@@ -732,8 +732,8 @@ importers:
         specifier: ^26.6.3
         version: 26.6.3
       hono:
-        specifier: ^4.13.9
-        version: 4.13.12
+        specifier: ^4.13.16
+        version: 4.13.24
       stitchapi:
         specifier: workspace:*
         version: link:../core
@@ -6695,8 +6695,8 @@ packages:
   highlight.js@10.7.3:
     resolution: {integrity: sha512-tzcUFauisWKNHaRkN4Wjl/ZA07gENAjFl3J/c480dprkGTg5EQstgaNFqBfUqCq54kZRIEcreTsAgF/m2quD7A==}
 
-  hono@4.13.12:
-    resolution: {integrity: sha512-6E2QDAc9Ick9Sq77ZrGS/dk2WUYni91aufTw6LJKpV7w8kW5/GxVUc650FOADOmlwg3K+f7Pun6XlV+pYmW6gw==}
+  hono@4.13.24:
+    resolution: {integrity: sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg==}
     engines: {node: '>=16.9.0'}
 
   hookified@1.15.1:
@@ -10995,9 +10995,9 @@ snapshots:
 
   '@fumari/image-size@0.1.1': {}
 
-  '@hono/node-server@2.0.12(hono@4.13.12)':
+  '@hono/node-server@2.0.12(hono@4.13.24)':
     dependencies:
-      hono: 4.13.12
+      hono: 4.13.24
 
   '@huggingface/jinja@0.5.10': {}
 
@@ -11364,7 +11364,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.32.1(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.0.12(hono@4.13.12)
+      '@hono/node-server': 2.0.12(hono@4.13.24)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -11374,7 +11374,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.2.1
       express-rate-limit: 8.5.2(express@5.2.1)
-      hono: 4.13.12
+      hono: 4.13.24
       jose: 6.2.3
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -15405,7 +15405,7 @@ snapshots:
 
   highlight.js@10.7.3: {}
 
-  hono@4.13.12: {}
+  hono@4.13.24: {}
 
   hookified@1.15.1: {}
 
