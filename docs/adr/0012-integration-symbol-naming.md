@@ -171,7 +171,7 @@ above: the line is still pre-GA and
 the alias obligation to the GA channel, while **R7** now flags a `@deprecated` tag reaching
 a published surface at all. The old spellings are pinned absent instead
 ([`polyfills.spec.ts`](../../packages/react-native/test/polyfills.spec.ts), and across the
-`export *` chain in [`surface.spec.ts`](../../packages/expo/test/surface.spec.ts)).
+expo barrel in [`public-surface.spec.ts`](../../packages/expo/test/public-surface.spec.ts)).
 
 The `rn` qualifier is not merely proactive here. Cost 2 above (re-export barrels) is live:
 `@stitchapi/expo` re-exports react-native's barrel verbatim, so a bare `streamingPolyfills`

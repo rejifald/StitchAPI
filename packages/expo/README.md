@@ -7,7 +7,7 @@ Expo bindings for [StitchAPI](https://stitchapi.dev). Expo ships [`expo/fetch`](
 - **`expoFetchAdapter`** — a streaming transport, just core's `fetchAdapter` pointed at `expo/fetch`. **No XHR shim, no `TextDecoder` / `ReadableStream` polyfills.**
 - **`expoSecureStore`** — a `StitchStore` over [`expo-secure-store`](https://docs.expo.dev/versions/latest/sdk/securestore/), so auth tokens and cookie jars are stored **encrypted** at rest.
 
-Everything else — the `useStitch` / `useStitchStream` hooks, the `asyncStorageStore`, and the `useAppActiveRefetch` / `useReconnectRefetch` lifecycle helpers — is re-exported from [`@stitchapi/react-native`](../react-native), so you import it all from `@stitchapi/expo`.
+Everything else — the `useStitch` / `useStitchStream` hooks, the `asyncStorageStore`, and the `useAppActiveRefetch` / `useReconnectRefetch` lifecycle helpers — is re-exported from [`@stitchapi/react-native`](../react-native), so you import it all from `@stitchapi/expo`. The bare-RN streaming glue (`rnStreamAdapter`, `rnStreamingPolyfills`) is deliberately not re-exported: `expo/fetch` streams natively, so there is nothing to polyfill.
 
 ## Install
 
