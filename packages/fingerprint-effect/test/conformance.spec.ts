@@ -1,18 +1,20 @@
 // Conformance proof for the Effect Schema fingerprint strategy.
 //
 // A raw Effect schema is not a Standard Schema, so every fixture wraps its schema
-// with `S.standardSchemaV1(...)` — that object carries `~standard.vendor ===
+// with `S.toStandardSchemaV1(...)` — that object carries `~standard.vendor ===
 // 'effect'` (which the kit enforces) and keeps the `.ast` the strategy reads.
 import { effectFingerprinter } from '../src';
 
+import * as Effect from 'effect/Effect';
 import * as S from 'effect/Schema';
+import * as SchemaTransformation from 'effect/SchemaTransformation';
 import { conformance } from 'stitchapi/testing';
 import type { FingerprintFixtures } from 'stitchapi/testing';
 import { describe, expect, it } from 'vitest';
 
 // Helper: wrap a raw Effect schema as the Standard Schema users actually pass.
 const std = (build: () => unknown) => () =>
-    S.standardSchemaV1(build() as never);
+    S.toStandardSchemaV1(build() as never);
 
 const fixtures: FingerprintFixtures = {
     stable: [
@@ -21,7 +23,7 @@ const fixtures: FingerprintFixtures = {
             schema: std(() => S.Struct({ id: S.Number, name: S.String })),
         },
         { label: 'string', schema: std(() => S.String) },
-        { label: 'union', schema: std(() => S.Union(S.String, S.Number)) },
+        { label: 'union', schema: std(() => S.Union([S.String, S.Number])) },
     ],
     equivalent: [
         {
@@ -33,8 +35,8 @@ const fixtures: FingerprintFixtures = {
         {
             // Union member order is irrelevant — members are sorted.
             label: 'union-order',
-            a: std(() => S.Union(S.String, S.Number)),
-            b: std(() => S.Union(S.Number, S.String)),
+            a: std(() => S.Union([S.String, S.Number])),
+            b: std(() => S.Union([S.Number, S.String])),
         },
     ],
     distinct: [
@@ -58,59 +60,66 @@ const fixtures: FingerprintFixtures = {
             label: 'obj-id-nullable', // nullable
             schema: std(() => S.Struct({ id: S.NullOr(S.Number) })),
         },
-        { label: 'union-sn', schema: std(() => S.Union(S.String, S.Number)) },
+        { label: 'union-sn', schema: std(() => S.Union([S.String, S.Number])) },
         { label: 'literal-x', schema: std(() => S.Literal('x')) }, // literal value
         { label: 'literal-y', schema: std(() => S.Literal('y')) },
         { label: 'array-string', schema: std(() => S.Array(S.String)) },
         { label: 'array-number', schema: std(() => S.Array(S.Number)) },
-        { label: 'tuple-sn', schema: std(() => S.Tuple(S.String, S.Number)) },
-        { label: 'enum-ab', schema: std(() => S.Enums({ A: 'a', B: 'b' })) }, // enum variants
+        { label: 'tuple-sn', schema: std(() => S.Tuple([S.String, S.Number])) },
+        { label: 'enum-ab', schema: std(() => S.Enum({ A: 'a', B: 'b' })) }, // enum variants
         {
             label: 'enum-abc',
-            schema: std(() => S.Enums({ A: 'a', B: 'b', C: 'c' })),
+            schema: std(() => S.Enum({ A: 'a', B: 'b', C: 'c' })),
         },
         {
             label: 'record-sn', // a Record must not collide with a struct
-            schema: std(() => S.Record({ key: S.String, value: S.Number })),
+            schema: std(() => S.Record(S.String, S.Number)),
         },
         { label: 'empty-struct', schema: std(() => S.Struct({})) },
         // Keyword AST tags the original battery omitted — each exercises a
-        // distinct case and must hash to a unique value. (bigint/symbol use the
-        // *FromSelf keywords; the plain S.BigInt/S.Symbol are transforms → abstain.)
-        { label: 'bigint', schema: std(() => S.BigIntFromSelf) },
-        { label: 'symbol', schema: std(() => S.SymbolFromSelf) },
+        // distinct case and must hash to a unique value.
+        { label: 'bigint', schema: std(() => S.BigInt) },
+        { label: 'symbol', schema: std(() => S.Symbol) },
         { label: 'undefined', schema: std(() => S.Undefined) },
         { label: 'void', schema: std(() => S.Void) },
         { label: 'unknown', schema: std(() => S.Unknown) },
         { label: 'any', schema: std(() => S.Any) },
-        { label: 'object', schema: std(() => S.Object) },
+        { label: 'object', schema: std(() => S.ObjectKeyword) },
         { label: 'never', schema: std(() => S.Never) },
     ],
     abstain: [
         {
             label: 'transform',
             schema: std(() =>
-                S.transform(S.String, S.Number, {
-                    decode: (s: string) => s.length,
-                    encode: (n: number) => String(n),
-                }),
+                S.String.pipe(
+                    S.decodeTo(
+                        S.Number,
+                        SchemaTransformation.transform({
+                            decode: (s: string) => s.length,
+                            encode: (n: number) => String(n),
+                        }),
+                    ),
+                ),
             ),
         },
         {
-            // An opaque predicate (minLength) → Refinement → abstain.
+            // An opaque predicate (isMinLength) → a check on the node → abstain.
             label: 'refinement',
-            schema: std(() => S.String.pipe(S.minLength(2))),
+            schema: std(() => S.String.check(S.isMinLength(2))),
         },
         {
             label: 'suspend',
             schema: std(() => S.suspend(() => S.String)),
         },
         {
-            // An applied constructor default turns the struct into a Transformation.
+            // An applied decoding default puts an encoding on the field → abstain.
             label: 'default',
             schema: std(() =>
                 S.Struct({
-                    a: S.optionalWith(S.String, { default: () => 'x' }),
+                    a: S.String.pipe(
+                        S.optional,
+                        S.withDecodingDefault(Effect.succeed('x')),
+                    ),
                 }),
             ),
         },
@@ -129,15 +138,15 @@ describe('@stitchapi/fingerprint-effect', () => {
 
     it('declares the effect vendor and a supported range', () => {
         expect(effectFingerprinter.vendor).toBe('effect');
-        expect(effectFingerprinter.range).toBe('^3.0.0');
+        expect(effectFingerprinter.range).toBe('^4.0.0');
     });
 
     it('abstains (null) on an opaque refinement but fingerprints its base type', () => {
         const base = effectFingerprinter.fingerprint(
-            S.standardSchemaV1(S.String) as never,
+            S.toStandardSchemaV1(S.String) as never,
         );
         const refined = effectFingerprinter.fingerprint(
-            S.standardSchemaV1(S.String.pipe(S.minLength(2))) as never,
+            S.toStandardSchemaV1(S.String.check(S.isMinLength(2))) as never,
         );
         expect(base.token).not.toBeNull();
         expect(refined.token).toBeNull();
