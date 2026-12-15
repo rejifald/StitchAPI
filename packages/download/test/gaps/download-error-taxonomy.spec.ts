@@ -89,7 +89,7 @@ test('a real idle timeout settles with the DownloadIdleTimeoutError ITSELF — `
     const err = stall.error;
     expect(err).toBeInstanceOf(DownloadIdleTimeoutError);
     expect(err).toBeInstanceOf(StitchError); // …and still branchable as the base
-    expect((err as DownloadIdleTimeoutError).idle).toBe(200);
+    expect(err).toMatchObject({ idle: 200 });
     expect(err.name).toBe('DownloadIdleTimeoutError');
     // Nothing is hiding one level down: the payload is HERE, not on the cause chain.
     expect((err as Error & { cause?: unknown }).cause).toBeUndefined();
@@ -111,7 +111,7 @@ test('a duration STRING window is reported back as raw ms on the settled error (
 
     const err = asRejected(results[0]!).error;
     expect(err).toBeInstanceOf(DownloadIdleTimeoutError);
-    expect((err as DownloadIdleTimeoutError).idle).toBe(150);
+    expect(err).toMatchObject({ idle: 150 });
 });
 
 test('cancelling an in-flight item hands a DownloadCancelledError to the caller’s own hooks.onError', async () => {
