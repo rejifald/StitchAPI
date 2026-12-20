@@ -33,8 +33,7 @@ const hasEntries = (checks: unknown): boolean =>
     Array.isArray(checks) && checks.length > 0;
 
 // Effect 4 marks an optional struct key / tuple element on the node's context.
-const isOptional = (node: AnyAst): boolean =>
-    Boolean(node.context?.isOptional);
+const isOptional = (node: AnyAst): boolean => Boolean(node.context?.isOptional);
 
 // Canonical encoding of a `Literal` AST node's value. Effect literals are
 // string/number/boolean/bigint/null; anything else (e.g. a symbol) abstains.
