@@ -9,10 +9,10 @@ It walks Effect's `.ast` into a canonical structural descriptor hashed into an
 opaque, synchronous token. The token changes iff the schema's validation/shape
 semantics change. It is an **allowlist**: it abstains (returns `token: null`, so
 the cache falls back to re-validate-on-hit) on anything it can't soundly capture —
-`Transformation`, `Refinement`, `Suspend`, and `Declaration` AST nodes.
+any node with an `encoding` (a transformation or decoding default) or `checks` (an opaque filter), and `Suspend` and `Declaration` AST nodes.
 
 A raw Effect schema is **not** a Standard Schema, so pass the wrapper that
-`Schema.standardSchemaV1(...)` produces (it carries both `~standard` and the
+`Schema.toStandardSchemaV1(...)` produces (it carries both `~standard` and the
 underlying `.ast`):
 
 ```ts
@@ -22,10 +22,10 @@ import { fingerprinters } from 'stitchapi/fingerprint';
 
 fingerprinters.register(effectFingerprinter);
 
-const output = S.standardSchemaV1(S.Struct({ id: S.Number }));
+const output = S.toStandardSchemaV1(S.Struct({ id: S.Number }));
 ```
 
-`effect` is a **peer dependency**. Compliance is proven against
+`effect` is a **peer dependency**, version 4 (`^4.0.0`); Effect 3's AST is a different shape and is not read. Compliance is proven against
 `conformance.fingerprint` from `stitchapi/testing`.
 
 ## Token stability

@@ -15,19 +15,19 @@ import { describe, expect, it } from 'vitest';
 const goldenPath = fileURLToPath(new URL('./golden.json', import.meta.url));
 
 const std = (build: () => unknown) => () =>
-    S.standardSchemaV1(build() as never);
+    S.toStandardSchemaV1(build() as never);
 
 const schemas: Record<string, () => unknown> = {
     string: std(() => S.String),
     number: std(() => S.Number),
-    'refined-abstains': std(() => S.String.pipe(S.minLength(2))),
+    'refined-abstains': std(() => S.String.check(S.isMinLength(2))),
     'literal-a': std(() => S.Literal('a')),
     'literal-b': std(() => S.Literal('b')),
     user: std(() => S.Struct({ id: S.Number, name: S.String })),
     'user-name-optional': std(() =>
         S.Struct({ id: S.Number, name: S.optional(S.String) }),
     ),
-    union: std(() => S.Union(S.String, S.Number)),
+    union: std(() => S.Union([S.String, S.Number])),
 };
 
 const token = (label: string): string | null =>
