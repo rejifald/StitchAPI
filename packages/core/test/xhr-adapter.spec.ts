@@ -184,7 +184,7 @@ describe('xhrAdapter (ADR 0005 Decision 9)', () => {
         const ac = new AbortController();
         ac.abort(); // already aborted before the call
         await expect(
-            xhrAdapter(RealAbortXHR as unknown as XhrLikeCtor)({
+            xhrAdapter(RealAbortXHR)({
                 url: 'http://h/u',
                 method: 'GET',
                 headers: {},
