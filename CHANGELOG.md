@@ -28,6 +28,7 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **`@stitchapi/fingerprint-effect` requires `effect` 4.** Its peer range is now ^4.0.0 and the walker reads Effect 4's AST; Effect 3 schemas are no longer fingerprinted. Migrate by upgrading to effect 4 and wrapping schemas with `Schema.toStandardSchemaV1`. Existing tokens are unchanged.
 - **The bindings' barrels are trimmed to the types their own signatures name, and no barrel
   uses `export *` any more — a pre-GA break.** ([#881](https://github.com/rejifald/StitchAPI/issues/881))
   Every removed name is still exported by its owning package; import it from there

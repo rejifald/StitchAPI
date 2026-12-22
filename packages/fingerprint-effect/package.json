@@ -52,12 +52,12 @@
         "node": ">=18.18.0"
     },
     "peerDependencies": {
-        "effect": "^3.0.0",
+        "effect": "^4.0.0",
         "stitchapi": "^1.0.0-rc.1"
     },
     "devDependencies": {
         "@types/node": "^26.6.3",
-        "effect": "^3.22.2",
+        "effect": "^4.2.1",
         "stitchapi": "workspace:*",
         "tsup": "^8.3.0",
         "typescript": "^6.0.3",
