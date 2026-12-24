@@ -351,7 +351,7 @@ function resolveRelative(spec, fromFile) {
 //
 // R5 used to read exactly ONE file per package, `src/index.ts`. That is the whole published
 // surface for 33 of the 34 published packages — and a fraction of core's, which publishes
-// EIGHTEEN entry points: the root barrel plus seventeen subpaths (`stitchapi/serve`,
+// NINETEEN entry points: the root barrel plus eighteen subpaths (`stitchapi/serve`, `/http-error`,
 // `/mcp`, `/registry`, `/testing`, `/fingerprint`,
 // `/cache`, `/auth`, `/otlp`, `/graphql`, `/sse`, `/sse-emit`, `/stream`, `/download`, `/postmessage`,
 // `/llm`, `/pipe`, `/xhr`). Every identifier reachable only through a subpath — the whole
@@ -1162,9 +1162,8 @@ const UNIQUE_WATCH = new Set([
     //    TanStack-family bindings, plus a deliberate MINIMAL await-only redeclaration in
     //    the stream-less adapters (swr/rtk-query/vercel-ai), which never call `.stream()`.
     //  - StreamableStitchLike: rtk-query's streaming tier of the same blessed family.
-    //  - StitchErrorOptions: an intentionally IDENTICAL option envelope per host adapter
-    //    (elysia/express/fastify/hono/nest/next) — one structural contract, same-name-
-    //    same-shape by design (P9).
+    //  - StitchErrorOptions: core-owned (`stitchapi/http-error`); the six host adapters
+    //    re-export core's type verbatim.
     //  - StreamStitchSseOptions: SIX packages export it as of this release — elysia,
     //    express, fastify, hono, nest and next — the last of those only since this
     //    release renamed next's `SseResponseOptions` to the spelling the other five
@@ -1187,8 +1186,7 @@ const UNIQUE_WATCH = new Set([
     //    unnamed set, which is the blanket skip the sibling list below bans and is
     //    incompatible with the one-line-of-rationale-each standard stated above. A new
     //    query-family name is now a deliberate addition here, not something already covered.
-    //  - StitchErrorLike: the hosts' uniform error duck-type (`Error & { status? }`) —
-    //    one structural contract across all six adapters (P9).
+    //  - StitchErrorLike: the same: core-owned, re-exported verbatim by the hosts.
     // Stale watch entries removed: bare `RequestSeam`, `StitchHost`, and `queryOptions`
     // were deleted from the surface entirely by the hard-break sweep — nothing left to
     // watch. `deriveQueryKey` / `nameOf` / `keyInputFor` were de-listed names that no

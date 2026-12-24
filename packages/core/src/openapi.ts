@@ -17,6 +17,7 @@
 // thunk never survives redaction (P0 — no functions on `__config`), so it shows up here as an
 // absent endpoint and is reported as a warning, never dropped silently.
 import { compact } from './compact';
+import { classifyExpr, endpointTarget, wireMethod } from './config-summary';
 import type { StitchRegistry } from './registry';
 import { isStandardSchema } from './standard-schema';
 import type {
@@ -177,61 +178,28 @@ const BODY_CONTENT_TYPE: Record<BodyEncoding, string> = {
     multipart: 'multipart/form-data',
 };
 
-// Resolve a stitch's endpoint to a single string. `url` (string) is the whole endpoint; otherwise
-// `baseUrl` + `path` are joined — and when there is no `baseUrl`, `path` carries the whole endpoint
-// (the `stitch('https://…')` string form composes to `path`). A thunk `url`/`baseUrl` never survives
-// redaction (P0 — no functions on `__config`), so an absent endpoint here means "never configured OR
-// resolved at call time" — either way there is nothing static to export.
-// `null` = nothing to export.
-type ResolvedEndpoint = { value: string } | null;
+// The authority ends at the first `/`, `?` or `#`, or at an expression that starts the path or the
+// query (`{/x}`, `{#x}`, `{?q}`, `{&q}`), so a query never lands in `servers[].url`. A plain
+// variable (`{tenant}`) stays in it. The two alternatives cannot match the same text: linear.
+const AUTHORITY = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#{]|\{(?![/?#&]))+/i;
 
-function endpointOf(cfg: RedactedStitchConfig): ResolvedEndpoint {
-    if (typeof cfg.url === 'string') return { value: cfg.url };
-    const base =
-        typeof cfg.baseUrl === 'string' ? cfg.baseUrl.replace(/\/+$/, '') : '';
-    const path = cfg.path ?? '';
-    if (!base && !path) return null;
-    if (!base) return { value: path };
-    if (!path) return { value: base };
-    return { value: base + (path.startsWith('/') ? path : `/${path}`) };
-}
-
-// Split "https://host/rest" into a server origin + path; a relative endpoint has no server.
+// Split "https://host/rest" into a server origin + the rest; a relative endpoint has no server.
 function splitServer(endpoint: string): { server?: string; path: string } {
-    const m = /^([a-z][a-z0-9+.-]*:\/\/[^/]+)(\/.*)?$/i.exec(endpoint);
-    if (m) {
-        const server = m[1];
-        const path = m[2] ?? '/';
-        return server ? { server, path } : { path };
-    }
+    const server = AUTHORITY.exec(endpoint)?.[0];
+    if (server) return { server, path: endpoint.slice(server.length) };
     return { path: endpoint.startsWith('/') ? endpoint : `/${endpoint}` };
-}
-
-// Classify one RFC 6570 expression ({+x}, {?q,sort}, {id:3}, {list*}) into its bare variable names
-// and where it sits: operators `?`/`&` are query parameters, everything else is in the path.
-function classifyExpr(expr: string): {
-    names: string[];
-    where: 'path' | 'query';
-} {
-    const op = expr.charAt(0);
-    const where: 'path' | 'query' = op === '?' || op === '&' ? 'query' : 'path';
-    const body = '+#./;?&'.includes(op) ? expr.slice(1) : expr;
-    const names = body
-        .split(',')
-        .map((s) => s.replace(/[:*].*$/, '').trim())
-        .filter(Boolean);
-    return { names, where };
 }
 
 // Turn an endpoint path template into an OpenAPI path key + the parameters it declares. Path-
 // position vars become `{name}` placeholders; query-position vars are pulled out as query
-// parameters. A trailing literal `?a=b` (query defaults) is dropped (not yet modelled).
+// parameters. A trailing literal `?a=b` (query defaults, not yet modelled) or `#fragment` (never
+// sent) is dropped.
 function parsePath(rawPath: string): {
     path: string;
     parameters: OpenApiParameter[];
 } {
     const parameters: OpenApiParameter[] = [];
-    let path = rawPath.replace(/\{([^{}]+)\}/g, (_full, expr: string) => {
+    const path = rawPath.replace(/\{([^{}]+)\}/g, (_full, expr: string) => {
         const { names, where } = classifyExpr(expr);
         for (const name of names)
             parameters.push({
@@ -242,9 +210,9 @@ function parsePath(rawPath: string): {
             });
         return where === 'path' ? names.map((n) => `{${n}}`).join('') : '';
     });
-    const q = path.indexOf('?'); // any leftover is a literal query string (templates removed above)
-    if (q >= 0) path = path.slice(0, q);
-    return { path: path || '/', parameters };
+    // Any leftover `?`/`#` is literal (templates removed above).
+    const key = path.replace(/[?#].*/s, '');
+    return { path: key.startsWith('/') ? key : `/${key}`, parameters };
 }
 
 function buildOperation(
@@ -341,22 +309,20 @@ export function toOpenApi(
 
     for (const [key, stitch] of Object.entries(registry)) {
         const cfg = stitch.__config;
-        const endpoint = endpointOf(cfg);
-        if (endpoint === null) {
+        // `''` = never configured, or a thunk resolved at call time (it never survives redaction).
+        // Scrubbed WHOLE, before the split: the document is often published or shared, and only the
+        // whole URL shows where its userinfo ends.
+        const endpoint = scrubUrl(endpointTarget(cfg));
+        if (!endpoint) {
             warnings.push(
                 `skipped "${key}": no static url/baseUrl/path to export (a thunk endpoint is resolved at call time and never survives redaction)`,
             );
             continue;
         }
-        const { server, path: rawPath } = splitServer(endpoint.value);
-        // Scrub the origin before it lands in `servers[].url`: `splitServer` captures the whole
-        // authority incl. userinfo (`https://user:pass@host`), and this document is often
-        // published/shared, so a URL basic-auth credential must not survive. `scrubUrl` strips
-        // userinfo and redacts secret query values — the same treatment every other url-emitting
-        // sink in core gives a URL (trace.ts, otlp.ts, the console renderer).
-        if (server) servers.add(scrubUrl(server));
+        const { server, path: rawPath } = splitServer(endpoint);
+        if (server) servers.add(server);
         const { path, parameters } = parsePath(rawPath);
-        const method = (cfg.method ?? 'get').toLowerCase();
+        const method = wireMethod(cfg).toLowerCase();
         const item = (paths[path] ??= {});
         if (item[method]) {
             warnings.push(

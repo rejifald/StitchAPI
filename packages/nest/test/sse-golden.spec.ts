@@ -2,9 +2,9 @@
 // test/__golden__/sse-run.txt. Nest's bridge hands Nest `MessageEvent` objects and Nest's own
 // serializer writes the bytes, so this golden pins those objects (one JSON line each, plus how the
 // stream ended) — the part of the wire this package owns. All six hosts (`@stitchapi/{elysia,express,fastify,hono,nest,next}`)
-// run the same events with default options, so their goldens side by side show where the hosts'
-// wire output agrees and where it does not. The SSE event format is still being decided (#868,
-// #869); this golden is expected to change when that lands. Update with
+// run the same events with default options, so their goldens side by side show that the hosts'
+// wire output agrees. The frames are settled (#868); resuming a
+// stream by id is not (#869). Update with
 // `vitest run test/sse-golden.spec.ts -u` and review the diff as a wire change.
 import { streamStitchSse } from '../src';
 import type { MessageEventLike } from '../src';

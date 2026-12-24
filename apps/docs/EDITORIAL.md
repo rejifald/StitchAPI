@@ -171,6 +171,10 @@ wrapper". That rule is **load-bearing for prose too**: an audit treats a vocabul
 slip (calling a stitch a "client") as a dimension-3 failure, because the wrong noun
 asserts the wrong mental model. Don't re-litigate the vocabulary here — enforce it.
 
+The product name is part of that vocabulary: **StitchAPI**, one word. The two-word
+form is the search term of unrelated products, so a page that writes it points
+readers and agents at them. Flag it in every audit.
+
 For **Ukrainian and other localized prose**, terminology is a different and larger
 problem (transliterate vs. translate vs. keep-in-English), governed by its own
 standard. This file is English-prose only.
