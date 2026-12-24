@@ -172,6 +172,11 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **`serve` turns a result into JSON before it sends a header.** A value that cannot be serialised
   answers `500` instead of an empty `200`, and a `BigInt` is written as its decimal string, in JSON
   and SSE alike. A name or path it cannot decode answers `400`.
+- **`cache.keyOf(input)` returns the key a run stores under when the stitch has an `input`
+  schema.** It keyed the input as passed, while a run and `invalidate(input)` key the parsed value,
+  so a schema that strips, coerces or transforms made it name an entry that did not exist. Input the
+  schema rejects now gives `undefined`. A custom `cache.keyOf` function receives the parsed input
+  here too.
 
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
