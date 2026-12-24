@@ -8,12 +8,6 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 
 ## Exports
 
-### `DEFAULT_ERROR_DATA`
-
-```ts
-declare const DEFAULT_ERROR_DATA = "error";
-```
-
 ### `DeltaFrameOptions`
 
 ```ts
@@ -27,7 +21,7 @@ interface DeltaFrameOptions {
 ### `DeltaShaper`
 
 ```ts
-type DeltaShaper = (chunk: unknown, index: number) => string;
+type DeltaShaper = (chunk: unknown, index: number) => unknown;
 ```
 
 ### `ErrorFrameOptions`
@@ -43,7 +37,17 @@ interface ErrorFrameOptions {
 ### `ErrorShaper`
 
 ```ts
-type ErrorShaper = (event: StitchErrorEvent) => string;
+type ErrorShaper = (event: StitchErrorEvent) => unknown;
+```
+
+### `SSE_HEADERS`
+
+```ts
+declare const SSE_HEADERS: {
+    readonly 'content-type': "text/event-stream";
+    readonly 'cache-control': "no-cache, no-transform";
+    readonly connection: "keep-alive";
+};
 ```
 
 ### `SseEmitOptions`
@@ -52,6 +56,28 @@ type ErrorShaper = (event: StitchErrorEvent) => string;
 interface SseEmitOptions {
     delta?: DeltaShaper | AtLeastOne<DeltaFrameOptions>;
     error?: ErrorShaper | AtLeastOne<ErrorFrameOptions>;
+    done?: boolean;
+    retry?: number | string;
+}
+```
+
+### `SseFrame`
+
+```ts
+interface SseFrame {
+    data: string;
+    event?: string;
+    id?: string;
+    retry?: number;
+}
+```
+
+### `SsePump`
+
+```ts
+interface SsePump {
+    next(): Promise<SseFrame | undefined>;
+    release(): Promise<void>;
 }
 ```
 
@@ -71,24 +97,6 @@ type StitchEventSource<T = unknown> = AsyncIterable<StitchEvent<T>> | {
 };
 ```
 
-### `defaultData`
-
-```ts
-declare function defaultData(chunk: unknown): string;
-```
-
-### `deltaEvent`
-
-```ts
-declare function deltaEvent(chunk: unknown, index: number, delta: DeltaFrameOptions): string | undefined;
-```
-
-### `deltaFrame`
-
-```ts
-declare function deltaFrame(chunk: unknown, index: number, delta: DeltaFrameOptions): string;
-```
-
 ### `resolveDelta`
 
 ```ts
@@ -104,19 +112,13 @@ declare const resolveError: (o?: ErrorShaper | AtLeastOne<ErrorFrameOptions>) =>
 ### `sseFrame`
 
 ```ts
-declare function sseFrame(data: string, event?: string, id?: string): string;
+declare function sseFrame({ data, event, id, retry }: SseFrame): string;
 ```
 
-### `toErrorEvent`
+### `ssePump`
 
 ```ts
-declare function toErrorEvent(reason: unknown): StitchErrorEvent;
-```
-
-### `toIterable`
-
-```ts
-declare function toIterable<T>(source: StitchEventSource<T>): AsyncIterable<StitchEvent<T>>;
+declare function ssePump<T>(source: StitchEventSource<T>, options?: SseEmitOptions): SsePump;
 ```
 
 ## Referenced from other entry points

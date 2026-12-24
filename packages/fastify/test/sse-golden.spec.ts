@@ -1,8 +1,8 @@
 // GOLDEN (#854): the SSE bytes this host writes for one fixed run, compared byte for byte with
 // test/__golden__/sse-run.txt. All six hosts (`@stitchapi/{elysia,express,fastify,hono,nest,next}`)
-// run the same events with default options, so their goldens side by side show where the hosts'
-// wire output agrees and where it does not. The SSE event format is still being decided (#868,
-// #869); this golden is expected to change when that lands. Update with
+// run the same events with default options, so their goldens side by side show that the hosts'
+// wire output agrees. The frames are settled (#868); resuming a
+// stream by id is not (#869). Update with
 // `vitest run test/sse-golden.spec.ts -u` and review the diff as a wire change.
 import { streamStitchSse } from '../src';
 

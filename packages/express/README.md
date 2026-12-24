@@ -56,9 +56,9 @@ mirroring StitchAPI's borrow-don't-own rule.
 
 Stream a streaming/SSE stitch's `.stream()` to `res` as Server-Sent Events, by
 writing `text/event-stream` frames straight to the socket. Each `delta` becomes a
-`data:` frame; a terminal `error` event — **or a throw mid-stream** — becomes a
-final `event: error` frame (a generic `data: error` by default — see below);
-control events (`start`/`progress`/`result`/`done`/…) are consumed but not
+`data:` frame; a run that succeeds ends with an `event: done` frame; a terminal `error`
+event — **or a throw mid-stream** — ends it with an `event: stitch-error` frame;
+other events (`start`/`progress`/`result`/…) are consumed but not
 forwarded. On client disconnect (`res` — or `req`, when passed — emits `close`)
 the upstream stitch stream is aborted.
 
@@ -84,10 +84,23 @@ app.get('/chat', (req, res) => {
 Do not also `res.send()`/`res.json()` from the same handler — the helper owns the
 response.
 
-By default the `error` frame carries a generic `data: error` token, **not** the raw
-error message — echoing it can disclose internal network topology (a transport
-failure reads like `getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's
-status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
+
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream
 messages are known safe to expose:
 
 ```ts
@@ -98,16 +111,16 @@ streamStitchSse(res, completion.stream({ body: { prompt: req.query.q } }), {
 
 Both `delta` and `error` also take the full object form — `delta: { data, event, id }`
 and `error: { data, event, observe }` — e.g. `error.observe` logs the real failure
-server-side while the client still gets the generic token. That holds for a **throw**
+server-side while the client still gets the generic frame. That holds for a **throw**
 too: an upstream generator that blows up mid-stream is caught, `error.observe` sees
-the real failure, the client gets the same (generic by default) `event: error` frame,
+the real failure, the client gets the same (generic by default) `stitch-error` frame,
 and the response is closed rather than left hanging.
 
 ### Option types
 
-`streamStitchSse` accepts **`ExpressStreamStitchSseOptions`** — `{ delta, error }`
+`streamStitchSse` accepts **`ExpressStreamStitchSseOptions`** — `{ delta, error, done, retry }`
 plus Express's own `req`. The unqualified **`StreamStitchSseOptions`** is exported
-too and is the host-parity shape (`{ delta, error }`, core's `SseEmitOptions`,
+too and is the host-parity shape (`{ delta, error, done, retry }`, core's `SseEmitOptions`,
 identical in `@stitchapi/{elysia,fastify,hono,nest}`); it carries no `req`. Annotate
 a portable options object with `StreamStitchSseOptions`, and use
 `ExpressStreamStitchSseOptions` as soon as you pass `req`:
@@ -131,7 +144,7 @@ charge):
 
 ```ts
 app.use(stitchError.handler());
-// default 502, body `{ error: 'Bad Gateway' }` — neither the upstream's
+// default 502, body `{ error: { status: 502, message: 'Bad Gateway' } }` — neither the upstream's
 // 401/404/etc. status nor the raw error message is leaked to your client (a
 // transport failure would otherwise read like `getaddrinfo ENOTFOUND
 // payments.internal.corp`, disclosing internal topology).

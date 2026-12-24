@@ -47,6 +47,7 @@ import {
     getPath,
     hex,
     isSafeMethod,
+    joinUrl,
     newRunContext,
     now,
     parseDuration,
@@ -156,17 +157,6 @@ function emitInto(
 const storeKeyOf = (cfg: ResolvedStitchConfig) =>
     cfg.name ?? cfg.path ?? 'stitch';
 export const nameOf = (cfg: ResolvedStitchConfig) => scrubUrl(storeKeyOf(cfg));
-
-function joinUrl(base: string, path: string): string {
-    if (/^https?:\/\//i.test(path)) return path;
-    if (!base) return path;
-    // Strip trailing slashes from base with a linear scan rather than a regex.
-    // `/\/+$/` backtracks polynomially on an all-slashes string (js/polynomial-redos);
-    // this loop is O(n) and behaviourally identical (drops the whole trailing run).
-    let end = base.length;
-    while (end > 0 && base[end - 1] === '/') end--;
-    return base.slice(0, end) + (path.startsWith('/') ? path : '/' + path);
-}
 
 // The low-cardinality target an HTTP attempt span is named by — `{method} {template}`, the OTel
 // HTTP client convention, and the OTLP sink's `url.template` attribute. It is the stitch's RFC 6570
@@ -2002,18 +1992,23 @@ export async function cacheInvalidateBulk(rt: Runtime): Promise<void> {
     await ctl.invalidate();
 }
 
-/** The derived opaque key for `input`, for introspection. Backs `stitch.cache.keyOf(input)`. */
+/** The derived opaque key for `input`, for introspection. Backs `stitch.cache.keyOf(input)`.
+ *  `undefined` without a `cache` block, or for input that cannot be keyed or fails `input`. */
 export async function cacheKeyOf(
     rt: Runtime,
-    input: StitchInput = {},
+    callInput: StitchInput = {},
 ): Promise<string | undefined> {
     const ctl = await ensureCache(rt);
-    if (!ctl) return undefined;
+    if (!ctl) return;
     let baseReq: AdapterRequest;
+    let input: StitchInput;
     try {
+        // Keyed on the VALIDATED input, as `cacheInvalidateExact` is (issue #648). Spelled the same
+        // way on purpose: a shared helper gzips larger, and the whole entry has no bytes to spare.
+        input = await validateInput(rt.cfg, callInput);
         baseReq = buildRequest(rt.cfg, input);
     } catch {
-        return undefined;
+        return;
     }
     return ctl.keyOf(describe(baseReq), input);
 }

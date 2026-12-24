@@ -1,6 +1,5 @@
-# The verify gate: same checks as the local lefthook hooks, on every PR + push to
-# an integration branch. Green is required to merge. See ~/Development/handbook
-# conventions/global/ci-canonical.md.
+# The verify gate: the same checks as the local lefthook hooks, run on every pull
+# request and push to main or develop. Green is required to merge.
 name: Verify
 
 on:

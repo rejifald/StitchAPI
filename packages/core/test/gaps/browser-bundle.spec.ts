@@ -95,6 +95,7 @@ const BROWSER_LEGIT = [
     'src/index.ts',
     'src/graphql.ts',
     'src/sse.ts',
+    'src/http-error.ts',
     'src/sse-emit.ts',
     'src/stream.ts',
     'src/download.ts',

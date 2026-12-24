@@ -18,7 +18,7 @@
         "skipLibCheck": true,
         "noEmit": true,
 
-        /* Full handbook strict set: `strict` plus the eight extra flags. */
+        /* Full strict set: `strict` plus the eight extra flags below. */
         "strict": true,
         "noUncheckedIndexedAccess": true,
         "exactOptionalPropertyTypes": true,

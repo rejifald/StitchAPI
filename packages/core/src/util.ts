@@ -805,6 +805,19 @@ function appendParam(
     }
 }
 
+// How `baseUrl` and `path` become one endpoint. One rule, read by the engine for the request it
+// sends and by `config-summary` for the request it names.
+export function joinUrl(base: string, path: string): string {
+    if (/^https?:\/\//i.test(path)) return path;
+    if (!base) return path;
+    // Strip trailing slashes from base with a linear scan rather than a regex.
+    // `/\/+$/` backtracks polynomially on an all-slashes string (js/polynomial-redos);
+    // this loop is O(n) and behaviourally identical (drops the whole trailing run).
+    let end = base.length;
+    while (end > 0 && base[end - 1] === '/') end--;
+    return base.slice(0, end) + (path.startsWith('/') ? path : '/' + path);
+}
+
 /**
  * Index of the first `?` that is *not* inside an RFC 6570 `{…}` expression, so a `{?x}`
  * query operator in a template isn't mistaken for the predefined-query delimiter.
