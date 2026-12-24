@@ -55,8 +55,9 @@ in the event spine reports it.
 BigInt`. `.report()` is documented as safe to log, so a diagnostic added while debugging a
   precision problem is itself a crash. (`trace.ts` gets this right — it ships a `bigintSafe`
   replacer explicitly so tracing cannot break the call it observes. `.report()` could borrow it.)
-- **A JSON-serialising `store` throws on the write and the throw is fatal** (`ok: false`), not a
-  degraded cache miss. `memoryStore` survives, holding values by reference.
+- **A JSON-serialising `store` throws on the write, so the call is never cached** and nothing says
+  so. (When this was drafted the throw failed the call; a cache write no longer can.) `memoryStore`
+  survives, holding values by reference.
 - **`wire.response` and `transform` are independent keys.** Setting `wire: { response: 'text' }`
   and forgetting `transform` silently returns a **string** where an object is expected — no
   throw. They are independent at the type level too: `transform` is `(body: unknown) => unknown`,

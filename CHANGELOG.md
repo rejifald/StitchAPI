@@ -76,6 +76,25 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     To migrate, check streaming stitches (and seams they inherit from) that declare `retry`, `timeout`
     or `circuit`: the options now take effect.
 
+- **BREAKING (pre-GA): a run always ends in one `error` or `result`, then `done`, whatever throws.**
+  A throwing `transform`, `paginate.items`, `paginate.next` or output validator, a failing `baseUrl`
+  or `url` function on a paginated call, and a cache store that failed to read used to throw out of
+  `.stream()` with no terminal event, so a trace showed a run that never finished. Each is now an
+  `error` event followed by `done`.
+    - Awaiting such a call rejects with a `StitchError` whose `cause` is the original error, as a
+      transport error already did. A `StitchError` thrown by a `transform`, `paginate` callback or
+      output validator that calls another stitch still arrives unchanged.
+    - A cache write that fails no longer fails the call that produced the value. The value is just
+      not cached.
+    - Calls waiting on an identical cached call in flight are released when its cache write fails or
+      its `.stream()` is abandoned. They used to wait forever.
+    - Paginated calls report what buffered calls already did: an inert `verdict.flag` (once per run)
+      and the findings a surface returns from `interpret`. A finding of level `error` fails the call.
+      The first page's request is built once, not twice, so `start` describes the request sent.
+
+    To migrate, code that catches its own error class from a `transform` or a `paginate` callback
+    reads it from `error.cause`.
+
 - **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
   `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
   It was `{ error: 'Bad Gateway' }` on the hosts, `{ error, status }` on `serve` and Nest's own shape

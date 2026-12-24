@@ -31,6 +31,7 @@ import type {
     Clock,
     DriftFinding,
     DriftSpec,
+    PaginateOptions,
     ResolvedStitchConfig,
     RunContext,
     StitchEvent,
@@ -388,18 +389,61 @@ export interface RunFlags {
     bypassCache?: boolean;
 }
 
-// Mutable per-run state threaded through the run functions. `attempts` is the live attempt counter
-// the events stamp; `retainRaw` (ADR 0016) is the per-call request to surface the raw body.
-interface RunState {
+/**
+ * Everything one run carries from `start` to `done`, in one value: what it runs on, who it is, and
+ * the few things that move while it does.
+ */
+interface Run {
+    rt: Runtime;
+    name: string;
+    /** Run identity (ADR 0007). A page's requests nest under a context of their own instead. */
+    id: RunContext;
+    /** When the run began: `done.elapsed` and `timeout.total` count from here. */
+    t0: number;
+    /** The live attempt counter every event stamps. */
     attempts: number;
-    retainRaw?: boolean;
+    /** The `timeout.total` deadline. A stream's reopen starts a new one (ADR 0026). */
+    budget: TotalBudget | undefined;
+    /** Surface the pre-validation body on the terminal event (`.inspect()`, ADR 0016). */
+    retainRaw: boolean | undefined;
+}
+
+const newRun = (rt: Runtime, id: RunContext, retainRaw?: boolean): Run => {
+    const t0 = now();
+    return {
+        rt,
+        name: nameOf(rt.cfg),
+        id,
+        t0,
+        attempts: 0,
+        budget: totalBudget(rt.cfg, t0),
+        retainRaw,
+    };
+};
+
+/** How a run came out. A path RETURNS one; only the envelope (`execute`) turns it into events. */
+type RunOutcome = Succeeded | Failed;
+interface Succeeded {
+    ok: true;
+    value: unknown;
+    status: number;
+    /** The pre-validation body, for `.inspect()`. Absent when there is none: a stream, a cache hit. */
+    raw?: unknown;
+    vary?: string | undefined;
+    /** Work owed once the terminal events are out. It must not throw: the run has already ended. */
+    after?: () => Promise<void>;
+}
+interface Failed {
+    ok: false;
+    /** The `error` event, ready to emit. */
+    error: StitchEvent;
 }
 
 // Attach the retained raw body to a terminal `result` event on the non-enumerable RAW_BODY channel —
-// only when `.inspect()` asked for it (`state.retainRaw`). A no-op otherwise, so the await/safe path
+// only when `.inspect()` asked for it (`run.retainRaw`). A no-op otherwise, so the await/safe path
 // yields a byte-identical event. The body never serialises into a trace sink (non-enumerable).
-function withRaw(ev: StitchEvent, state: RunState, raw: unknown): StitchEvent {
-    if (state.retainRaw)
+function withRaw(ev: StitchEvent, run: Run, raw: unknown): StitchEvent {
+    if (run.retainRaw)
         Object.defineProperty(ev, RAW_BODY, { value: raw, enumerable: false });
     return ev;
 }
@@ -410,23 +454,22 @@ function withRaw(ev: StitchEvent, state: RunState, raw: unknown): StitchEvent {
 // `retainRaw` the event is identical to before — no source pinned — so the await/safe path rebuilds
 // its own StitchError exactly as it did pre-0016.
 function contractViolationEvt(
-    name: string,
+    run: Run,
     status: number,
-    state: RunState,
-    raw: unknown,
+    raw?: unknown,
 ): StitchEvent {
     const evt: Extract<StitchEvent, { type: 'error' }> = {
         type: 'error',
-        name,
+        name: run.name,
         message: 'contract violation (drift)',
         status,
-        attempts: state.attempts,
+        attempts: run.attempts,
         at: now(),
     };
-    if (state.retainRaw) {
+    if (run.retainRaw) {
         const err = new StitchError('contract violation (drift)', {
             status,
-            attempts: state.attempts,
+            attempts: run.attempts,
         });
         Object.defineProperty(err, RAW_BODY, { value: raw, enumerable: false });
         pinSource(evt, err);
@@ -454,14 +497,21 @@ const errorType = (err: unknown): string | undefined => {
 // `cause` (see `ridesThrough`), raw, for a caller who deliberately walks it. A bag with no
 // `message` — or a `throw undefined` / `throw null`, which has no properties at all — is reported
 // as the string it stringifies to.
-function errEvt(err: unknown, name: string, attempts: number): StitchEvent {
+//
+// `rides` says whether the live error reaches the awaited caller; only a caller that knows better than
+// `ridesThrough` passes it.
+function errEvt(
+    run: Run,
+    err: unknown,
+    rides = ridesThrough(err),
+): StitchEvent {
     const e = (err ?? {}) as { message?: string; status?: number };
     const evt: Extract<StitchEvent, { type: 'error' }> = compact({
         type: 'error',
-        name,
+        name: run.name,
         message: scrubUrl(String(e.message ?? err)),
         errorType: errorType(err),
-        attempts,
+        attempts: run.attempts,
         at: now(),
     });
     if (e.status !== undefined) evt.status = e.status;
@@ -471,15 +521,41 @@ function errEvt(err: unknown, name: string, attempts: number): StitchEvent {
         evt.retryAfter = err.retryAfter;
     // Non-enumerable ⇒ nothing pinned here ever serialises into a trace sink (privacy preserved);
     // the enumerable `status`/`message` are all a sink sees.
-    return ridesThrough(err) ? pinSource(evt, err) : evt;
+    return rides ? pinSource(evt, err) : evt;
 }
-const doneEvt = (ok: boolean, t0: number, attempts: number): StitchEvent => ({
-    type: 'done',
-    ok,
-    elapsed: now() - t0,
-    attempts,
-    at: now(),
+
+// An author's callback over the response (`transform`, `output`, `paginate`) may call another stitch.
+// That call's StitchError arrives as it is, with its own body and url, instead of being rebuilt from
+// the event like one minted while sending.
+const callbackFailed = (run: Run, err: unknown): Failed => ({
+    ok: false,
+    error: errEvt(run, err, ridesThrough(err) || err instanceof StitchError),
 });
+
+// The one place a run's last two events are written: its `result` or `error`, then `done`.
+function* terminal(run: Run, end: RunOutcome): Generator<StitchEvent> {
+    const { attempts } = run;
+    yield end.ok
+        ? withRaw(
+              {
+                  type: 'result',
+                  data: end.value,
+                  status: end.status,
+                  attempts,
+                  at: now(),
+              },
+              run,
+              end.raw,
+          )
+        : end.error;
+    yield {
+        type: 'done',
+        ok: end.ok,
+        elapsed: now() - run.t0,
+        attempts,
+        at: now(),
+    };
+}
 
 // Validate the call input against the declared per-slot schemas and RETURN the input the request is
 // built from. On success a declared slot's PARSED value replaces the one the caller passed —
@@ -748,17 +824,17 @@ interface AttemptResult {
  * slot (ADR 0005 D12), its verdict is the status alone (ADR 0022), and `baseReq.signal` stays linked
  * to the transport after this returns — the caller hands in a signal scoped to the run.
  *
- * `prior` is the number of attempts an earlier open of the same stream already made. Attempts number
+ * `parent` is the span its requests nest under: the run, or the page being fetched. `prior` is the
+ * number of attempts an earlier open of the same stream already made. Attempts number
  * on from it, and a reopen gets exactly one: `sse.reconnect` owns the trying again from there.
  */
 async function* attemptLoop(
-    rt: Runtime,
+    run: Run,
     baseReq: AdapterRequest,
-    state: RunState,
-    run: RunContext,
-    budget?: TotalBudget,
+    parent = run.id,
     prior = 0,
 ): AsyncGenerator<StitchEvent, AttemptResult> {
+    const { rt, budget } = run;
     const { cfg } = rt;
     const live = baseReq.stream;
     const max = prior ? prior + 1 : (cfg.retry?.attempts ?? 1);
@@ -775,7 +851,7 @@ async function* attemptLoop(
     const delegate = cfg.throttle?.delegate === true;
 
     for (let attempt = prior + 1; attempt <= max; attempt++) {
-        state.attempts = attempt;
+        run.attempts = attempt;
         // Skip the throttle entirely in delegate mode — the outer gate paces the call, so acquiring
         // here would double-count against it (the bug this mode fixes).
         if (!delegate)
@@ -793,19 +869,19 @@ async function* attemptLoop(
             const req = cloneReq(baseReq);
             if (cfg.auth) {
                 const infos: StitchEvent[] = [];
-                await cfg.auth.apply(req, emitInto(rt.authCtx, infos, run));
+                await cfg.auth.apply(req, emitInto(rt.authCtx, infos, parent));
                 yield* infos;
             }
             await cfg.hooks?.onRequest?.({ name: nameOf(cfg), attempt, req });
             // One span per PHYSICAL request (ADR 0017 D6): its id is minted HERE, at request time,
-            // and parented to the run — or to the page when paginating (`run` is then the page's
-            // context). A resend (retry, auth refresh) is a new request, so it mints a new id.
+            // and parented to the run — or to the page when paginating (`parent` is then the
+            // page's context). A resend (retry, auth refresh) is a new request, so it mints a new id.
             yield {
                 type: 'progress',
                 phase: 'request',
                 attempt,
                 spanId: hex(8),
-                parentSpanId: run.spanId,
+                parentSpanId: parent.spanId,
                 at: now(),
             };
 
@@ -894,7 +970,7 @@ async function* attemptLoop(
                     at: now(),
                 };
                 const infos: StitchEvent[] = [];
-                await cfg.auth.refresh(emitInto(rt.authCtx, infos, run));
+                await cfg.auth.refresh(emitInto(rt.authCtx, infos, parent));
                 yield* infos;
                 attempt--; // redo this attempt with fresh auth, don't count it
                 continue;
@@ -1021,16 +1097,15 @@ async function* attemptLoop(
 // `circuit` config this is a transparent pass-through. A run its own caller aborted says nothing
 // about the host, so it records neither a failure nor a success.
 async function* attemptWithCircuit(
-    rt: Runtime,
+    run: Run,
     baseReq: AdapterRequest,
-    state: RunState,
-    run: RunContext,
-    budget?: TotalBudget,
+    parent?: RunContext,
     prior?: number,
 ): AsyncGenerator<StitchEvent, AttemptResult> {
+    const { rt } = run;
     const { cfg } = rt;
     if (!cfg.circuit) {
-        return yield* attemptLoop(rt, baseReq, state, run, budget, prior);
+        return yield* attemptLoop(run, baseReq, parent, prior);
     }
     const circuit = createCircuit(
         cfg.circuit,
@@ -1042,7 +1117,7 @@ async function* attemptWithCircuit(
         yield {
             type: 'progress',
             phase: 'circuit',
-            attempt: state.attempts,
+            attempt: run.attempts,
             detail: 'open',
             at: now(),
         };
@@ -1051,14 +1126,7 @@ async function* attemptWithCircuit(
     try {
         // A surface's application-level rejection reaches here as a returned `!ok` outcome, not a
         // throw, so it records a circuit SUCCESS — the transport is healthy, the payload is not.
-        const settled = yield* attemptLoop(
-            rt,
-            baseReq,
-            state,
-            run,
-            budget,
-            prior,
-        );
+        const settled = yield* attemptLoop(run, baseReq, parent, prior);
         await circuit.onSuccess();
         return settled;
     } catch (e) {
@@ -1068,7 +1136,7 @@ async function* attemptWithCircuit(
                 yield {
                     type: 'progress',
                     phase: 'circuit',
-                    attempt: state.attempts,
+                    attempt: run.attempts,
                     detail: 'open',
                     at: now(),
                 };
@@ -1099,107 +1167,162 @@ function mergeInput(a: StitchInput, b: StitchInput): StitchInput {
     return merged;
 }
 
-// Pagination: one logical call that follows pages until `paginate.next` returns undefined
-// (or `max` is hit), aggregating items. Each page is a full request — auth/retry/throttle apply.
-async function* paginated(
-    rt: Runtime,
-    input: StitchInput,
-    state: RunState,
-    t0: number,
-    run: RunContext,
-    budget?: TotalBudget,
-): AsyncGenerator<StitchEvent, void> {
-    const { cfg } = rt;
-    const name = nameOf(cfg);
-    const pg = cfg.paginate!;
-    const max = pg.pages ?? 50;
-    const acc: unknown[] = [];
-    let pageInput = input;
-    let pages = 0;
-    let lastStatus: number;
-
-    const first = buildRequest(cfg, pageInput);
-    yield startEvt(cfg, name, first, input, run);
-
-    for (;;) {
-        const req = buildRequest(cfg, pageInput);
-        // Each page is its own span, a child of the run, and its attempts nest under it (ADR 0017
-        // D6): the page's context — same trace, a fresh span id, parented to the run — is what the
-        // attempt loop parents its requests to. Its id rides the page's closing `paginate` event.
-        const page = newRunContext(run);
-        let res: AdapterResult;
-        let outcome: SurfaceOutcome;
-        try {
-            // Each page is interpreted inside its own attempt loop now (ADR 0022 Decision 1) rather
-            // than here — same as the non-paginated path.
-            ({ res, outcome } = yield* attemptWithCircuit(
-                rt,
-                req,
-                state,
-                page,
-                budget,
-            ));
-        } catch (e) {
-            yield errEvt(e, name, state.attempts);
-            yield doneEvt(false, t0, state.attempts);
-            return;
-        }
-        lastStatus = res.status;
-
-        if (!outcome.ok) {
-            yield surfaceErrEvt(outcome, name, state.attempts);
-            yield doneEvt(false, t0, state.attempts);
-            return;
-        }
-
-        let value: unknown = outcome.data;
-        if (cfg.transform) value = await cfg.transform(value);
-        if (cfg.pick) value = getPath(value, cfg.pick);
-        const items = pg.items
-            ? pg.items(value)
-            : Array.isArray(value)
-              ? value
-              : [value];
-        acc.push(...items);
-        pages += 1;
-        yield {
-            type: 'progress',
-            phase: 'paginate',
-            attempt: state.attempts,
-            detail: `page ${pages} (+${items.length}, total ${acc.length})`,
-            status: res.status,
-            spanId: page.spanId,
-            parentSpanId: run.spanId,
-            at: now(),
-        };
-
-        if (items.length === 0 || pages >= max) break;
-        const nextPartial = pg.next(res.body, pages);
-        if (!nextPartial) break;
-        pageInput = mergeInput(input, nextPartial);
-    }
-
-    // The aggregated pages ARE the raw body the contract validates and drift diffs against (ADR
-    // 0015); `.inspect()` (ADR 0016) surfaces this array as `raw`.
-    const rawBody = acc;
-    const { value: validated, findings } = await validateOutput(cfg, acc);
+// Surface each finding, and say whether one of them fails the run.
+function* report(findings: DriftFinding[]): Generator<StitchEvent, boolean> {
     let fatal = false;
     for (const finding of findings) {
         yield { type: 'drift', finding, at: now() };
         if (finding.level === 'error') fatal = true;
     }
-    if (fatal) {
-        yield contractViolationEvt(name, lastStatus, state, rawBody);
-        yield doneEvt(false, t0, state.attempts);
-        return;
-    }
+    return fatal;
+}
 
-    yield withRaw(
-        resultEvt(validated, lastStatus, state.attempts),
-        state,
-        rawBody,
-    );
-    yield doneEvt(true, t0, state.attempts);
+/** One buffered response, reshaped by `transform` and `pick` but not yet held to the contract. */
+interface Fetched {
+    ok: true;
+    res: AdapterResult;
+    value: unknown;
+    /** What the surface noticed while interpreting it (`SurfaceOutcome.findings`). */
+    noticed: DriftFinding[];
+    /** The inert `verdict.flag`, if it was. */
+    flag: DriftFinding | undefined;
+}
+
+// Send one buffered request and reshape what came back: a whole call, or one page of it.
+async function* fetchBody(
+    run: Run,
+    baseReq: AdapterRequest,
+    parent?: RunContext,
+): AsyncGenerator<StitchEvent, Fetched | Failed> {
+    const { cfg } = run.rt;
+    // The surface's verdict is rendered inside the attempt loop (ADR 0022 Decision 1), so it arrives
+    // already settled. A `!ok` here is an application-level rejection of a well-formed response
+    // (graphql's "200-with-`errors`"); a transport failure threw instead.
+    const { res, outcome } = yield* attemptWithCircuit(run, baseReq, parent);
+    if (!outcome.ok) return { ok: false, error: surfaceErrEvt(run, outcome) };
+    let value: unknown = outcome.data;
+    try {
+        if (cfg.transform) value = await cfg.transform(value);
+    } catch (e) {
+        return callbackFailed(run, e);
+    }
+    if (cfg.pick) value = getPath(value, cfg.pick);
+    return {
+        ok: true,
+        res,
+        value,
+        noticed: outcome.findings ?? [],
+        // A `verdict.flag` that resolved to nothing is diagnosed, never enforced (ADR 0022 Decision
+        // 3). It reads the RAW response body, not `value` — the flag indexes what the server sent,
+        // before transform/pick reshaped it.
+        flag: flagFinding(res, cfg),
+    };
+}
+
+// Hold a reshaped body to the `output` contract and settle the run on it. `raw` is the
+// pre-validation body — the left side of 0015's `diff(raw, validated)`, the coordinate space a
+// finding's `path` is anchored to — and what `.inspect()` (ADR 0016) surfaces.
+async function* settle(
+    run: Run,
+    { res, value: raw, noticed, flag }: Fetched,
+): AsyncGenerator<StitchEvent, RunOutcome> {
+    let checked: Awaited<ReturnType<typeof validateOutput>>;
+    try {
+        checked = await validateOutput(run.rt.cfg, raw);
+    } catch (e) {
+        return callbackFailed(run, e);
+    }
+    const { value, findings } = checked;
+    const { status } = res;
+    // Three diagnostic sources, merged in PIPELINE order so a reader of `.inspect().findings` walks
+    // the call the way it ran: what the surface noticed while interpreting the response
+    // (`SurfaceOutcome.findings` — llm's truncated completion, issue #699), then the verdict
+    // config's inert flag, then the `output` contract's drift. None of the first two is levelled by
+    // `drift.level`: that resolves inside the diff, over the kinds the diff produces, and these
+    // two are authored at a fixed level rather than derived from a comparison.
+    return (yield* report([...noticed, ...(flag ? [flag] : []), ...findings]))
+        ? { ok: false, error: contractViolationEvt(run, status, raw) }
+        : { ok: true, value, status, raw, vary: res.headers['vary'] };
+}
+
+// A single buffered call.
+async function* runFrom(
+    run: Run,
+    baseReq: AdapterRequest,
+): AsyncGenerator<StitchEvent, RunOutcome> {
+    const got = yield* fetchBody(run, baseReq);
+    return got.ok ? yield* settle(run, got) : got;
+}
+
+// Pagination: one logical call that follows pages until `paginate.next` returns undefined
+// (or `max` is hit), aggregating items. Each page is a full request — auth/retry/throttle apply.
+async function* paginated(
+    run: Run,
+    baseReq: AdapterRequest,
+    input: StitchInput,
+    pg: PaginateOptions,
+): AsyncGenerator<StitchEvent, RunOutcome> {
+    const max = pg.pages ?? 50;
+    const acc: unknown[] = [];
+    const noticed: DriftFinding[] = [];
+    let flag: DriftFinding | undefined;
+    let pages = 0;
+
+    for (;;) {
+        // Each page is its own span, a child of the run, and its attempts nest under it (ADR 0017
+        // D6): the page's context — same trace, a fresh span id, parented to the run — is what the
+        // attempt loop parents its requests to. Its id rides the page's closing `paginate` event.
+        const page = newRunContext(run.id);
+        const got = yield* fetchBody(run, baseReq, page);
+        if (!got.ok) return got;
+        const { res, value } = got;
+        noticed.push(...got.noticed);
+        // The same dead path on every page is one thing to say, not fifty.
+        flag ??= got.flag;
+
+        let items: unknown[];
+        try {
+            items = pg.items
+                ? pg.items(value)
+                : Array.isArray(value)
+                  ? value
+                  : [value];
+        } catch (e) {
+            return callbackFailed(run, e);
+        }
+        acc.push(...items);
+        pages += 1;
+        yield {
+            type: 'progress',
+            phase: 'paginate',
+            attempt: run.attempts,
+            detail: `page ${pages} (+${items.length}, total ${acc.length})`,
+            status: res.status,
+            spanId: page.spanId,
+            parentSpanId: run.id.spanId,
+            at: now(),
+        };
+
+        let next: StitchInput | undefined;
+        try {
+            next =
+                items.length && pages < max
+                    ? pg.next(res.body, pages)
+                    : undefined;
+        } catch (e) {
+            return callbackFailed(run, e);
+        }
+        // The aggregated pages ARE the body the contract validates and drift diffs against (ADR 0015).
+        if (!next)
+            return yield* settle(run, {
+                ok: true,
+                res,
+                value: acc,
+                noticed,
+                flag,
+            });
+        baseReq = buildRequest(run.rt.cfg, mergeInput(input, next));
+    }
 }
 
 // ---- cache integration (ADR 0003) -----------------------------------------
@@ -1258,15 +1381,10 @@ function describe(baseReq: AdapterRequest): RequestDescriptor {
     return d;
 }
 
-type RunOutcome =
-    { ok: true; value: unknown; status: number; vary?: string } | { ok: false };
-
 const startEvt = (
-    cfg: ResolvedStitchConfig,
-    name: string,
+    { rt: { cfg }, name, id }: Run,
     baseReq: AdapterRequest,
     input: StitchInput,
-    run: RunContext,
 ): StitchEvent =>
     compact({
         type: 'start',
@@ -1282,9 +1400,9 @@ const startEvt = (
         // The path template an HTTP attempt span is named by; only an HTTP request has one.
         template: cfg.kind.execute ? undefined : urlTemplate(cfg),
         at: now(),
-        spanId: run.spanId,
-        traceId: run.traceId,
-        parentSpanId: run.parentSpanId,
+        spanId: id.spanId,
+        traceId: id.traceId,
+        parentSpanId: id.parentSpanId,
     });
 
 const cacheEvt = (detail: string): StitchEvent => ({
@@ -1323,120 +1441,23 @@ function uploadProgressWarning(
     };
 }
 
-const resultEvt = (
-    data: unknown,
-    status: number,
-    attempts: number,
-): StitchEvent => ({
-    type: 'result',
-    data,
-    status,
-    attempts,
-    at: now(),
-});
-
-// Ask the SELECTED surface what the response means (graphql's "200-with-`errors`" failure lives in
-// its hook; a plain stitch resolves `kind` to `httpSurface`, whose hook is `httpInterpret`). The
 // Build the `error` event for a surface that interpreted the response as a failure. Reached by the
 // retry arm too, once its attempts are spent — it carries no `status` (it is a body verdict, not a
 // transport one), so the event simply omits the field.
 function surfaceErrEvt(
+    run: Run,
     outcome: Extract<SurfaceOutcome, { ok: false }>,
-    name: string,
-    attempts: number,
 ): StitchEvent {
     const evt: Extract<StitchEvent, { type: 'error' }> = {
         type: 'error',
-        name,
+        name: run.name,
         message: scrubUrl(outcome.message),
-        attempts,
+        attempts: run.attempts,
         at: now(),
     };
     const status = 'status' in outcome ? outcome.status : undefined;
     if (status !== undefined) evt.status = status;
     return evt;
-}
-
-// The resilience chain from the request onward (no `start` event — the caller emits it). Returns
-// the validated outcome so the cache layer can store/share it; on any failure it yields the
-// error/done events and returns `{ ok: false }`.
-async function* runFrom(
-    rt: Runtime,
-    baseReq: AdapterRequest,
-    name: string,
-    state: RunState,
-    t0: number,
-    run: RunContext,
-    budget?: TotalBudget,
-): AsyncGenerator<StitchEvent, RunOutcome> {
-    const { cfg } = rt;
-    let res: AdapterResult;
-    let outcome: SurfaceOutcome;
-    try {
-        // The surface's verdict is rendered inside the attempt loop now (ADR 0022 Decision 1), so
-        // it arrives already settled. A `!ok` here is an application-level rejection of a
-        // well-formed response (graphql's "200-with-`errors`"); a transport failure threw instead.
-        ({ res, outcome } = yield* attemptWithCircuit(
-            rt,
-            baseReq,
-            state,
-            run,
-            budget,
-        ));
-    } catch (e) {
-        yield errEvt(e, name, state.attempts);
-        yield doneEvt(false, t0, state.attempts);
-        return { ok: false };
-    }
-
-    if (!outcome.ok) {
-        yield surfaceErrEvt(outcome, name, state.attempts);
-        yield doneEvt(false, t0, state.attempts);
-        return { ok: false };
-    }
-    let value: unknown = outcome.data;
-    if (cfg.transform) value = await cfg.transform(value);
-    if (cfg.pick) value = getPath(value, cfg.pick);
-    // The pre-validation body — the left side of 0015's `diff(raw, validated)`, the coordinate space a
-    // finding's `path` is anchored to. `.inspect()` (ADR 0016) surfaces it; otherwise it's discarded.
-    const rawBody = value;
-    const { value: validated, findings: outputFindings } = await validateOutput(
-        cfg,
-        value,
-    );
-    // A `verdict.flag` that resolved to nothing is diagnosed, never enforced (ADR 0022 Decision 3).
-    // It reads the RAW response body, not `value` — the flag indexes what the server sent, before
-    // transform/pick reshaped it.
-    const flagged = flagFinding(res, cfg);
-    // Three diagnostic sources, merged in PIPELINE order so a reader of `.inspect().findings` walks
-    // the call the way it ran: what the surface noticed while interpreting the response
-    // (`SurfaceOutcome.findings` — llm's truncated completion, issue #699), then the verdict
-    // config's inert flag, then the `output` contract's drift. None of the first two is levelled by
-    // `drift.level`: that resolves inside the diff, over the kinds the diff produces, and these
-    // two are authored at a fixed level rather than derived from a comparison.
-    const findings = [
-        ...(outcome.findings ?? []),
-        ...(flagged ? [flagged] : []),
-        ...outputFindings,
-    ];
-    let fatal = false;
-    for (const finding of findings) {
-        yield { type: 'drift', finding, at: now() };
-        if (finding.level === 'error') fatal = true;
-    }
-    if (fatal) {
-        yield contractViolationEvt(name, res.status, state, rawBody);
-        yield doneEvt(false, t0, state.attempts);
-        return { ok: false };
-    }
-
-    value = validated; // serve the validated value — sound, matches the declared contract (ADR 0015)
-    yield withRaw(resultEvt(value, res.status, state.attempts), state, rawBody);
-    yield doneEvt(true, t0, state.attempts);
-    const vary = res.headers['vary'];
-    return vary !== undefined
-        ? { ok: true, value, status: res.status, vary }
-        : { ok: true, value, status: res.status };
 }
 
 // Streaming surfaces (sse/stream): open the LIVE body and decode it into `delta` chunks via the
@@ -1459,37 +1480,17 @@ async function* runFrom(
 // validates each chunk before its `delta` is emitted (per-`delta`, via the surface's `contractValue`
 // hook — ADR 0005 Addendum) and keeps firing across reconnects, snapshot-drift omitted.
 async function* runStreaming(
-    rt: Runtime,
-    input: StitchInput,
-    name: string,
-    state: RunState,
-    t0: number,
-    run: RunContext,
-    budget?: TotalBudget,
-): AsyncGenerator<StitchEvent, void> {
+    run: Run,
+    baseReq: AdapterRequest,
+    // A hook of `cfg.kind`, handed in because its presence is what chose this path.
+    streamHook: NonNullable<Surface['stream']>,
+): AsyncGenerator<StitchEvent, RunOutcome> {
+    const { rt } = run;
     const { cfg } = rt;
-    const surface = cfg.kind;
-    if (!surface.stream) return; // unreachable: only entered for a streaming surface
-    // Bind the surface's hooks as non-optional locals up front: TS reverts the `surface` narrowing
-    // inside the open closure below (a nested async generator), so capturing the hooks here — past
-    // the guard, where `surface.stream` is present — keeps the closure free of re-narrowing noise.
-    // The resume hooks (issue #71) stay optional; the surface is resumable only when both are set.
-    const streamHook: NonNullable<Surface['stream']> = surface.stream;
-    const resumeToken = surface.resumeToken;
-    const resumeRetry = surface.resumeRetry;
-    const applyResume = surface.applyResume;
-
-    let baseReq: AdapterRequest;
-    try {
-        baseReq = buildRequest(cfg, input);
-    } catch (e) {
-        yield errEvt(e, name, 0);
-        yield doneEvt(false, t0, 0);
-        return;
-    }
+    // The resume hooks (issue #71) are optional; the surface is resumable only when both are set.
+    const { resumeToken, resumeRetry, applyResume } = cfg.kind;
     // Ask the transport for the live body — un-buffered, un-parsed (ADR 0005 Q1).
     baseReq = { ...baseReq, stream: true };
-    yield startEvt(cfg, name, baseReq, input, run);
 
     // Resumability is a GENERIC decision the engine makes from surface capability + config — never
     // by sniffing `kind.id === 'sse'`. A surface CAN resume when it can both read a resume token
@@ -1514,16 +1515,15 @@ async function* runStreaming(
     let lastToken: string | undefined;
     let lastRetryMs: number | undefined;
     let lastStatus = 200; // status of the most recent successful open (for the terminal `result`)
-    let failure: StitchEvent | undefined; // the `error` event of the latest failure, if it ends the run
     let reconnects = 0;
 
     // Open the live body and decode it into `delta` chunks. Returns how the connection ENDED so the
-    // reconnect loop can decide what to do: `'closed'` (the body ran out — the stream finished, and
-    // is never reopened), `'drop'` (the body threw mid-stream, or never opened — reconnectable), or
-    // `'fail'` (terminal: reopening could not help). The last two leave their event in `failure`.
+    // reconnect loop can decide what to do: nothing (the body ran out — the stream finished, and is
+    // never reopened), or the failure, marked `drop` when it is reconnectable (the body threw
+    // mid-stream, or never opened) and not when reopening could not help.
     async function* openAndDecode(): AsyncGenerator<
         StitchEvent,
-        'closed' | 'drop' | 'fail'
+        (Failed & { drop: boolean }) | undefined
     > {
         // A reopen carries the resume token (sse → `Last-Event-ID`), set BEFORE the request goes
         // through auth so a signing strategy covers it.
@@ -1532,22 +1532,23 @@ async function* runStreaming(
         let res: AdapterResult;
         try {
             ({ res } = yield* attemptWithCircuit(
-                rt,
-                req,
-                state,
                 run,
-                budget,
-                state.attempts,
+                req,
+                run.id,
+                run.attempts,
             ));
         } catch (e) {
-            failure = errEvt(e, name, state.attempts);
-            // A connection that never opened is a drop like any other. A server that ANSWERED with a
-            // refusal is not — replaying it would loop — and neither is an open breaker, which would
-            // only burn the reconnects while it cools down.
-            return e instanceof CircuitOpenError ||
-                (e as { response?: unknown } | undefined)?.response
-                ? 'fail'
-                : 'drop';
+            return {
+                ok: false,
+                error: errEvt(run, e),
+                // A connection that never opened is a drop like any other. A server that ANSWERED
+                // with a refusal is not — replaying it would loop — and neither is an open breaker,
+                // which would only burn the reconnects while it cools down.
+                drop: !(
+                    e instanceof CircuitOpenError ||
+                    (e as { response?: unknown } | undefined)?.response
+                ),
+            };
         }
         lastStatus = res.status;
 
@@ -1557,7 +1558,7 @@ async function* runStreaming(
         // reconnect too: a `critical`/schema failure fails the stream (the bad value is never
         // delivered or collected) while a `watch` finding warns and the delta still flows.
         // `contractValue` picks the part to validate (sse → the event `data`), default the whole
-        // chunk; matches the buffered path's drift→error handling in `runFrom`.
+        // chunk; matches the buffered path's drift→error handling in `settle`.
         try {
             for await (const chunk of streamHook(res, cfg)) {
                 // A caller that aborted after the PREVIOUS delta must not have this one delivered,
@@ -1568,11 +1569,10 @@ async function* runStreaming(
                 // aborted chunk leaves no trace in either the awaited result or `.stream()`, and
                 // `lastToken` never advances past data nobody received.
                 //
-                // THROW, not break: a plain loop exit falls through to `return 'closed'` — the
-                // clean-finish path, which yields `done.ok === true`. An abort must keep today's
-                // error+done outcome, so it throws the same error the transport would have (just
-                // earlier and deterministically); the existing `catch` below turns it into
-                // `return 'drop'` exactly as a genuine transport-level AbortError already does.
+                // THROW, not break: a plain loop exit falls through to the clean finish, which ends
+                // in `done.ok === true`. An abort must end in error+done, so it throws the same error
+                // the transport would have (just earlier and deterministically); the `catch` below
+                // turns it into a drop exactly as it does a genuine transport-level AbortError.
                 if (baseReq.signal?.aborted) throw abortReason(baseReq.signal);
                 // Track the resume token / server backoff off each delta (sse → `id` / `retry`) so a
                 // later drop resumes from here. Unchanged when the surface isn't resumable (no hook).
@@ -1588,23 +1588,19 @@ async function* runStreaming(
                     const target = cfg.kind.contractValue
                         ? cfg.kind.contractValue(chunk)
                         : chunk;
-                    let fatal = false;
-                    const { errors } = await validateValue(cfg, target);
-                    for (const finding of errors) {
-                        yield { type: 'drift', finding, at: now() };
-                        if (finding.level === 'error') fatal = true;
+                    let checked: Awaited<ReturnType<typeof validateValue>>;
+                    try {
+                        checked = await validateValue(cfg, target);
+                    } catch (e) {
+                        // Still a drop, like anything else that throws mid-stream.
+                        return { ...callbackFailed(run, e), drop: true };
                     }
-                    if (fatal) {
-                        failure = {
-                            type: 'error',
-                            name,
-                            message: 'contract violation (drift)',
-                            status: res.status,
-                            attempts: state.attempts,
-                            at: now(),
+                    if (yield* report(checked.errors))
+                        return {
+                            ok: false,
+                            error: contractViolationEvt(run, res.status),
+                            drop: false,
                         };
-                        return 'fail';
-                    }
                 }
                 // MEMORY NOTE: every chunk is accumulated so the awaited/`.stream()` result can
                 // mirror the whole delta spine across reconnects (Stage 5 sub-decision). This means
@@ -1627,12 +1623,11 @@ async function* runStreaming(
                 yield { type: 'delta', chunk, at: now() };
             }
         } catch (e) {
-            failure = errEvt(e, name, state.attempts); // the body threw mid-stream
-            return 'drop';
+            return { ok: false, error: errEvt(run, e), drop: true }; // the body threw mid-stream
         }
         // The body ran out. A clean close is the stream saying it is DONE, not a failure to paper
         // over: the loop finalizes with what we collected rather than asking for it again (#640).
-        return 'closed';
+        return undefined;
     }
 
     // The caller's signal, relayed through one that lives as long as this run: a live body must stay
@@ -1652,10 +1647,10 @@ async function* runStreaming(
     // wait the backoff, then loop.
     try {
         for (;;) {
-            const ended = yield* openAndDecode();
+            const failed = yield* openAndDecode();
             // The body ran out, which is the stream FINISHING, not a drop to paper over: reopening
             // it would re-request a body that already arrived in full (issue #640).
-            if (ended === 'closed') break;
+            if (!failed) return { ok: true, value: chunks, status: lastStatus };
             // Reopening is only ever safe when the reopened body cannot re-deliver what the consumer
             // already holds: either this stream carried a resume point (replayed as sse's
             // `Last-Event-ID`, so the server continues from there), or nothing has been delivered yet
@@ -1664,46 +1659,35 @@ async function* runStreaming(
             // run is disqualified outright: the abort guard above surfaces as a drop too, and must
             // not reopen a stream the caller just cancelled.
             if (
-                ended === 'drop' &&
-                !relay.signal.aborted &&
-                canResume &&
-                (lastToken !== undefined || !chunks.length) &&
-                reconnects < policy.maxAttempts
-            ) {
-                reconnects++;
-                // A server-sent `retry:` (seen on any connection this run) wins; else the explicit
-                // `reconnect.delay`; else the stitch's `retry` backoff math.
-                const backoff =
-                    lastRetryMs ??
-                    policy.delay ??
-                    backoffDelay(reconnects + 1, cfg.retry);
-                yield {
-                    type: 'progress',
-                    phase: 'reconnect',
-                    attempt: state.attempts,
-                    waited: backoff,
-                    at: now(),
-                };
-                // `timeout.total` bounds getting a stream open, so every reopen starts a new one,
-                // counting this wait. An abort or an expiry during it ends the run.
-                budget = totalBudget(cfg, now());
-                try {
-                    await sleepWithin(backoff, budget, relay.signal, rt.clock);
-                    continue;
-                } catch (e) {
-                    failure = errEvt(e, name, state.attempts);
-                }
-            }
-            if (failure) yield failure;
-            yield doneEvt(false, t0, state.attempts);
-            return;
+                !failed.drop ||
+                relay.signal.aborted ||
+                !canResume ||
+                (lastToken === undefined && chunks.length) ||
+                reconnects >= policy.maxAttempts
+            )
+                return failed;
+            reconnects++;
+            // A server-sent `retry:` (seen on any connection this run) wins; else the explicit
+            // `reconnect.delay`; else the stitch's `retry` backoff math.
+            const backoff =
+                lastRetryMs ??
+                policy.delay ??
+                backoffDelay(reconnects + 1, cfg.retry);
+            yield {
+                type: 'progress',
+                phase: 'reconnect',
+                attempt: run.attempts,
+                waited: backoff,
+                at: now(),
+            };
+            // `timeout.total` bounds getting a stream open, so every reopen starts a new one,
+            // counting this wait. An abort or an expiry during it ends the run.
+            run.budget = totalBudget(cfg, now());
+            await sleepWithin(backoff, run.budget, relay.signal, rt.clock);
         }
     } finally {
         caller?.removeEventListener('abort', onAbort);
     }
-
-    yield resultEvt(chunks, lastStatus, state.attempts);
-    yield doneEvt(true, t0, state.attempts);
 }
 
 // Resolve the resumable-SSE reconnect policy from config (issue #71) — the ONE place the engine
@@ -1725,81 +1709,42 @@ function resolveReconnect(cfg: ResolvedStitchConfig): {
     };
 }
 
-// A single uncached run: build the request, emit `start`, then run the chain.
-async function* runOnce(
-    rt: Runtime,
-    input: StitchInput,
-    name: string,
-    state: RunState,
-    t0: number,
-    run: RunContext,
-    budget?: TotalBudget,
-): AsyncGenerator<StitchEvent, RunOutcome> {
-    let baseReq: AdapterRequest;
-    try {
-        baseReq = buildRequest(rt.cfg, input);
-    } catch (e) {
-        yield errEvt(e, name, 0);
-        yield doneEvt(false, t0, 0);
-        return { ok: false };
-    }
-    yield startEvt(rt.cfg, name, baseReq, input, run);
-    return yield* runFrom(rt, baseReq, name, state, t0, run, budget);
-}
-
 // The cached path: lookup is OUTERMOST over the expensive chain; a hit short-circuits
 // throttle/circuit/network/transform/output-validation; a miss runs the full chain (collapsed by
 // in-process coalescing) and writes the validated result to the cache LAST (ADR 0003 §7).
 async function* runCached(
-    rt: Runtime,
+    run: Run,
     ctl: CacheController,
+    baseReq: AdapterRequest,
     input: StitchInput,
-    name: string,
-    state: RunState,
-    t0: number,
-    run: RunContext,
-    budget?: TotalBudget,
-): AsyncGenerator<StitchEvent, void> {
-    const { cfg } = rt;
-    let baseReq: AdapterRequest;
-    try {
-        baseReq = buildRequest(cfg, input);
-    } catch (e) {
-        yield errEvt(e, name, 0);
-        yield doneEvt(false, t0, 0);
-        return;
-    }
-    yield startEvt(cfg, name, baseReq, input, run);
+): AsyncGenerator<StitchEvent, RunOutcome> {
+    const { cfg } = run.rt;
 
     // 'refuse' (ADR 0004): the output contract can't be soundly fingerprinted (no strategy for the
     // vendor / a non-Standard-Schema validator / an opaque un-versioned transform) and the caller
     // did not opt into re-validate-on-hit — fail closed, never store, and surface WHY for traces.
     if (ctl.policy === 'refuse') {
         yield cacheEvt(`bypass: ${ctl.reason}`);
-        yield* runFrom(rt, baseReq, name, state, t0, run, budget);
-        return;
+        return yield* runFrom(run, baseReq);
     }
 
     // A non-cacheable method (a mutation sharing a fragment) runs normally, uncached.
     if (!ctl.cacheableMethod(baseReq.method)) {
-        yield* runFrom(rt, baseReq, name, state, t0, run, budget);
-        return;
+        return yield* runFrom(run, baseReq);
     }
     // A non-storable response (binary read straight into the store) warns and passes through —
     // configuring `cache` here is a no-op-with-warning, never a crash (ADR 0003 §3). Read the
     // RESOLVED request's `response` so a surface that forces blob (`download`) is caught too.
     if (baseReq.response === 'blob' || baseReq.response === 'arrayBuffer') {
         yield cacheEvt('bypass: non-storable response type');
-        yield* runFrom(rt, baseReq, name, state, t0, run, budget);
-        return;
+        return yield* runFrom(run, baseReq);
     }
 
     const d = describe(baseReq);
     const key = ctl.keyOf(d, input);
     if (key === undefined) {
         yield cacheEvt('bypass: unhashable request');
-        yield* runFrom(rt, baseReq, name, state, t0, run, budget);
-        return;
+        return yield* runFrom(run, baseReq);
     }
 
     const op = await ctl.open(key, d);
@@ -1814,84 +1759,83 @@ async function* runCached(
         if (ctl.revalidateOnHit && cfg.output) {
             // Only the hard validation result matters on a cache hit: a stored value that no longer
             // satisfies the schema is stale-shaped. Soft drift (raw-vs-validated) is meaningless here.
-            const { errors } = await validateValue(cfg, found.data);
-            for (const finding of errors) {
-                yield { type: 'drift', finding, at: now() };
-                if (finding.level === 'error') stale = true;
+            let checked: Awaited<ReturnType<typeof validateValue>>;
+            try {
+                checked = await validateValue(cfg, found.data);
+            } catch (e) {
+                return callbackFailed(run, e);
             }
+            stale = yield* report(checked.errors);
         }
         if (!stale) {
             yield cacheEvt(ctl.revalidateOnHit ? 'hit (revalidated)' : 'hit');
-            yield resultEvt(found.data, found.status, 0);
-            yield doneEvt(true, t0, 0);
-            return;
+            return { ok: true, value: found.data, status: found.status };
         }
         await op.delete();
     }
 
     yield cacheEvt('miss');
-    // What may be WRITTEN is a narrower question than what succeeded (issue #704 §1). `verdict.accept`
-    // makes a declared non-2xx a successful outcome, so gating on `out.ok` alone commits the ABSENCE
-    // behind a `404` to the store: a record created a second later stays masked for the whole TTL. And
-    // the hit path above replays an entry as `resultEvt(found.data, found.status, 0)` WITHOUT re-running
-    // `interpret`/`verdict`, so that stored `404` would also reach a reader whose own verdict rejects it
-    // — the entry's accept list belonging to its WRITER rather than its reader.
-    //
-    // `< 400` is `classifyStatus`'s own threshold minus the accept term: exactly the statuses every
-    // reader counts as a success on its own merits, so a stored entry is sound no matter who reads it
-    // back. Deliberately inline and accept-BLIND by construction rather than a `ctl.` predicate or a
-    // `bypass:` trace event: `runCached` is in the core entry, which sits under a full bundle budget
-    // (scripts/bundle-size.mjs), and neither spelling fits in the headroom. Comments are free at
-    // runtime, so the reasoning lives here instead — the skip is silent, but nothing unsound is kept.
-    const store = async (out: RunOutcome): Promise<void> => {
-        if (out.ok && out.status < 400)
-            await op.set(out.value, out.status, out.vary);
-    };
-
-    // Coalescing disabled: run the chain, write the cache last.
-    if (ctl.coalesce === false) {
-        await store(yield* runFrom(rt, baseReq, name, state, t0, run, budget));
-        return;
-    }
 
     // In-process coalescing: the leader runs the chain; followers await its one shared result.
-    const claim = ctl.join(key);
-    if (claim.leader) {
-        let out: RunOutcome;
+    const claim = ctl.coalesce === false ? undefined : ctl.join(key);
+    if (claim && !claim.leader) {
+        let shared: CacheHit | undefined;
         try {
-            out = yield* runFrom(rt, baseReq, name, state, t0, run, budget);
-        } catch (e) {
-            claim.fail(e);
-            throw e;
+            shared = await claim.promise;
+        } catch {
+            // The leader failed. That is not shared: proceed independently, uncoalesced.
         }
-        if (out.ok) {
+        if (shared) {
+            yield cacheEvt('coalesced');
+            return { ok: true, value: shared.data, status: shared.status };
+        }
+    }
+    const lead = claim?.leader ? claim : undefined;
+
+    let end: RunOutcome | undefined;
+    try {
+        end = yield* runFrom(run, baseReq);
+    } finally {
+        // However the leader failed — an outcome, a throw, a consumer that walked away — its
+        // followers are waiting and must be released.
+        if (!end?.ok) lead?.fail(new Error('cache: leader run failed'));
+    }
+    if (end.ok) {
+        const { value, status, vary } = end;
+        end.after = async () => {
+            // What may be WRITTEN is a narrower question than what succeeded (issue #704 §1).
+            // `verdict.accept` makes a declared non-2xx a successful outcome, so gating on `ok` alone
+            // commits the ABSENCE behind a `404` to the store: a record created a second later stays
+            // masked for the whole TTL. And the hit path above replays an entry WITHOUT re-running
+            // `interpret`/`verdict`, so that stored `404` would also reach a reader whose own verdict
+            // rejects it — the entry's accept list belonging to its WRITER rather than its reader.
+            //
+            // `< 400` is `classifyStatus`'s own threshold minus the accept term: exactly the statuses
+            // every reader counts as a success on its own merits, so a stored entry is sound no matter
+            // who reads it back. Deliberately inline and accept-BLIND by construction rather than a
+            // `ctl.` predicate or a `bypass:` trace event: `runCached` is in the core entry, which
+            // sits under a full bundle budget (scripts/bundle-size.mjs), and neither spelling fits in
+            // the headroom. The skip is silent, but nothing unsound is kept.
+            try {
+                if (status < 400) await op.set(value, status, vary);
+            } catch {
+                // The caller already has its result; a store that refused it only costs the next hit.
+            }
             // `settle` stays ungated: coalescing is in-process and the coalescer belongs to THIS
             // stitch, so every follower shares the leader's verdict and its accept list. Sharing one
             // concurrent accepted `404` among identical callers is the live behaviour they'd each
             // have got anyway — only the durable write, which outlives the burst and can be read
-            // back by a different reader, is the one the status gate holds back.
-            await store(out);
-            claim.settle({ data: out.value, status: out.status });
-        } else {
-            // Failure is not shared — waiters re-run on their own.
-            claim.fail(new Error('cache: leader run failed'));
-        }
-        return;
+            // back by a different reader, is the one the status gate holds back. It comes after the
+            // write so that a call arriving in between finds one or the other.
+            lead?.settle({ data: value, status });
+        };
     }
-
-    let shared: CacheHit;
-    try {
-        shared = await claim.promise;
-    } catch {
-        // The leader failed (or did not cache): proceed independently, uncoalesced.
-        await store(yield* runFrom(rt, baseReq, name, state, t0, run, budget));
-        return;
-    }
-    yield cacheEvt('coalesced');
-    yield resultEvt(shared.data, shared.status, 0);
-    yield doneEvt(true, t0, 0);
+    return end;
 }
 
+// The run envelope. Every path below supplies only its middle — progress, deltas, findings — and
+// RETURNS how it came out; the promise a run makes to its consumer is kept here, once: `start`, then
+// exactly one `error` or `result`, then `done`, whatever was thrown on the way.
 export async function* execute(
     rt: Runtime,
     callInput: StitchInput = {},
@@ -1899,62 +1843,59 @@ export async function* execute(
     // this a CHILD run — `newRunContext(parent)` inherits the parent's `traceId` and sets
     // `parentSpanId` (a `cookieSession` login, a `linked` step). Stamped on the `start` event and
     // carried onto the trace-sink ctx by `tee` (stitch.ts).
-    run: RunContext = newRunContext(),
+    id: RunContext = newRunContext(),
     // Per-call run flags (ADR 0016), set by `.inspect()`: `retainRaw` surfaces the pre-validation
     // body on the terminal event; `bypassCache` skips the cache entirely (neither read nor write).
     // Both default off, so every other consumer (await/safe/stream) is byte-identical.
     flags?: RunFlags,
 ): AsyncGenerator<StitchEvent, void> {
     const { cfg } = rt;
-    const name = nameOf(cfg);
-    const t0 = now();
-    const state: RunState = { attempts: 0 };
-    if (flags?.retainRaw) state.retainRaw = true;
-    const budget = totalBudget(cfg, t0);
-
-    // Everything below runs on the VALIDATED input — the parsed value of every declared slot
-    // (issue #648) — so the request, the cache key it derives, and the events that echo it all
-    // describe the same call.
-    let input: StitchInput;
+    const run = newRun(rt, id, flags?.retainRaw);
+    let end: RunOutcome;
     try {
-        input = await validateInput(cfg, callInput);
+        // Everything below runs on the VALIDATED input — the parsed value of every declared slot
+        // (issue #648) — so the request, the cache key it derives, and the events that echo it all
+        // describe the same call.
+        const input = await validateInput(cfg, callInput);
+
+        // Teach, don't no-op: an upload progress bar the transport can't draw gets one `info` event,
+        // not silence (and not a throw — see `uploadProgressWarning`). Emitted once per call, before
+        // any surface dispatch, so the same note surfaces for buffered/paginated/cached paths alike.
+        const progressWarning = uploadProgressWarning(rt, input);
+        if (progressWarning) yield progressWarning;
+
+        const baseReq = buildRequest(cfg, input);
+        yield startEvt(run, baseReq, input);
+
+        if (cfg.kind.stream)
+            // Streaming surfaces (sse/stream) take a dedicated path: open the live body and emit
+            // `delta` chunks (Decisions 4-5). Streaming bypasses pagination and the cache, and is
+            // exempt from the concurrency bucket (Decision 12). Checked before both so neither can
+            // wrap a live stream.
+            end = yield* runStreaming(run, baseReq, cfg.kind.stream);
+        else if (cfg.paginate)
+            end = yield* paginated(run, baseReq, input, cfg.paginate);
+        else {
+            // Cache lookup is OUTERMOST over the expensive chain but AFTER input validation, so a hit
+            // can never tunnel an invalid call past the boundary and the key mirrors the resolved
+            // request. `.inspect()` bypasses it by default (ADR 0016): a hit stores only `{ value,
+            // status }` — no `raw` — so serving one defeats the probe; bypass runs the uncached path,
+            // which neither reads nor writes the cache and stays out of single-flight coalescing (it
+            // runs its own request).
+            const ctl = flags?.bypassCache ? null : await ensureCache(rt);
+            end = yield* ctl
+                ? runCached(run, ctl, baseReq, input)
+                : runFrom(run, baseReq);
+        }
     } catch (e) {
-        yield errEvt(e, name, 0);
-        yield doneEvt(false, t0, 0);
-        return;
+        end = { ok: false, error: errEvt(run, e) };
     }
-
-    // Teach, don't no-op: an upload progress bar the transport can't draw gets one `info` event,
-    // not silence (and not a throw — see `uploadProgressWarning`). Emitted once per call, before
-    // any surface dispatch, so the same note surfaces for buffered/paginated/cached paths alike.
-    const progressWarning = uploadProgressWarning(rt, input);
-    if (progressWarning) yield progressWarning;
-
-    // Streaming surfaces (sse/stream) take a dedicated path: open the live body and emit `delta`
-    // chunks (Decisions 4-5). Streaming bypasses pagination and the cache, and is exempt from the
-    // concurrency bucket (Decision 12). Checked before both so neither can wrap a live stream.
-    if (cfg.kind.stream) {
-        yield* runStreaming(rt, input, name, state, t0, run, budget);
-        return;
+    try {
+        yield* terminal(run, end);
+    } finally {
+        // Owed even to a consumer that stopped reading at `result`: a cached run's followers wait on it.
+        if (end.ok) await end.after?.();
     }
-
-    if (cfg.paginate) {
-        yield* paginated(rt, input, state, t0, run, budget);
-        return;
-    }
-
-    // Cache lookup is OUTERMOST over the expensive chain but AFTER input validation, so a hit can
-    // never tunnel an invalid call past the boundary and the key mirrors the resolved request.
-    // `.inspect()` bypasses it by default (ADR 0016): a hit stores only `{ value, status }` — no
-    // `raw` — so serving one defeats the probe; bypass runs the uncached path, which neither reads
-    // nor writes the cache and stays out of single-flight coalescing (it runs its own request).
-    const ctl = flags?.bypassCache ? null : await ensureCache(rt);
-    if (ctl) {
-        yield* runCached(rt, ctl, input, name, state, t0, run, budget);
-        return;
-    }
-
-    yield* runOnce(rt, input, name, state, t0, run, budget);
 }
 
 // ---- cache surfaces (lazy; no static cache import on the hot path) ---------
@@ -2018,26 +1959,22 @@ export async function executeRaw(
     rt: Runtime,
     input: StitchInput = {},
 ): Promise<AdapterResult> {
-    const baseReq = buildRequest(rt.cfg, input);
-    const state = { attempts: 0 };
-    const gen = attemptLoop(
+    return executeRawTraced(
         rt,
-        baseReq,
-        state,
+        input,
+        {
+            handle() {
+                /* an untraced run: nobody is listening */
+            },
+        },
         newRunContext(),
-        totalBudget(rt.cfg, now()),
     );
-    let step = await gen.next();
-    while (!step.done) step = await gen.next();
-    // The RAW response is the point here (a login's Set-Cookie headers), so the surface's verdict
-    // is discarded — a failing status still threw inside the loop, exactly as before.
-    return step.value.res;
 }
 
 /**
  * Like {@link executeRaw}, but TEES the run's events to `sink` as a CHILD run (ADR 0007) and
  * returns the raw response. `cookieSession` uses it to run its login as a traced child of the call
- * that triggered it (`run.parentSpanId` = the caller's spanId), so the login is no longer an invisible
+ * that triggered it (`id.parentSpanId` = the caller's spanId), so the login is no longer an invisible
  * side-call. The login's `result` carries only its **status** — never the (sensitive) login body —
  * and any `throttled`/`retry`/`info` events from the login's own attempts are teed through.
  */
@@ -2045,35 +1982,35 @@ export async function executeRawTraced(
     rt: Runtime,
     input: StitchInput,
     sink: TraceSink,
-    run: RunContext,
+    id: RunContext,
 ): Promise<AdapterResult> {
-    const { cfg } = rt;
-    const name = nameOf(cfg);
-    const t0 = now();
-    const state = { attempts: 0 };
+    const run = newRun(rt, id);
     const ctx = compact({
-        name,
-        spanId: run.spanId,
-        traceId: run.traceId,
-        parentSpanId: run.parentSpanId,
+        name: run.name,
+        spanId: id.spanId,
+        traceId: id.traceId,
+        parentSpanId: id.parentSpanId,
     });
-    const baseReq = buildRequest(cfg, input);
-    sink.handle(startEvt(cfg, name, baseReq, input, run), ctx);
+    const finish = (end: RunOutcome): void => {
+        for (const ev of terminal(run, end)) sink.handle(ev, ctx);
+    };
+    const baseReq = buildRequest(rt.cfg, input);
+    sink.handle(startEvt(run, baseReq, input), ctx);
     try {
-        const gen = attemptLoop(rt, baseReq, state, run, totalBudget(cfg, t0));
+        const gen = attemptLoop(run, baseReq);
         let step = await gen.next();
         while (!step.done) {
             sink.handle(step.value, ctx);
             step = await gen.next();
         }
+        // The RAW response is the point here (a login's Set-Cookie headers), so the surface's verdict
+        // is discarded — a failing status still threw inside the loop.
         const { res } = step.value;
         // Status only — a login response body is sensitive; the span needs only its outcome.
-        sink.handle(resultEvt(undefined, res.status, state.attempts), ctx);
-        sink.handle(doneEvt(true, t0, state.attempts), ctx);
+        finish({ ok: true, value: undefined, status: res.status });
         return res;
     } catch (e) {
-        sink.handle(errEvt(e, name, state.attempts), ctx);
-        sink.handle(doneEvt(false, t0, state.attempts), ctx);
+        finish({ ok: false, error: errEvt(run, e) });
         throw e;
     }
 }

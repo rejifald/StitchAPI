@@ -128,7 +128,7 @@ value the vendor sent.
 | C1 — does the default path corrupt?     | **CONFIRMED and silent** — 4 events, 0 findings; sent digits appear nowhere in the spine                  |
 | C2 — can anything downstream detect it? | **PARTIALLY REFUTED** — 2 seams see raw text; a `refine` detector works; Zod 4's `.int()` now rejects too |
 | C3 — custom adapter cost                | 84 lines; trace sinks survive (against prediction)                                                        |
-| C4 — cache + BigInt                     | `memoryStore` survives; a JSON store throws **fatally**                                                   |
+| C4 — cache + BigInt                     | `memoryStore` survives; a JSON store throws, so nothing is ever cached                                    |
 | C5 — request side                       | Four positions — the `params` bigint-vanish found here is **fixed (#661)**; a `number` still corrupts     |
 | C6 — streams                            | Split by **decoder**, not surface: bytes/lines/download lossless; ndjson/json/sse corrupt                 |
 | C7 — a loud detector                    | 15 lines, **0 false negatives** over 20,000 snowflakes, 0.535% FP                                         |

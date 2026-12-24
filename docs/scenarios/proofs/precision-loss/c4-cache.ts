@@ -151,7 +151,17 @@ async function main(): Promise<void> {
                 JSON.stringify(first.error?.message ?? ''),
             '',
         );
-        check('the call FAILED because the cache WRITE threw', first.ok, false);
+        check(
+            'the call still succeeds: a failed WRITE is not its failure',
+            first.ok,
+            true,
+        );
+        await call.safe();
+        check(
+            'but nothing was cached, so the next call goes out again',
+            adapter.count(),
+            2,
+        );
         note(
             'the corrupted-body control through the same store, for contrast',
             '',
@@ -230,7 +240,7 @@ async function main(): Promise<void> {
 
     finish(
         'C4',
-        'CONFIRMED, and narrower than the capture drew it. `memoryStore` SURVIVES a BigInt body completely — it holds `{ value, expires }` in a Map by reference and never encodes, so a cache hit returns 1234567890123456789n unchanged. A JSON-serialising store THROWS on the write with exactly the predicted string, "Do not know how to serialize a BigInt", and the throw is FATAL to the call (ok=false), not a silent cache miss. Adding a bigint-aware replacer to that store fixes the throw and introduces a subtler bug, measured: the value survives as the string "1234567890123456789n", so `typeof data.id` is `bigint` on a cache MISS and `string` on a cache HIT — a type that depends on cache state, which a cold-cache test suite never sees. And the part the capture did not predict: the cache KEY encoder already handles bigint on purpose (`cache.ts:43`, a `bigint:` type tag chosen so `42n` cannot collide with the string `"42n"`) — two identical bigint queries coalesced to one transport call and the string spelling was correctly a different key. The cache breaks on value persistence only',
+        'CONFIRMED, and narrower than the capture drew it. `memoryStore` SURVIVES a BigInt body completely — it holds `{ value, expires }` in a Map by reference and never encodes, so a cache hit returns 1234567890123456789n unchanged. A JSON-serialising store THROWS on the write with exactly the predicted string, "Do not know how to serialize a BigInt", so nothing is ever cached. The call itself still succeeds, which makes this a silent cache miss. Adding a bigint-aware replacer to that store fixes the throw and introduces a subtler bug, measured: the value survives as the string "1234567890123456789n", so `typeof data.id` is `bigint` on a cache MISS and `string` on a cache HIT — a type that depends on cache state, which a cold-cache test suite never sees. And the part the capture did not predict: the cache KEY encoder already handles bigint on purpose (`cache.ts:43`, a `bigint:` type tag chosen so `42n` cannot collide with the string `"42n"`) — two identical bigint queries coalesced to one transport call and the string spelling was correctly a different key. The cache breaks on value persistence only',
     );
 }
 

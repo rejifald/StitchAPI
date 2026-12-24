@@ -154,12 +154,12 @@ which is its own exported `RateLimitError`. So narrow with `instanceof` first,
 then branch on `.status` and `.attempts` — together they separate every failure
 mode in the catalog:
 
-| What you see                           | What happened                                                                                        |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `attempts === 0`                       | No request was made — input validation (`status` `undefined`) or an open circuit (`status` `503`).   |
-| `status` is a **2xx**                  | The response arrived and broke its contract — an `output` schema/drift failure, or GraphQL `errors`. |
-| `status` is **non-2xx**                | The upstream rejected it, after any retries — a `401` auth wall, a `5xx`, and so on.                 |
-| `status` `undefined`, `attempts` ≥ `1` | The request went out but never produced a response — a timeout or a transport error.                 |
+| What you see                           | What happened                                                                                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `attempts === 0`                       | No request was made — input validation (`status` `undefined`) or an open circuit (`status` `503`).                                                     |
+| `status` is a **2xx**                  | The response arrived and broke its contract — an `output` schema/drift failure, or GraphQL `errors`.                                                   |
+| `status` is **non-2xx**                | The upstream rejected it, after any retries — a `401` auth wall, a `5xx`, and so on.                                                                   |
+| `status` `undefined`, `attempts` ≥ `1` | No response: a timeout or a transport error. Or your own code threw (a `transform`, a hook, a `paginate` callback). `.cause` holds the original error. |
 
 ```ts twoslash
 import { RateLimitError, StitchError, stitch } from 'stitchapi';

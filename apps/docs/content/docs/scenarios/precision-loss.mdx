@@ -144,8 +144,8 @@ diagnostic surface in this whole scenario that ends up holding the vendor's real
 <Callout type="warn">
     Under a BigInt repair, `JSON.stringify(report)` throws `Do not know how to
     serialize a BigInt` — and `.report()` is documented as safe to log. A
-    JSON-backed `store` throws on the write and the throw is **fatal** (`ok:
-    false`), not a silent cache miss. `memoryStore` survives, because it holds
+    JSON-backed `store` throws on the write, so the call succeeds but is **never
+    cached**, and nothing reports it. `memoryStore` survives, because it holds
     values by reference and never encodes. Adding a bigint replacer to a JSON
     store fixes the throw and introduces a subtler bug: `typeof data.id` is
     `bigint` on a cache miss and `string` on a hit — a type that depends on
