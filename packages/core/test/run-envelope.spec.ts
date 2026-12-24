@@ -395,6 +395,31 @@ describe('what the awaited caller gets', () => {
         },
     );
 
+    test('cache hit: a StitchError thrown by the re-validating output validator keeps its body', async () => {
+        let checks = 0;
+        const adapter = origin();
+        const s = stitch({
+            ...base({ adapter }),
+            cache: {
+                ttl: '60s',
+                tenancy: 'app',
+                fingerprint: { fallback: 'revalidate' },
+            },
+            output: asValidator({
+                validate: async (value: unknown) => ({
+                    ok: true,
+                    value: ++checks === 1 ? value : await nested(),
+                }),
+            }),
+        } as never) as never as Callable;
+        await expect(s()).resolves.toEqual({ items: [1] });
+        const err = await rejection(s());
+        expect(err).toBeInstanceOf(StitchError);
+        expect(err).toMatchObject({ status: 404, body: { why: 'gone' } });
+        // The second call failed on the stored value, not on a fresh response.
+        expect(adapter).toHaveBeenCalledTimes(1);
+    });
+
     test.each(wholeBody)(
         '%s: a thrown non-Error carrying a `.response` keeps its body and cause',
         async (path) => {

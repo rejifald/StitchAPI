@@ -1768,8 +1768,13 @@ async function* runCached(
         if (ctl.revalidateOnHit && cfg.output) {
             // Only the hard validation result matters on a cache hit: a stored value that no longer
             // satisfies the schema is stale-shaped. Soft drift (raw-vs-validated) is meaningless here.
-            const { errors } = await validateValue(cfg, found.data);
-            stale = yield* report(errors);
+            let checked: Awaited<ReturnType<typeof validateValue>>;
+            try {
+                checked = await validateValue(cfg, found.data);
+            } catch (e) {
+                return callbackFailed(run, e);
+            }
+            stale = yield* report(checked.errors);
         }
         if (!stale) {
             yield cacheEvt(ctl.revalidateOnHit ? 'hit (revalidated)' : 'hit');
