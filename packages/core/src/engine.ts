@@ -534,6 +534,14 @@ function errEvt(
     return rides ? pinSource(evt, err) : evt;
 }
 
+// An author's callback over the response (`transform`, `output`, `paginate`) may call another stitch.
+// That call's StitchError arrives as it is, with its own body and url, instead of being rebuilt from
+// the event like one minted while sending.
+const callbackFailed = (run: Run, err: unknown): Failed => ({
+    ok: false,
+    error: errEvt(run, err, ridesThrough(err) || err instanceof StitchError),
+});
+
 // The one place a run's last two events are written: its `result` or `error`, then `done`.
 function* terminal(run: Run, end: RunOutcome): Generator<StitchEvent> {
     const { attempts } = run;
@@ -1205,9 +1213,7 @@ async function* fetchBody(
     try {
         if (cfg.transform) value = await cfg.transform(value);
     } catch (e) {
-        // A transform may call another stitch. That call's StitchError arrives as it is, with its own
-        // body and url, instead of being rebuilt from the event like one thrown while sending.
-        return { ok: false, error: errEvt(run, e, e instanceof Error) };
+        return callbackFailed(run, e);
     }
     if (cfg.pick) value = getPath(value, cfg.pick);
     return {
@@ -1229,7 +1235,13 @@ async function* settle(
     run: Run,
     { res, value: raw, noticed, flag }: Fetched,
 ): AsyncGenerator<StitchEvent, RunOutcome> {
-    const { value, findings } = await validateOutput(run.rt.cfg, raw);
+    let checked: Awaited<ReturnType<typeof validateOutput>>;
+    try {
+        checked = await validateOutput(run.rt.cfg, raw);
+    } catch (e) {
+        return callbackFailed(run, e);
+    }
+    const { value, findings } = checked;
     const { status } = res;
     // Three diagnostic sources, merged in PIPELINE order so a reader of `.inspect().findings` walks
     // the call the way it ran: what the surface noticed while interpreting the response
@@ -1277,11 +1289,16 @@ async function* paginated(
         // The same dead path on every page is one thing to say, not fifty.
         flag ??= got.flag;
 
-        const items = pg.items
-            ? pg.items(value)
-            : Array.isArray(value)
-              ? value
-              : [value];
+        let items: unknown[];
+        try {
+            items = pg.items
+                ? pg.items(value)
+                : Array.isArray(value)
+                  ? value
+                  : [value];
+        } catch (e) {
+            return callbackFailed(run, e);
+        }
         acc.push(...items);
         pages += 1;
         yield {
@@ -1295,8 +1312,15 @@ async function* paginated(
             at: now(),
         };
 
-        const next =
-            items.length && pages < max ? pg.next(res.body, pages) : undefined;
+        let next: StitchInput | undefined;
+        try {
+            next =
+                items.length && pages < max
+                    ? pg.next(res.body, pages)
+                    : undefined;
+        } catch (e) {
+            return callbackFailed(run, e);
+        }
         // The aggregated pages ARE the body the contract validates and drift diffs against (ADR 0015).
         if (!next)
             return yield* settle(run, {
@@ -1573,8 +1597,14 @@ async function* runStreaming(
                     const target = cfg.kind.contractValue
                         ? cfg.kind.contractValue(chunk)
                         : chunk;
-                    const { errors } = await validateValue(cfg, target);
-                    if (yield* report(errors))
+                    let checked: Awaited<ReturnType<typeof validateValue>>;
+                    try {
+                        checked = await validateValue(cfg, target);
+                    } catch (e) {
+                        // Still a drop, like anything else that throws mid-stream.
+                        return { ...callbackFailed(run, e), drop: true };
+                    }
+                    if (yield* report(checked.errors))
                         return {
                             ok: false,
                             error: contractViolationEvt(run, res.status),

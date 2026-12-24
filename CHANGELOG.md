@@ -54,8 +54,8 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `.stream()` with no terminal event, so a trace showed a run that never finished. Each is now an
   `error` event followed by `done`.
     - Awaiting such a call rejects with a `StitchError` whose `cause` is the original error, as a
-      transport error already did. A `StitchError` thrown by a `transform` that calls another stitch
-      still arrives unchanged.
+      transport error already did. A `StitchError` thrown by a `transform`, `paginate` callback or
+      output validator that calls another stitch still arrives unchanged.
     - A cache write that fails no longer fails the call that produced the value. The value is just
       not cached.
     - Calls waiting on an identical cached call in flight are released when its cache write fails or
