@@ -8,6 +8,7 @@ import { apiKey, basic, bearer, cookieSession, oauth2 } from '../src/auth';
 import { main } from '../src/cli';
 import { toOpenApi } from '../src/openapi';
 import type { StitchRegistry } from '../src/registry';
+import type { Stitch } from '../src/types';
 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -457,5 +458,69 @@ describe('toOpenApi security schemes', () => {
             document.components?.securitySchemes ?? {},
         ).sort();
         expect(names).toEqual(['apiKeyAuth', 'apiKeyAuth2']);
+    });
+});
+
+describe('toOpenApi server/path split', () => {
+    const exported = (url: string) => {
+        const { document } = toOpenApi({ x: stitch({ url }) });
+        const [path, item] = Object.entries(document.paths)[0] ?? [];
+        return {
+            server: document.servers?.[0]?.url,
+            path,
+            params: (item?.['get']?.parameters ?? []).map(
+                (p) => `${p.in}:${p.name}`,
+            ),
+        };
+    };
+
+    test.each([
+        ['https://h.test', '/', []],
+        ['https://h.test?a=1', '/', []],
+        ['https://h.test#x', '/', []],
+        ['https://h.test/a#x', '/a', []],
+        ['https://h.test{?q}', '/', ['query:q']],
+        ['https://h.test{&q}', '/', ['query:q']],
+        ['https://h.test{/id}', '/{id}', ['path:id']],
+        ['https://h.test{#frag}', '/{frag}', ['path:frag']],
+    ])(
+        '%s: nothing past the authority lands in the server',
+        (url, path, params) => {
+            expect(exported(url)).toEqual({
+                server: 'https://h.test',
+                path,
+                params,
+            });
+        },
+    );
+
+    // A templated userinfo is a slot, not a credential, so the scrub leaves it as written.
+    test.each([
+        ['https://{tenant}.h.test/a', 'https://{tenant}.h.test'],
+        ['https://{user}:{pass}@h.test/a', 'https://{user}:{pass}@h.test'],
+    ])('%s: a plain variable stays in the authority', (url, server) => {
+        expect(exported(url)).toEqual({ server, path: '/a', params: [] });
+    });
+
+    // `__config` is scrubbed already, so these entries are hand-made: the export must not depend on it.
+    test.each([
+        'https://zzuser:zzpa?zzss@h.test/a',
+        'https://zzuser:zzpa#zzss@h.test/a',
+        'https://zzuser:zzpa/zzss@h.test/a',
+        'https://zzuser:zzpass@h.test/a',
+    ])('%s: no part of the userinfo is exported', (url) => {
+        const entry = { __config: { kind: 'http', url } } as unknown as Stitch;
+        // Twice, so the duplicate warning is covered too.
+        const { document, warnings } = toOpenApi({ x: entry, y: entry });
+        expect(JSON.stringify([document, warnings])).not.toMatch(/zz/);
+        expect(document.servers).toEqual([{ url: 'https://h.test' }]);
+        expect(Object.keys(document.paths)).toEqual(['/a']);
+    });
+
+    test('a long run of braces is split in linear time', () => {
+        const url = `https://h.test${'{'.repeat(100_000)}\n`;
+        const started = Date.now();
+        toOpenApi({ x: stitch({ url }) });
+        expect(Date.now() - started).toBeLessThan(2000);
     });
 });
