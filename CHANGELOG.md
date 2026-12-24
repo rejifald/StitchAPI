@@ -149,6 +149,11 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Security
 
+- **The `@stitchapi/fastify` and `@stitchapi/nest` logger sinks no longer log URL userinfo.**
+  `fastifyLoggerSink` and `nestLoggerSink` stripped only the query string from a `start` event's
+  URL, so HTTP Basic credentials in a `baseUrl` (`https://user:pass@host`) reached the logs. Both
+  now strip the userinfo too, as the Pino and Sentry sinks already did. Rotate a credential that
+  may have been logged.
 - **A secret nested in a query input no longer reaches the query key.**
   ([#880](https://github.com/rejifald/StitchAPI/issues/880)) `stitchKey` and `swrKey` redacted
   header values only, so `query: { access_token }`, `params: { apiKey }` or a `password` inside
