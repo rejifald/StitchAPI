@@ -1,0 +1,52 @@
+{"variant":"default"}
+{"level":"debug","args":["→ getUser GET https://api.example.test/users/1"]}
+{"level":"debug","args":["→ getUser GET https://api.example.test/users?…"]}
+{"level":"debug","args":["→ getUser GET https://api.example.test/"]}
+{"level":"debug","args":["→ getUser GET /relative/path?…"]}
+{"level":"debug","args":["→ getUser GET https://api.example.test/p?…"]}
+{"level":"debug","args":["→ getUser GET not a url?…"]}
+{"level":"debug","args":["→ getUser GET https://api.example.test/p#frag"]}
+{"level":"warn","args":["· getUser retry#2 waited 250ms"]}
+{"level":"warn","args":["· getUser retry#2 waited 0ms"]}
+{"level":"warn","args":["· getUser circuit#1"]}
+{"level":"debug","args":["· getUser throttled#1"]}
+{"level":"debug","args":["· getUser paginate#3"]}
+{"level":"debug","args":["· getUser request#1"]}
+{"level":"error","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"error","args":["drift getUser data.id invalid"]}
+{"level":"error","args":["drift getUser x undeclared"]}
+{"level":"warn","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"warn","args":["drift getUser data.id invalid"]}
+{"level":"warn","args":["drift getUser x undeclared"]}
+{"level":"debug","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":["drift getUser data.id invalid"]}
+{"level":"debug","args":["drift getUser x undeclared"]}
+{"level":"debug","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":["drift getUser data.id invalid"]}
+{"level":"debug","args":["drift getUser x undeclared"]}
+{"level":"verbose","args":["← getUser 200 (1 attempt(s))"]}
+{"level":"error","args":["✗ getUser HTTP 503 503 (3 attempt(s))"]}
+{"level":"error","args":["✗ getUser fetch failed (1 attempt(s))"]}
+{"level":"debug","args":["getUser done ok in 12ms (1 attempt(s))"]}
+{"level":"debug","args":["getUser done failed in 99ms (3 attempt(s))"]}
+{"variant":"lifecycle off"}
+{"level":"warn","args":["· getUser retry#2 waited 250ms"]}
+{"level":"warn","args":["· getUser retry#2 waited 0ms"]}
+{"level":"warn","args":["· getUser circuit#1"]}
+{"level":"debug","args":["· getUser throttled#1"]}
+{"level":"debug","args":["· getUser paginate#3"]}
+{"level":"debug","args":["· getUser request#1"]}
+{"level":"error","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"error","args":["drift getUser data.id invalid"]}
+{"level":"error","args":["drift getUser x undeclared"]}
+{"level":"warn","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"warn","args":["drift getUser data.id invalid"]}
+{"level":"warn","args":["drift getUser x undeclared"]}
+{"level":"debug","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":["drift getUser data.id invalid"]}
+{"level":"debug","args":["drift getUser x undeclared"]}
+{"level":"debug","args":["drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":["drift getUser data.id invalid"]}
+{"level":"debug","args":["drift getUser x undeclared"]}
+{"level":"error","args":["✗ getUser HTTP 503 503 (3 attempt(s))"]}
+{"level":"error","args":["✗ getUser fetch failed (1 attempt(s))"]}
