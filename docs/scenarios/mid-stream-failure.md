@@ -11,21 +11,22 @@ Escalated — **the pass's most severe finding, in code shipped in #622**:
 — filed as #640 and **fixed in core by #647** (a finished or id-less stream is never reopened);
 C3/C4/C8/C9 now pin the fixed behaviour.
 
-| Claim                                 | Verdict                 | Measured                                                                                                                                             |
-| ------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| C1 — drop mid-body, no `[DONE]`       | both, and they disagree | `.stream()` sees `error` as an EVENT not a throw; `await` gives `ok:false, data:null`; a **clean** close mid-answer is identical in shape to success |
-| C2 — does `retry` re-emit deltas      | **no — refuted**        | `ABC` once. `retry` never runs on a stream: 4 requests buffered vs **1** streaming, `attempts: 1`                                                    |
-| C3 — `reconnect` on a resumable feed  | **PASS — just works**   | `ABCDE`, zero duplication, `Last-Event-ID` `(none) → t2`; server `retry: 9000` honored; a finished feed is not reopened                              |
-| C4 — `reconnect` on an id-less stream | **BUG — fixed by #647** | was: a **completed** stream reopened **4×**, `ABCDEABCDEABCDEABCDE`, `done(ok: true)`; now measured: **1 open**, `ABCDE`, a no-op without `id:`      |
-| C5 — in-band error frame at 200       | only via `output`       | custom `interpret` ran **0 times**; `verdict.flag` inert; `onError` never fires post-200                                                             |
-| C6 — missing `[DONE]`                 | no built-in; 8 lines    | truncated and complete streams share the terminal spine `result, done(ok:true)`                                                                      |
-| C7 — is the partial reachable         | `.stream()` only        | `.safe().data` null; `StitchError.body/data/partial/chunks` undefined; `.inspect()` says `status: 0`                                                 |
-| C8 — connect-retry vs body-retry      | not in config           | a status refusal is terminal for `retry` and `reconnect` both; `Surface.execute` does it in 10 lines                                                 |
-| C9 — assembled                        | PASS                    | **62 lines vs 83** hand-rolled — the first scenario where StitchAPI is _smaller_                                                                     |
+| Claim                                 | Verdict                      | Measured                                                                                                                                             |
+| ------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1 — drop mid-body, no `[DONE]`       | both, and they disagree      | `.stream()` sees `error` as an EVENT not a throw; `await` gives `ok:false, data:null`; a **clean** close mid-answer is identical in shape to success |
+| C2 — does `retry` re-emit deltas      | **no — refuted**             | `ABC` once. Since ADR 0026 `retry` covers a stream's open and stops there: 4 requests on both (was **1** streaming)                                  |
+| C3 — `reconnect` on a resumable feed  | **PASS — just works**        | `ABCDE`, zero duplication, `Last-Event-ID` `(none) → t2`; server `retry: 9000` honored; a finished feed is not reopened                              |
+| C4 — `reconnect` on an id-less stream | **BUG — fixed by #647**      | was: a **completed** stream reopened **4×**, `ABCDEABCDEABCDEABCDE`, `done(ok: true)`; now measured: **1 open**, `ABCDE`, a no-op without `id:`      |
+| C5 — in-band error frame at 200       | only via `output`            | custom `interpret` ran **0 times**; `verdict.flag` inert; `onError` never fires post-200                                                             |
+| C6 — missing `[DONE]`                 | no built-in; 8 lines         | truncated and complete streams share the terminal spine `result, done(ok:true)`                                                                      |
+| C7 — is the partial reachable         | `.stream()` only             | `.safe().data` null; `StitchError.body/data/partial/chunks` undefined; `.inspect()` says `status: 0`                                                 |
+| C8 — connect-retry vs body-retry      | **in config** since ADR 0026 | `retry` absorbs a refused open (3 opens, `ABCDE` once); was: only `Surface.execute` could, in 10 lines                                               |
+| C9 — assembled                        | PASS                         | **62 lines vs 83** hand-rolled — the first scenario where StitchAPI is _smaller_                                                                     |
 
 **Two hypotheses refuted, and the second one mattered.** The capture nominated C2 as a deciding
 claim — "does `retry` re-emit already-seen deltas into a downstream accumulator?" The answer is
-no, and for a reason the capture didn't anticipate: `retry` doesn't run on streams at all. But
+no: `retry` stops at a stream's open, before anything is delivered (when first measured it didn't
+run on streams at all; [ADR 0026](../adr/0026-one-physical-request-on-every-surface.md)). But
 the duplication hazard the capture was hunting for **was real** — it came from `sse.reconnect`,
 not `retry`, and it fired on streams that never failed. Filed as #640, fixed in core by #647;
 re-measured after the fix, the same fixture reads 1 open, `ABCDE`, no duplication.

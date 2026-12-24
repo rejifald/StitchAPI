@@ -25,6 +25,7 @@ import type {
     TraceSink,
 } from 'stitchapi';
 import { compact } from 'stitchapi';
+import { type TraceView, traceView } from 'stitchapi/trace';
 
 // ---------------------------------------------------------------------------
 // Sentry contract (structural — any @sentry/* SDK satisfies it)
@@ -100,27 +101,6 @@ export interface SentryCaptureOptions {
 // helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Strip BOTH the URL userinfo (`user:pass@`, e.g. HTTP Basic auth embedded in the
- * baseUrl) and the query string (it may carry secrets, e.g. `?api_key=…`) — either can
- * carry a credential. Core's own sinks strip userinfo via `scrubUrl`; that helper is
- * internal (not exported from `stitchapi`), so this mirrors it locally.
- */
-function redactUrl(url: string): string {
-    try {
-        const u = new URL(url);
-        if (u.username || u.password) {
-            u.username = '';
-            u.password = '';
-            url = u.toString();
-        }
-    } catch {
-        // not an absolute/parseable URL — fall through to the query-only strip
-    }
-    const q = url.indexOf('?');
-    return q === -1 ? url : `${url.slice(0, q)}?…`;
-}
-
 /** Resolve {@link SentrySinkOptions.capture} to its two booleans (P24 envelope). */
 function resolveCapture(
     capture: boolean | AtLeastOne<SentryCaptureOptions> | undefined,
@@ -132,93 +112,49 @@ function resolveCapture(
     return { errors: capture.errors ?? true, drift: capture.drift ?? false };
 }
 
-const DRIFT_TO_SENTRY: Record<string, SentryLevel> = {
-    error: 'error',
-    warn: 'warning',
-    info: 'debug',
-};
+// Sentry's name for a view's level; a `start` breadcrumb is `info`, not `debug`.
+function sentryLevel({ type, level }: TraceView): SentryLevel {
+    if (type === 'start') return 'info';
+    return level === 'warn' ? 'warning' : level;
+}
+
+/** Sentry's wording of one event; the view's own line where the two agree. */
+function breadcrumbMessage(view: TraceView, event: StitchEvent): string {
+    const { name } = view;
+    switch (event.type) {
+        case 'progress':
+            return `· ${name} ${event.phase}#${event.attempt}`;
+        case 'drift':
+            return `drift ${name} ${event.finding.path} ${event.finding.change}`;
+        case 'error':
+            return `✗ ${name} ${event.name}: ${event.message}`;
+        case 'done':
+            return `done ${name} (${event.ok ? 'ok' : 'failed'}, ${event.elapsed}ms)`;
+        default:
+            return view.message;
+    }
+}
 
 /** Build the metadata-only breadcrumb for an event, or `null` to skip it. */
 function breadcrumbFor(
-    name: string,
+    view: TraceView,
     event: StitchEvent,
     lifecycle: boolean,
 ): SentryBreadcrumb | null {
-    switch (event.type) {
-        case 'start':
-            return lifecycle
-                ? {
-                      category: 'stitch',
-                      level: 'info',
-                      message: `→ ${name} ${event.method} ${redactUrl(event.url)}`,
-                      data: { method: event.method, url: redactUrl(event.url) },
-                  }
-                : null;
-        case 'progress':
-            return {
-                category: 'stitch',
-                level:
-                    event.phase === 'retry' || event.phase === 'circuit'
-                        ? 'warning'
-                        : 'debug',
-                message: `· ${name} ${event.phase}#${event.attempt}`,
-                data: compact({
-                    phase: event.phase,
-                    attempt: event.attempt,
-                    waited: event.waited,
-                }),
-            };
-        case 'drift': {
-            const f = event.finding;
-            return {
-                category: 'stitch.drift',
-                level: DRIFT_TO_SENTRY[f.level] ?? 'debug',
-                message: `drift ${name} ${f.path} ${f.change}`,
-                data: compact({
-                    path: f.path,
-                    level: f.level,
-                    change: f.change,
-                    detail: f.detail,
-                }),
-            };
-        }
-        case 'result':
-            return lifecycle
-                ? {
-                      category: 'stitch',
-                      level: 'info',
-                      message: `← ${name} ${event.status} (${event.attempts} attempt(s))`,
-                      data: { status: event.status, attempts: event.attempts },
-                  }
-                : null;
-        case 'error':
-            // Always breadcrumb the error too, so it shows in the trail of any later issue.
-            return {
-                category: 'stitch',
-                level: 'error',
-                message: `✗ ${name} ${event.name}: ${event.message}`,
-                data: compact({
-                    status: event.status,
-                    attempts: event.attempts,
-                }),
-            };
-        case 'done':
-            return lifecycle
-                ? {
-                      category: 'stitch',
-                      level: 'debug',
-                      message: `done ${name} (${event.ok ? 'ok' : 'failed'}, ${event.elapsed}ms)`,
-                      data: {
-                          ok: event.ok,
-                          elapsed: event.elapsed,
-                          attempts: event.attempts,
-                      },
-                  }
-                : null;
-        default:
-            // 'info' (strategy announcement) + 'delta' (raw response data) → never sent.
-            return null;
-    }
+    const { type } = view;
+    if (
+        !lifecycle &&
+        (type === 'start' || type === 'result' || type === 'done')
+    )
+        return null;
+    // The error text is already in the message, so it is not repeated in `data`.
+    const { message: _message, ...errorData } = view.fields;
+    return {
+        category: type === 'drift' ? 'stitch.drift' : 'stitch',
+        level: sentryLevel(view),
+        message: breadcrumbMessage(view, event),
+        data: type === 'error' ? errorData : view.fields,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +187,11 @@ export function sentrySink(
 
     return {
         handle(event: StitchEvent, ctx: TraceContext): void {
-            const crumb = breadcrumbFor(ctx.name, event, lifecycle);
+            // `null` ⇒ `info` (a strategy announcement) or `delta` (raw response data):
+            // never sent.
+            const view = traceView(event, ctx);
+            if (view === null) return;
+            const crumb = breadcrumbFor(view, event, lifecycle);
             if (crumb) sentry.addBreadcrumb(crumb);
 
             if (event.type === 'error' && captureErrors) {

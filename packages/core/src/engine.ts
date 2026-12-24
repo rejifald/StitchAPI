@@ -714,6 +714,16 @@ async function drainErrorBody(body: unknown): Promise<unknown> {
     }
 }
 
+// Drop a response the loop is about to replace (a refresh or a retry). Only a live body needs it: an
+// unread one would hold its socket open until it was garbage-collected.
+const discardBody = (res: AdapterResult): void => {
+    const body = res.body as Partial<ReadableStream> | null | undefined;
+    if (typeof body?.getReader === 'function')
+        void body.cancel?.().catch(() => {
+            /* already errored — nothing left to release */
+        });
+};
+
 /**
  * What an attempt settles on: the raw response (still needed for its status/headers/url — the
  * result event, the cache entry's `vary`, the paginator's `lastStatus`) together with the surface's
@@ -728,15 +738,30 @@ interface AttemptResult {
     outcome: SurfaceOutcome;
 }
 
+/**
+ * One physical request, from "may I send?" to its OPEN — for every kind of run (ADR 0026). A
+ * buffered call, a page, a login and a stream's (re)open all come through here, so throttle, auth,
+ * `timeout`, `retry`, delegate-backoff and the status verdict are written once.
+ *
+ * A buffered request opens when its body has arrived; a live one (`baseReq.stream`) when its
+ * headers have, and what differs for it is only what an unread body forces: it takes no concurrency
+ * slot (ADR 0005 D12), its verdict is the status alone (ADR 0022), and `baseReq.signal` stays linked
+ * to the transport after this returns — the caller hands in a signal scoped to the run.
+ *
+ * `prior` is the number of attempts an earlier open of the same stream already made. Attempts number
+ * on from it, and a reopen gets exactly one: `sse.reconnect` owns the trying again from there.
+ */
 async function* attemptLoop(
     rt: Runtime,
     baseReq: AdapterRequest,
     state: RunState,
     run: RunContext,
     budget?: TotalBudget,
+    prior = 0,
 ): AsyncGenerator<StitchEvent, AttemptResult> {
     const { cfg } = rt;
-    const max = cfg.retry?.attempts ?? 1;
+    const live = baseReq.stream;
+    const max = prior ? prior + 1 : (cfg.retry?.attempts ?? 1);
     // P7: `retry.on` accepts a status list OR a predicate — normalize to one matcher.
     const retryMatch = acceptsStatus(cfg.retry?.on ?? [429, 502, 503, 504]);
     const eachMs = parseDuration(cfg.timeout?.each);
@@ -749,7 +774,7 @@ async function* attemptLoop(
     // non-rate-limit failures — is unchanged.
     const delegate = cfg.throttle?.delegate === true;
 
-    for (let attempt = 1; attempt <= max; attempt++) {
+    for (let attempt = prior + 1; attempt <= max; attempt++) {
         state.attempts = attempt;
         // Skip the throttle entirely in delegate mode — the outer gate paces the call, so acquiring
         // here would double-count against it (the bug this mode fixes).
@@ -759,7 +784,7 @@ async function* attemptLoop(
                     rt.throttle,
                     key,
                     budget,
-                    undefined,
+                    live ? { rateOnly: true } : undefined,
                     baseReq.signal,
                 ),
                 attempt,
@@ -799,10 +824,21 @@ async function* attemptLoop(
             let res: AdapterResult;
             try {
                 res = await withTimeout(
-                    (signal) => transport({ ...req, signal }),
+                    async (signal) => {
+                        const r = await transport({ ...req, signal });
+                        // A refused live response carries a payload, not a stream anyone wants: read
+                        // it HERE, inside the timeout, so every rule below sees the parsed body the
+                        // buffered path would have.
+                        return live &&
+                            (classifyStatus(r.status, cfg) ??
+                                delegateRateLimit(cfg, r, rt.clock, attempt))
+                            ? { ...r, body: await drainErrorBody(r.body) }
+                            : r;
+                    },
                     attemptMs,
                     req.signal, // link a caller's AbortSignal (e.g. a download's) to this attempt
                     rt.clock,
+                    live,
                 );
             } catch (err) {
                 await cfg.hooks?.onError?.({
@@ -848,6 +884,7 @@ async function* attemptLoop(
                 cfg.auth.refresh
             ) {
                 refreshed = true;
+                discardBody(res);
                 yield {
                     type: 'progress',
                     phase: 'auth',
@@ -879,6 +916,7 @@ async function* attemptLoop(
                     cfg.retry?.respect !== false
                         ? parseRetryAfter(res.headers['retry-after'], rt.clock)
                         : undefined;
+                discardBody(res);
                 yield {
                     type: 'progress',
                     phase: 'retry',
@@ -903,7 +941,12 @@ async function* attemptLoop(
             // `retry.on` still wins while attempts remain (retried, then accepted on the final
             // attempt — case D of accept-status.spec.ts), and it runs once per attempt rather than
             // once per run only because steps 2–4 above `continue` before reaching it.
-            const outcome = interpretOf(cfg.kind)(res, cfg);
+            //
+            // A LIVE response has no body to rule on yet, only a status — so the surface's hook, its
+            // retry arm and `verdict.flag` do not apply to it (a documented limit of ADR 0022).
+            const outcome: SurfaceOutcome = live
+                ? (classifyStatus(res.status, cfg) ?? { ok: true, data: res })
+                : interpretOf(cfg.kind)(res, cfg);
 
             // The BODY-AWARE RETRY (ADR 0022 Decision 5, issue #529). A surface that read the body
             // can ask for another attempt — a `200` carrying `{ status: 'PENDING' }`, an in-payload
@@ -964,8 +1007,9 @@ async function* attemptLoop(
             }
             return { res, outcome };
         } finally {
-            // No release in delegate mode — we never acquired a slot (the host owns the gate).
-            if (!delegate) rt.throttle.release(key);
+            // No release in delegate mode — we never acquired a slot (the host owns the gate) — nor
+            // for a live response, which only charged the rate gate.
+            if (!delegate && !live) rt.throttle.release(key);
         }
     }
     throw new Error('retry attempts exhausted');
@@ -982,10 +1026,11 @@ async function* attemptWithCircuit(
     state: RunState,
     run: RunContext,
     budget?: TotalBudget,
+    prior?: number,
 ): AsyncGenerator<StitchEvent, AttemptResult> {
     const { cfg } = rt;
     if (!cfg.circuit) {
-        return yield* attemptLoop(rt, baseReq, state, run, budget);
+        return yield* attemptLoop(rt, baseReq, state, run, budget, prior);
     }
     const circuit = createCircuit(
         cfg.circuit,
@@ -1006,7 +1051,14 @@ async function* attemptWithCircuit(
     try {
         // A surface's application-level rejection reaches here as a returned `!ok` outcome, not a
         // throw, so it records a circuit SUCCESS — the transport is healthy, the payload is not.
-        const settled = yield* attemptLoop(rt, baseReq, state, run, budget);
+        const settled = yield* attemptLoop(
+            rt,
+            baseReq,
+            state,
+            run,
+            budget,
+            prior,
+        );
         await circuit.onSuccess();
         return settled;
     } catch (e) {
@@ -1388,10 +1440,11 @@ async function* runFrom(
 }
 
 // Streaming surfaces (sse/stream): open the LIVE body and decode it into `delta` chunks via the
-// surface's `stream` hook (ADR 0005 Decisions 4-5). Still lean — no circuit/cache (streaming bypasses
-// the cache), but resumable when the surface opts in: a surface that exposes the resume hooks
-// (`resumeToken`/`applyResume`) AND a stitch that set `sse.reconnect` (off by default — issue #71)
-// reconnect a DROPPED body, replaying the last resume token (sse → `Last-Event-ID`) and honouring a
+// surface's `stream` hook (ADR 0005 Decisions 4-5). Each open is an ordinary physical request and goes
+// through `attemptWithCircuit` like any other (ADR 0026); this run owns only what comes after it.
+// Streaming bypasses the cache, but is resumable when the surface opts in: a surface that exposes the
+// resume hooks (`resumeToken`/`applyResume`) AND a stitch that set `sse.reconnect` (off by default —
+// issue #71) reconnect a DROPPED body, replaying the last resume token (sse → `Last-Event-ID`) and honouring a
 // server-sent backoff (sse → the `retry:` field), capped at `reconnect.attempts`. Only a drop — a
 // body that ran out has finished, and a stream with no resume token to replay is not reopened at
 // all, since the reopened request could only ask for the whole body again (issue #640). The engine stays
@@ -1437,7 +1490,6 @@ async function* runStreaming(
     // Ask the transport for the live body — un-buffered, un-parsed (ADR 0005 Q1).
     baseReq = { ...baseReq, stream: true };
     yield startEvt(cfg, name, baseReq, input, run);
-    state.attempts = 1;
 
     // Resumability is a GENERIC decision the engine makes from surface capability + config — never
     // by sniffing `kind.id === 'sse'`. A surface CAN resume when it can both read a resume token
@@ -1462,103 +1514,40 @@ async function* runStreaming(
     let lastToken: string | undefined;
     let lastRetryMs: number | undefined;
     let lastStatus = 200; // status of the most recent successful open (for the terminal `result`)
-    let lastError: unknown; // the live error from the most recent drop, surfaced if reconnects run out
-    let attempt = 0; // open count: 1 = first connection, 2+ = a reconnect
+    let failure: StitchEvent | undefined; // the `error` event of the latest failure, if it ends the run
+    let reconnects = 0;
 
     // Open the live body and decode it into `delta` chunks. Returns how the connection ENDED so the
     // reconnect loop can decide what to do: `'closed'` (the body ran out — the stream finished, and
-    // is never reopened), `'error'` (the body threw mid-stream, or never opened — a reconnectable
-    // drop), or `'fail'` (a terminal failure that already emitted its `error`+`done`, stop). It
-    // emits the per-open spine (throttle/request progress, deltas, drift) inline via `yield*`.
+    // is never reopened), `'drop'` (the body threw mid-stream, or never opened — reconnectable), or
+    // `'fail'` (terminal: reopening could not help). The last two leave their event in `failure`.
     async function* openAndDecode(): AsyncGenerator<
         StitchEvent,
-        'closed' | 'error' | 'fail'
+        'closed' | 'drop' | 'fail'
     > {
-        attempt++;
-        state.attempts = attempt;
-
-        // Charge the rate limiter at EVERY open — a reconnect is a fresh request, so it counts
-        // against the rate budget like any other (Decision 12) — but still take NO concurrency slot.
-        let grant: Acquired;
-        try {
-            grant = await acquireWithin(
-                rt.throttle,
-                hostKey(baseReq, cfg),
-                budget,
-                { rateOnly: true },
-                baseReq.signal,
-            );
-        } catch (e) {
-            yield errEvt(e, name, attempt);
-            yield doneEvt(false, t0, attempt);
-            return 'fail';
-        }
-        yield* grantEvents(grant, attempt);
-
+        // A reopen carries the resume token (sse → `Last-Event-ID`), set BEFORE the request goes
+        // through auth so a signing strategy covers it.
+        const req = cloneReq(baseReq);
+        if (lastToken !== undefined) applyResume?.(req, lastToken);
         let res: AdapterResult;
         try {
-            // Rebuild the per-open request from `baseReq` each time; on a reconnect, inject the
-            // resume token (sse → set `Last-Event-ID`) BEFORE auth so it rides the reopened request.
-            const req = cloneReq(baseReq);
-            if (attempt > 1 && lastToken !== undefined)
-                applyResume?.(req, lastToken);
-            if (cfg.auth) await cfg.auth.apply(req, rt.authCtx);
-            await cfg.hooks?.onRequest?.({ name, attempt, req });
-            yield {
-                type: 'progress',
-                phase: 'request',
-                attempt,
-                spanId: hex(8),
-                parentSpanId: run.spanId,
-                at: now(),
-            };
-            // A surface that replaces the transport (ADR 0008) runs here too, so a future non-HTTP
-            // streaming surface gets the same treatment as the buffered path.
-            res = await (cfg.kind.execute ?? rt.adapter)(req);
-            await cfg.hooks?.onResponse?.({ name, attempt, res });
+            ({ res } = yield* attemptWithCircuit(
+                rt,
+                req,
+                state,
+                run,
+                budget,
+                state.attempts,
+            ));
         } catch (e) {
-            await cfg.hooks?.onError?.({ name, attempt, error: e });
-            // A failure to even OPEN is a reconnectable drop too (the connection broke): record the
-            // live error and hand it back as `'error'` so the loop applies the backoff/cap rather
-            // than treating it as terminal (and surfaces THIS error if reconnects run out).
-            lastError = e;
-            return 'error';
-        }
-
-        // verdict.accept (issue #155): an accepted non-2xx streams its live body like a 2xx instead of
-        // failing — same per-stitch policy the buffered/paginated `attemptLoop` honours, through the
-        // same function since ADR 0022 Decision 2. A rejected status is TERMINAL (not reconnected):
-        // the server actively refused, replaying it would loop.
-        //
-        // `classifyStatus`, not the surface's `interpret` and not the body-aware `verdictOf`: at
-        // open time there is no buffered body to rule on — only the status is known — so the retry
-        // arm and `verdict.flag` cannot apply here. The signature says so, rather than leaving it to
-        // a comment. That is a documented limit of the streaming path, not an oversight.
-        const rateLimited = delegateRateLimit(cfg, res, rt.clock, attempt);
-        if (rateLimited || classifyStatus(res.status, cfg)) {
-            // The error response carries the parsed payload, not a live stream — drain the unread
-            // body (a small `{ error: "…" }`, not a real stream the caller wants) so
-            // StitchError.body is the PARSED payload, matching the buffered path. Pin it (with
-            // `.url`) via ERROR_SOURCE.
-            const errored: AdapterResult = {
-                status: res.status,
-                headers: res.headers,
-                body: await drainErrorBody(res.body),
-                // eslint-disable-next-line no-restricted-syntax -- `compact` would optionalize the required `body: unknown`; keep the explicit spread here
-                ...(res.url !== undefined ? { url: res.url } : {}),
-            };
-            // A delegate rate-limit rejection is the buffered path's own RateLimitError, built by
-            // the same helper over the drained response; any other status stays a bare Error.
-            const e =
-                (rateLimited &&
-                    delegateRateLimit(cfg, errored, rt.clock, attempt)) ??
-                Object.assign(new Error(`HTTP ${res.status}`), {
-                    status: res.status,
-                    response: errored, // body + url for StitchError.body/.url (pinned via ERROR_SOURCE)
-                });
-            yield errEvt(e, name, attempt);
-            yield doneEvt(false, t0, attempt);
-            return 'fail';
+            failure = errEvt(e, name, state.attempts);
+            // A connection that never opened is a drop like any other. A server that ANSWERED with a
+            // refusal is not — replaying it would loop — and neither is an open breaker, which would
+            // only burn the reconnects while it cools down.
+            return e instanceof CircuitOpenError ||
+                (e as { response?: unknown } | undefined)?.response
+                ? 'fail'
+                : 'drop';
         }
         lastStatus = res.status;
 
@@ -1583,7 +1572,7 @@ async function* runStreaming(
                 // clean-finish path, which yields `done.ok === true`. An abort must keep today's
                 // error+done outcome, so it throws the same error the transport would have (just
                 // earlier and deterministically); the existing `catch` below turns it into
-                // `return 'error'` exactly as a genuine transport-level AbortError already does.
+                // `return 'drop'` exactly as a genuine transport-level AbortError already does.
                 if (baseReq.signal?.aborted) throw abortReason(baseReq.signal);
                 // Track the resume token / server backoff off each delta (sse → `id` / `retry`) so a
                 // later drop resumes from here. Unchanged when the surface isn't resumable (no hook).
@@ -1606,15 +1595,14 @@ async function* runStreaming(
                         if (finding.level === 'error') fatal = true;
                     }
                     if (fatal) {
-                        yield {
+                        failure = {
                             type: 'error',
                             name,
                             message: 'contract violation (drift)',
                             status: res.status,
-                            attempts: attempt,
+                            attempts: state.attempts,
                             at: now(),
                         };
-                        yield doneEvt(false, t0, attempt);
                         return 'fail';
                     }
                 }
@@ -1639,71 +1627,83 @@ async function* runStreaming(
                 yield { type: 'delta', chunk, at: now() };
             }
         } catch (e) {
-            lastError = e; // the body threw mid-stream — a reconnectable drop; keep the live error
-            return 'error';
+            failure = errEvt(e, name, state.attempts); // the body threw mid-stream
+            return 'drop';
         }
         // The body ran out. A clean close is the stream saying it is DONE, not a failure to paper
         // over: the loop finalizes with what we collected rather than asking for it again (#640).
         return 'closed';
     }
 
-    // The reconnect loop. The first open is mandatory; each subsequent open is gated on a genuine
-    // DROP (`'error'`) that this stream can pick up from, AND remaining attempts. On such a drop we
-    // emit a `reconnect` progress event (reusing the `progress` spine — Decision: no new
-    // StitchEvent type), wait the backoff (the server `retry:` seen this run, else
-    // `reconnect.backoff`, else the `retry` policy), then loop — `openAndDecode` reapplies auth +
-    // injects the resume token on the reopened request.
-    for (;;) {
-        const ended = yield* openAndDecode();
-        if (ended === 'fail') return; // terminal failure already emitted error + done
-        // Reopening is only ever safe when the reopened body cannot re-deliver what the consumer
-        // already holds: either this stream carried a resume point (replayed as sse's
-        // `Last-Event-ID`, so the server continues from there), or nothing has been delivered yet
-        // — a connect-phase or first-frame failure, where there is nothing to duplicate. Without
-        // this an id-less body replayed itself in full on every reopen (issue #640).
-        const recoverable = lastToken !== undefined || chunks.length === 0;
-        // Reconnect only a recoverable drop, while attempts remain. `'closed'` is NOT a drop: the
-        // body ran out, which is the stream FINISHING — reopening it re-requests a body that
-        // already arrived in full (issue #640). Otherwise behave exactly as the reconnect-off path
-        // does — a clean close finalizes with what we collected, a mid-stream error surfaces as
-        // error + done. An aborted run is disqualified outright, even when it is otherwise
-        // `recoverable` with attempts left: the abort guard above turns it into an `'error'` drop,
-        // and without this check that drop looks reconnectable — reopening a stream the caller just
-        // cancelled.
-        if (
-            baseReq.signal?.aborted ||
-            !canResume ||
-            ended === 'closed' ||
-            !recoverable ||
-            attempt > policy.maxAttempts
-        ) {
-            if (ended === 'error') {
-                // Surface the REAL drop error (its message/status/`.response`), matching today's
-                // mid-stream-error behaviour, rather than a synthetic placeholder.
-                yield errEvt(lastError, name, attempt);
-                yield doneEvt(false, t0, attempt);
-                return;
-            }
-            break; // exhausted reconnects after a clean close → finalize with what we collected
-        }
+    // The caller's signal, relayed through one that lives as long as this run: a live body must stay
+    // abortable after its open, and nothing may stay behind on the caller's own signal afterwards.
+    const caller = baseReq.signal;
+    const relay = new AbortController();
+    const onAbort = (): void => {
+        relay.abort(caller?.reason);
+    };
+    if (caller?.aborted) onAbort();
+    caller?.addEventListener('abort', onAbort, { once: true });
+    baseReq.signal = relay.signal;
 
-        // Backoff: a server-sent `retry:` (seen on any connection this run) wins; else the explicit
-        // `reconnect.delay`; else the stitch's `retry` backoff math. `attempt` is now the count
-        // of opens DONE, so `attempt + 1` is the upcoming reconnect for the expo curve.
-        const backoff =
-            lastRetryMs ?? policy.delay ?? backoffDelay(attempt + 1, cfg.retry);
-        yield {
-            type: 'progress',
-            phase: 'reconnect',
-            attempt,
-            waited: backoff,
-            at: now(),
-        };
-        await sleepWithin(backoff, budget, baseReq.signal, rt.clock);
+    // The reconnect loop. The first open is mandatory; each subsequent open is gated on a genuine
+    // DROP that this stream can pick up from, AND remaining reconnects. On such a drop we emit a
+    // `reconnect` progress event (reusing the `progress` spine — Decision: no new StitchEvent type),
+    // wait the backoff, then loop.
+    try {
+        for (;;) {
+            const ended = yield* openAndDecode();
+            // The body ran out, which is the stream FINISHING, not a drop to paper over: reopening
+            // it would re-request a body that already arrived in full (issue #640).
+            if (ended === 'closed') break;
+            // Reopening is only ever safe when the reopened body cannot re-deliver what the consumer
+            // already holds: either this stream carried a resume point (replayed as sse's
+            // `Last-Event-ID`, so the server continues from there), or nothing has been delivered yet
+            // — a connect-phase or first-frame failure, where there is nothing to duplicate. Without
+            // this an id-less body replayed itself in full on every reopen (issue #640). An aborted
+            // run is disqualified outright: the abort guard above surfaces as a drop too, and must
+            // not reopen a stream the caller just cancelled.
+            if (
+                ended === 'drop' &&
+                !relay.signal.aborted &&
+                canResume &&
+                (lastToken !== undefined || !chunks.length) &&
+                reconnects < policy.maxAttempts
+            ) {
+                reconnects++;
+                // A server-sent `retry:` (seen on any connection this run) wins; else the explicit
+                // `reconnect.delay`; else the stitch's `retry` backoff math.
+                const backoff =
+                    lastRetryMs ??
+                    policy.delay ??
+                    backoffDelay(reconnects + 1, cfg.retry);
+                yield {
+                    type: 'progress',
+                    phase: 'reconnect',
+                    attempt: state.attempts,
+                    waited: backoff,
+                    at: now(),
+                };
+                // `timeout.total` bounds getting a stream open, so every reopen starts a new one,
+                // counting this wait. An abort or an expiry during it ends the run.
+                budget = totalBudget(cfg, now());
+                try {
+                    await sleepWithin(backoff, budget, relay.signal, rt.clock);
+                    continue;
+                } catch (e) {
+                    failure = errEvt(e, name, state.attempts);
+                }
+            }
+            if (failure) yield failure;
+            yield doneEvt(false, t0, state.attempts);
+            return;
+        }
+    } finally {
+        caller?.removeEventListener('abort', onAbort);
     }
 
-    yield resultEvt(chunks, lastStatus, attempt);
-    yield doneEvt(true, t0, attempt);
+    yield resultEvt(chunks, lastStatus, state.attempts);
+    yield doneEvt(true, t0, state.attempts);
 }
 
 // Resolve the resumable-SSE reconnect policy from config (issue #71) — the ONE place the engine

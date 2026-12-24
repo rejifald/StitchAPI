@@ -13,6 +13,13 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`stitchapi/trace`: a custom `TraceSink` can log an event without logging a secret.**
+  ([#728](https://github.com/rejifald/StitchAPI/issues/728)) `traceView(event, ctx)` returns
+  `{ type, level, name, message, fields }` with metadata only (no payload, no URL userinfo, query
+  or fragment), or `null` for `delta` and `info`. The subpath also exports `redactEventForTransport` and
+  `scrubUrl` for a sink that wants the full event. `@stitchapi/pino`, `@stitchapi/nest`,
+  `@stitchapi/fastify` and `@stitchapi/sentry` are built on it, so they need
+  the `stitchapi` release that adds it. `pino` and `sentry` now require `^1.0.0-rc.9` or later.
 - **`stitchapi/http-error`: the reply an HTTP server gives for a failed stitch.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
   `failureReply(err, options)` returns `{ status, headers, body }`, or `undefined` for an error that
   is not a stitch failure. `genericReply(status)` builds the same shape for a server's own refusals,
@@ -48,6 +55,26 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   cached. Without it, nothing changes.
 
 ### Changed
+
+- **BREAKING (pre-GA): opening an `sse` or `stream` follows the same rules as a buffered request.**
+  Streams had their own copy of the send path, and several options typechecked on them and did
+  nothing. Both now go through one module ([ADR 0026](docs/adr/0026-one-physical-request-on-every-surface.md)):
+    - `timeout.each` and `timeout.total` bound opening the stream. They never bound the live body;
+      only the caller's `signal` ends that. Each `sse.reconnect` reopen gets a fresh `total`.
+    - `retry` covers the first open, for a failed connection and for a status in `retry.on`. A
+      reopen is never retried. If retries run out on a failed connection, `sse.reconnect` still
+      gets its own attempts.
+    - `circuit` counts opens and blocks new streams and reopens while it is open.
+    - A `401` refreshes the token and resends, once per open. Auth `info` events appear on the
+      stream, and a `cookieSession` login is traced as a child of the stream's run.
+    - `throttle.delegate` leaves the internal throttle inert, as documented.
+    - An abort or an expired `timeout.total` while waiting to reconnect ends in `error` and `done`
+      instead of throwing out of `.stream()`.
+    - `hooks.onResponse` sees the parsed body of a refused stream, and `hooks.onError` fires for
+      transport failures only, no longer for an auth strategy or hook that threw.
+
+    To migrate, check streaming stitches (and seams they inherit from) that declare `retry`, `timeout`
+    or `circuit`: the options now take effect.
 
 - **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
   `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
@@ -290,6 +317,10 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Security
 
+- **The logger and error-monitoring sinks strip more from a logged URL.** `loggerSink` now drops
+  the whole query and the fragment from a `start` event's URL. `traceView`, and so the Pino,
+  NestJS, Fastify and Sentry sinks, drop the fragment as well as the query, and drop userinfo from
+  protocol-relative and unparseable URLs too.
 - **The `@stitchapi/fastify` and `@stitchapi/nest` logger sinks no longer log URL userinfo.**
   `fastifyLoggerSink` and `nestLoggerSink` stripped only the query string from a `start` event's
   URL, so HTTP Basic credentials in a `baseUrl` (`https://user:pass@host`) reached the logs. Both

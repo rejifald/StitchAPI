@@ -93,14 +93,13 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   stream surfaces its error with `ABC` kept rather than replaying. The docs now state both
   requirements ([surfaces.mdx:106-120](../../../../apps/docs/content/docs/reference/surfaces.mdx)):
   a reopen needs a genuine drop AND a resume point.
-- **C2 refutes the capture in the safer direction, and the refutation matters more than the
-  prediction.** The capture expects `retry` to duplicate deltas. It cannot, because `retry` does not
-  run on a streaming stitch at all — `runStreaming` (engine.ts:1248) is a different function from
-  the buffered `attemptLoop` and has no attempt loop in it. The control is exact: an identical
-  four-attempt `retry` block against the same always-503 fake makes **4** requests on a buffered
-  stitch and **1** on an `sse` one, with `error.attempts: 1`. `retry` is not fully ignored, though —
-  `retry.backoff` supplies the reconnect CURVE (`fixed 5s` → measured gaps `5000,5000,5000`) while
-  `retry.attempts` is inert there. Two knobs that read as one cap, capping different things.
+- **C2 refutes the capture in the safer direction.** The capture expects `retry` to duplicate deltas.
+  It cannot: `retry` covers a stream's open and stops there
+  ([ADR 0026](../../../adr/0026-one-physical-request-on-every-surface.md)). An identical four-attempt
+  `retry` block against the same always-503 fake makes **4** requests on a buffered stitch and on an
+  `sse` one. When this was first measured the `sse` stitch made **1**, because the streaming path had
+  its own copy of the send with no retry in it. `retry.backoff` also supplies the reconnect CURVE
+  (`fixed 5s` → measured gaps `5000,5000,5000`), while `retry.attempts` does not cap reconnects.
 - **C5 kills the seam that ought to have been the answer.** `Surface.interpret` exists precisely to
   say "this 200 is really a failure", and on a streaming surface it runs **0 times** — measured with
   a counter, not read off the source. `runStreaming` only ever calls `classifyStatus(res.status,
@@ -127,10 +126,9 @@ cfg)` (engine.ts:1371), which is deliberately status-only because there is no bu
   _finishing_ — so measured now against the same healing server: **1 open, zero deltas,
   `ok: true`**; the server healed and was never asked again. Against a permanently-503 server:
   **`ok: true`, `data: []`** — a refusal resolving as a successful empty stream, still. Nothing
-  warns. The remaining connect gap is narrower but real: `reconnect` does retry a THROWN connect
-  (measured: 4 attempts on `ECONNREFUSED`), but an HTTP-status refusal is terminal for `retry` and
-  `reconnect` both, so `Surface.execute` is still the only home for "retry the 503 until it
-  heals".
+  warns. The connect gap itself is closed: `retry` now absorbs an HTTP-status refusal (measured: 3
+  opens against a server that heals on the third, `ABCDE` once), and `reconnect` alone retries a
+  THROWN connect (measured: 4 attempts on `ECONNREFUSED`).
 - **C9's comparison is honest in both directions.** 62 executable lines of user code against 83
   hand-rolled, and the hand-rolled side's SSE parser is counted because a hand-rolled client really
   does need one. The results are byte-identical on all six shapes and the open counts match, so the

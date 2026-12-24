@@ -125,7 +125,7 @@ export class FakeStreamProvider {
 
     adapter(): Adapter {
         return (req: AdapterRequest): Promise<AdapterResult> => {
-            const lastEventId = req.headers['Last-Event-ID'];
+            const lastEventId = req.headers['last-event-id'];
             const openNo = this.opens.length + 1;
 
             if (this.connect && openNo <= this.connect.healAfter) {

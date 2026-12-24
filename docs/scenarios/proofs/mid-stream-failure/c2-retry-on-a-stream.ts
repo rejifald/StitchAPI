@@ -2,11 +2,9 @@
 // N deltas have already been yielded to the consumer: are those N deltas RE-EMITTED?
 //
 // This is the "fragment already held by a downstream accumulator" hazard the research capture calls
-// the sharp one. The capture predicts duplication. It is WRONG, and the reason it is wrong is a
-// bigger finding than the prediction would have been: `retry` does not run on a streaming stitch AT
-// ALL. Not once, for any status, for any `on`. The streaming path (`engine.ts:1248` `runStreaming`)
-// is a different function from the buffered `attemptLoop` and has no retry loop in it — its only
-// loop is the reconnect loop (C3/C4), which is off by default.
+// the sharp one. The capture predicts duplication. It is WRONG: `retry` covers a stream's OPEN and
+// nothing after it (ADR 0026), so once a delta has been delivered no retry can run. When this audit
+// was first measured `retry` did not run on a streaming stitch at all; (b) now pins that it does.
 //
 //   pnpm exec tsx docs/scenarios/proofs/mid-stream-failure/c2-retry-on-a-stream.ts
 import { stitch } from '../../../../packages/core/src/index';
@@ -61,10 +59,9 @@ async function main(): Promise<void> {
         );
     }
 
-    // ── (b) the control — `retry` is not merely "not triggered", it is INERT on a stream ──────
+    // ── (b) the control — on the OPEN, `retry` works as it does on a buffered call ────────────
     // Same status, same `retry`, two surfaces. A 503 is in the default `retry.on`
-    // (`[429, 502, 503, 504]` — engine.ts:612), so the buffered stitch retries it 4 times. The
-    // streaming stitch opens ONCE and gives up.
+    // (`[429, 502, 503, 504]`), so both make 4 requests. Nothing was delivered, so nothing can repeat.
     {
         const mk503 = (): { adapter: Adapter; count: () => number } => {
             let n = 0;
@@ -109,13 +106,13 @@ async function main(): Promise<void> {
         check(
             '(b) STREAMING stitch, retry.attempts 4 → requests',
             b.count(),
-            1,
+            4,
         );
         check('(b) streaming ok', rb.ok, false);
-        check('(b) streaming error.attempts', rb.error?.attempts, 1);
+        check('(b) streaming error.attempts', rb.error?.attempts, 4);
         note(
             '(b) → same config, same status, same engine',
-            '`retry` is read for the reconnect BACKOFF and nothing else on a streaming surface',
+            '`retry` covers the open on both surfaces, and never a body that has started arriving',
         );
     }
 
@@ -189,7 +186,7 @@ async function main(): Promise<void> {
 
     finish(
         'C2',
-        'NO — and the capture is refuted twice over. The measured delta sequence under `retry: { attempts: 3 }` with a drop after 3 of 5 tokens is `ABC`, ONE time: no fragment is replayed into a downstream accumulator. The reason is that `retry` does not run on a streaming stitch AT ALL — the control pins it: the same `retry: { attempts: 4 }` against the same always-503 fake makes 4 requests on a buffered stitch and 1 on an `sse` one, and `error.attempts` is 1. `runStreaming` (engine.ts:1248) has no attempt loop; the only loop is the reconnect loop. `retry` is not ignored, though — `retry.backoff` supplies the reconnect CURVE (`fixed 5s` → measured gaps 5000,5000,5000) while `retry.attempts` is inert there, so the two knobs that look like one cap different things. And the default reconnect backoff is `expo-jitter` off base 100: measured first wait under 100ms. The duplication hazard `sse.reconnect` used to cause was fixed by #647 (C4 pins it) — `retry` never caused it, and on this tree no built-in does',
+        'NO — the capture is refuted. The measured delta sequence under `retry: { attempts: 3 }` with a drop after 3 of 5 tokens is `ABC`, ONE time: no fragment is replayed into a downstream accumulator, because `retry` stops at the open (ADR 0026). On the open itself it works as on a buffered call: the same `retry: { attempts: 4 }` against the same always-503 fake makes 4 requests on both, with `error.attempts` 4. (When first measured it made 1 on the `sse` stitch.) `retry.backoff` also supplies the reconnect CURVE (`fixed 5s` → measured gaps 5000,5000,5000) while `retry.attempts` does not cap reconnects, so the two knobs that look like one cap different things. The default reconnect backoff is `expo-jitter` off base 100: measured first wait under 100ms. The duplication hazard `sse.reconnect` used to cause was fixed by #647 (C4 pins it) — `retry` never caused it, and on this tree no built-in does',
     );
 }
 
