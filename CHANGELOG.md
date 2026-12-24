@@ -113,6 +113,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **`cache.keyOf(input)` returns the key a run stores under when the stitch has an `input`
+  schema.** It keyed the input as passed, while a run and `invalidate(input)` key the parsed value,
+  so a schema that strips, coerces or transforms made it name an entry that did not exist. Input the
+  schema rejects now gives `undefined`. A custom `cache.keyOf` function receives the parsed input
+  here too.
+
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
   stitch's `__config` always carries its surface id: `'http'` for a plain stitch. The type is now
