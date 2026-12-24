@@ -13,7 +13,7 @@
 // The engine surfaces the transport failure's top-level MESSAGE on the error event ("fetch failed"),
 // and the rebuilt `StitchError` keeps that message — but it now ALSO carries the live transport error
 // through the non-enumerable ERROR_SOURCE channel as `StitchError.cause` (engine.ts `errEvt` +
-// stitch.ts `rebuildError`), so a caller (both the throwing AND the `.safe()` path) can reach
+// handle.ts `rebuildError`), so a caller (both the throwing AND the `.safe()` path) can reach
 // `err.cause` and its nested `UND_ERR_SOCKET` code to tell a socket reset from a generic "fetch
 // failed". (The cause is non-enumerable, so it never leaks into a trace sink — only the enumerable
 // status/message do.) This spec asserts both: the surfaced message IS undici's transport text, AND the

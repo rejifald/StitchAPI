@@ -13,7 +13,7 @@
 //   (c) `Promise.allSettled` over throwing calls is the same outcome with more ceremony.
 //   (d) The error is well-furnished: `status: 404`, `attempts: 1`, `body` carrying the vendor's
 //       `{ error, id }`, and `url` naming the exact resource.
-//   (e) …but `url` is COPIED OFF THE ADAPTER RESPONSE (stitch.ts `rebuildError`), so a transport
+//   (e) …but `url` is COPIED OFF THE ADAPTER RESPONSE (handle.ts `rebuildError`), so a transport
 //       that does not echo it leaves `error.url` undefined and the error self-identifies only if
 //       the vendor's BODY happens to name the id.
 //   (f) `all()`'s auto-cancel bought nothing: the losers had already left. 100 requests, 0 rows.

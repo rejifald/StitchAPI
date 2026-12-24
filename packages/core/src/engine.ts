@@ -335,20 +335,20 @@ const hostKey = (req: AdapterRequest, cfg: ResolvedStitchConfig): string => {
 // from. Used ONLY for a RateLimitError so the awaited path can re-throw the REAL instance — keeping
 // its `response` and class identity — rather than a flattened StitchError. Non-enumerable means it
 // never reaches a trace sink (which serialises via Object.entries / JSON.stringify, both of which
-// skip it), so the full `response` can't leak into a JSONL/console log. See `drain` in stitch.ts.
+// skip it), so the full `response` can't leak into a JSONL/console log. See `rebuildError` in handle.ts.
 export const ERROR_SOURCE = Symbol('stitch.errorSource');
 
 // The single writer of that channel: pin the live error behind an event so the awaited / `.safe()`
 // path can recover it. `defineProperty` defaults to non-configurable, so a second pin on the same
 // event throws — routing every producer through one helper is what makes "written once" structural,
 // rather than an accident of mutually-exclusive branches at the call sites.
-const pinSource = <E extends object>(evt: E, err: unknown): E => {
+export const pinSource = <E extends object>(evt: E, err: unknown): E => {
     Object.defineProperty(evt, ERROR_SOURCE, { value: err, enumerable: false });
     return evt;
 };
 
 // Must the live error ride that channel to the caller, or can the awaited path rebuild it from the
-// event alone? One question, asked once — the mirror of `rebuildError`'s `isOurs` in stitch.ts,
+// event alone? One question, asked once — the mirror of `rebuildError` in handle.ts,
 // which decides what to do with whatever arrives. Three kinds ride:
 //   • an error carrying `.response` (issue #155) — the full error response (body + url) for
 //     `StitchError.body`/`.url`. Tested FIRST and untyped, because a BYO adapter may throw a
@@ -1146,13 +1146,12 @@ async function* attemptWithCircuit(
     }
 }
 
-// Fold the paginator's next-page partial onto the base input. Kept in lock-step with the `.with()`
-// merge in stitch.ts: `variables` is a first-class StitchInput field (GraphQL's primary input, the
-// slot a cursor rides in `next: () => ({ variables: { after } })`), so it must merge like the rest —
-// dropping it stranded paginated GraphQL on page 1. `signal`/`onProgress` carry too so an aborted
-// paginated call still cancels mid-pagination. Omit a key entirely when neither side sets it
-// (exactOptionalPropertyTypes forbids `variables: undefined`).
-function mergeInput(a: StitchInput, b: StitchInput): StitchInput {
+// Fold one partial call input over another, `b` winning. The one merge rule: `.with()` (handle.ts)
+// and the paginator's next-page partial both use it, so every StitchInput field has to be here.
+// `variables` is GraphQL's primary input and the slot a cursor rides in; `signal`/`onProgress` carry
+// so an aborted paginated call still cancels, and a call's own signal beats a bound one. Those three
+// keys are omitted when neither side sets them (exactOptionalPropertyTypes forbids `undefined`).
+export function mergeInput(a: StitchInput, b: StitchInput): StitchInput {
     const merged: StitchInput = {
         params: { ...(a.params ?? {}), ...(b.params ?? {}) },
         query: { ...(a.query ?? {}), ...(b.query ?? {}) },

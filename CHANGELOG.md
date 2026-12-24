@@ -67,6 +67,24 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     To migrate, code that catches its own error class from a `transform` or a `paginate` callback
     reads it from `error.cause`.
 
+- **BREAKING (pre-GA): `stubStitch` and `failStitch` behave like the stitch they stand in for.** A
+  stub is now the same handle a real stitch is, built over canned events, so the two can no longer
+  drift apart:
+    - `.with()` merges `params`, `query`, `headers` and `variables` field by field. A bound `query`
+      used to disappear when the call passed one of its own.
+    - A call through a bound stub is recorded on the original stub, with its merged input. It used to
+      be recorded only on the bound copy, which no longer carries a spy.
+    - `.inspect()` and `.report()` work, and a stub can be a member of `linked`, `all`, `any` and
+      `race`. All of these used to throw a `TypeError`.
+    - Awaiting a result and also calling `.safe()` on it runs the implementation once, not twice.
+    - An implementation that throws something other than a `StitchError` rejects with a `StitchError`
+      whose `cause` is the original, as a real stitch does. A `StitchError` arrives as the same
+      instance everywhere.
+
+    To migrate a test: read bound calls off the original stub, expect the merged input of a bound call
+    to carry all of `params`, `query`, `headers` and `body` (empty when unset), and read your own error
+    class from `error.cause`.
+
 - **`@stitchapi/fingerprint-effect` requires `effect` 4.** Its peer range is now ^4.0.0 and the walker reads Effect 4's AST; Effect 3 schemas are no longer fingerprinted. Migrate by upgrading to effect 4 and wrapping schemas with `Schema.toStandardSchemaV1`. Existing tokens are unchanged.
 - **The bindings' barrels are trimmed to the types their own signatures name, and no barrel
   uses `export *` any more — a pre-GA break.** ([#881](https://github.com/rejifald/StitchAPI/issues/881))
@@ -151,6 +169,10 @@ increase-if-necessary`, so it leaves a range that already admits the new release
       `JSON.stringify`; a circular input throws a `TypeError` naming the path of the cycle.
 
 ### Fixed
+
+- **An error from another copy of `stitchapi` is passed on unchanged.** A `StitchError` from a second
+  copy of the package that reached a stitch from outside (thrown by its `transform`, say) was wrapped
+  in a new one. It is now recognised by `isStitchError`, as everywhere else.
 
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a

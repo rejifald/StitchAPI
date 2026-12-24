@@ -147,7 +147,16 @@ async function main(): Promise<void> {
         check('isStitch() accepts it', isStitch(stub), true);
         checkSeq(
             'the callable surface',
-            ['safe', 'unwrap', 'stream', 'with', 'cache', 'invalidate'].map(
+            [
+                'safe',
+                'unwrap',
+                'stream',
+                'inspect',
+                'report',
+                'with',
+                'cache',
+                'invalidate',
+            ].map(
                 (k) =>
                     `${k}=${typeof (stub as unknown as Record<string, unknown>)[k]}`,
             ),
@@ -155,6 +164,8 @@ async function main(): Promise<void> {
                 'safe=function',
                 'unwrap=function',
                 'stream=function',
+                'inspect=function',
+                'report=function',
                 'with=function',
                 'cache=object',
                 'invalidate=function',
@@ -228,9 +239,9 @@ async function main(): Promise<void> {
             r.ok && r.data.id,
             'pinned',
         );
-        check('the PARENT stub recorded the call', stub.callCount(), 0);
+        check('the ORIGINAL stub recorded the call', stub.callCount(), 1);
         note(
-            "(f) → `.with()` on a stub returns a NEW stub with its own spy (test-stub.ts:198-202 re-`assemble`s), so the parent's `callCount()` stays 0. A test that binds and then asserts on the original spy sees nothing",
+            "(f) → a call through a bound stub is recorded on the original stub, with its merged input. At audit time `.with()` returned a NEW stub with its own spy, so the parent's `callCount()` stayed 0",
             '',
         );
     }
@@ -242,7 +253,7 @@ async function main(): Promise<void> {
     // does. At audit time it did not — `resolve()` evaluated `impl(input)` as an ARGUMENT to
     // `Promise.resolve`, so a synchronous throw escaped before there was a chain to catch it, and
     // `.safe()` THREW. This audit filed that as #650; since #664 `resolve()` is an `async`
-    // function (test-stub.ts:59-70), which turns the sync throw into a rejection — a sync throw
+    // function (now the event source in test-stub.ts), which turns the sync throw into a rejection — a sync throw
     // and an async rejection are indistinguishable to every caller.
     {
         const syncThrow = stubStitch<Invoice>(() => {
@@ -315,7 +326,7 @@ async function main(): Promise<void> {
 
     finish(
         'C5',
-        'THE ASYMMETRY IS REAL AND IT IS THE WHOLE INPUT CONTRACT. Structurally the stub is faithful: `isStitch()` accepts it, `safe`/`unwrap`/`stream`/`with`/`invalidate` are functions and `cache` is an object, `.stream()` yields `start,result,done`, and `failStitch({status:503,message:"vendor down"})` yields `start,error,done` with the message and status intact. But it runs NONE of the `input` schemas. Measured on one line of calling code with the argument `42` where the schema says `z.string()`: the real stitch returns an error and the transport count stays at 1 (no request left the process); the stub RESOLVES to `inv_1:4200` and records `{"params":{"id":42}}`. There is no way to hand a stub the contract either — `StubStitchOptions` is `{name,status,config,events}` (test-stub.ts:33-43) and `config` is `Partial<RedactedStitchConfig>`, the redacted read-out shape, which carries no schema. The workaround is to validate inside the `impl` function yourself (3 lines, and it does work), which is exactly the kind of thing nobody remembers. Two smaller divergences: a real run emits a `progress` event the stub omits, so the two spines are not interchangeable; and `.with()` returns a NEW stub with a fresh spy, so the parent\'s `callCount()` reads 0 after a bound call. And the bug this audit found in passing is FIXED: `.safe()` on a stub whose impl throws SYNCHRONOUSLY used to throw (filed as #650); since #664 `resolve()` is an `async` function (test-stub.ts:59-70), so the throw becomes a rejection — measured `returned ok=false` for the sync and async arms alike, matching the real stitch with a synchronously-throwing adapter (ok=false / "transport boom"). `.stream()` on the same stub was always fine (`start,error,done`)',
+        'THE ASYMMETRY IS REAL AND IT IS THE WHOLE INPUT CONTRACT. Structurally the stub is faithful: `isStitch()` accepts it, `safe`/`unwrap`/`stream`/`inspect`/`report`/`with`/`invalidate` are functions and `cache` is an object, `.stream()` yields `start,result,done`, and `failStitch({status:503,message:"vendor down"})` yields `start,error,done` with the message and status intact. But it runs NONE of the `input` schemas. Measured on one line of calling code with the argument `42` where the schema says `z.string()`: the real stitch returns an error and the transport count stays at 1 (no request left the process); the stub RESOLVES to `inv_1:4200` and records `{"params":{"id":42}}`. There is no way to hand a stub the contract either — `StubStitchOptions` is `{name,status,config,events}` (test-stub.ts:33-43) and `config` is `Partial<RedactedStitchConfig>`, the redacted read-out shape, which carries no schema. The workaround is to validate inside the `impl` function yourself (3 lines, and it does work), which is exactly the kind of thing nobody remembers. One smaller divergence: a real run emits a `progress` event the stub omits, so the two spines are not interchangeable. (A second, `.with()` returning a NEW stub whose calls the parent never saw, is fixed: both are now one handle, and bound calls land on the original spy.) And the bug this audit found in passing is FIXED: `.safe()` on a stub whose impl throws SYNCHRONOUSLY used to throw (filed as #650); since #664 the impl runs inside an async function, so the throw becomes a rejection — measured `returned ok=false` for the sync and async arms alike, matching the real stitch with a synchronously-throwing adapter (ok=false / "transport boom"). `.stream()` on the same stub was always fine (`start,error,done`)',
     );
 }
 

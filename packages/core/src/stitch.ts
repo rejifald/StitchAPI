@@ -11,9 +11,6 @@ import type {
     ShorthandPair,
 } from './config-anatomy';
 import {
-    ERROR_SOURCE,
-    RAW_BODY,
-    type RunFlags,
     type Runtime,
     cacheInvalidateBulk,
     cacheInvalidateExact,
@@ -24,6 +21,7 @@ import {
     makeRuntime,
     nameOf,
 } from './engine';
+import { makeHandle } from './handle';
 import type { InferOutput, InputOf, ResolveOutput } from './infer';
 import { processWide } from './process-wide';
 import { createThrottle } from './resilience';
@@ -33,9 +31,7 @@ import { consoleSink, createTrace, exportsFromEnv, multiplex } from './trace';
 import {
     type AtLeastOne,
     type CacheOptions,
-    type CacheOutcome,
     type Clock,
-    type DriftFinding,
     type DriftOptions,
     type DriftSpec,
     type FlagPathInOutput,
@@ -44,8 +40,6 @@ import {
     type Hooks,
     type IdempotencyOptions,
     type InputSchemas,
-    type InspectOptions,
-    type Inspection,
     type MultipartOnlyOnMultipartBody,
     type NoUnknownConfigKeys,
     type NoUnknownNestedKeys,
@@ -56,14 +50,9 @@ import {
     type ResolvedStitchConfig,
     type RetryOptions,
     type RunContext,
-    type RunReport,
-    type SafeResult,
     type Stitch,
     type StitchConfig,
-    StitchError,
     type StitchEvent,
-    type StitchInput,
-    type StitchResult,
     type StitchStore,
     type StreamOptions,
     type TraceContext,
@@ -79,7 +68,6 @@ import {
     newRunContext,
     readEnv,
     redactKeys,
-    redactSecretsDeep,
     scrubUrl,
     systemClock,
 } from './util';
@@ -607,319 +595,7 @@ export function resolveTrace(trace: StitchConfig['trace']): TraceSink {
     return getTrace();
 }
 
-// ---- the streaming spine + await sugar ------------------------------------
-// Drain the event stream to its terminal: the `result` value, or the `error` event rebuilt as a
-// typed StitchError (status + attempts preserved). Shared by the throwing and safe consumers.
-//
-// The non-enumerable ERROR_SOURCE key (engine.ts) pins the live error behind the event without
-// leaking its payload into a trace sink. Two kinds ride it:
-//   • an error that is already a StitchError — including a delegate-backoff RateLimitError, which
-//     subclasses it (issue #145): re-surface THAT instance unchanged, so the caller keeps the real
-//     class identity plus `retryAfter`/`response`.
-//   • a foreign error carrying `.response` (issue #155): flatten into a StitchError, lifting the
-//     response `body`/`url` onto the error so a result-shaped caller can read the API's error
-//     payload (`{ error: "…" }`) it would otherwise never see.
-async function drain<T>(
-    gen: AsyncGenerator<StitchEvent<T>, void>,
-): Promise<{ value: T } | { error: Error }> {
-    let value: T | undefined;
-    let error: Error | undefined;
-    for await (const ev of gen) {
-        if (ev.type === 'result') value = ev.data;
-        else if (ev.type === 'error') error = rebuildError(ev);
-    }
-    return error ? { error } : { value: value as T };
-}
-
-// Rebuild the terminal error from an `error` event, honouring the non-enumerable ERROR_SOURCE channel
-// (engine.ts). Two kinds ride it: an error that is ALREADY a StitchError is re-surfaced UNCHANGED —
-// that covers both a delegate-backoff RateLimitError (a subclass since P10, so the caller keeps its
-// class identity + `retryAfter`/`response`) and a contract-violation StitchError pinned by
-// `.inspect()`'s retain path; a foreign error carrying `.response` is flattened into a StitchError
-// carrying the response `body`/`url`. Absent a source, build a StitchError from the event's
-// `status`/`attempts`. Shared by `drain` and `consumeInspect`. `ev.message` is already URL-scrubbed
-// (`errEvt`), so every StitchError minted here is; the foreign `source` it carries as `cause` is not.
-function rebuildError(ev: Extract<StitchEvent, { type: 'error' }>): Error {
-    const source = (ev as { [ERROR_SOURCE]?: Error })[ERROR_SOURCE];
-    const res =
-        source === undefined
-            ? undefined
-            : (source as { response?: { body?: unknown; url?: string } })
-                  .response;
-    if (res !== undefined && !(source instanceof StitchError)) {
-        return new StitchError(ev.message, {
-            status: ev.status,
-            attempts: ev.attempts,
-            body: res.body,
-            url: res.url,
-            cause: source,
-        });
-    }
-    // A pass-through terminal — a delegate-backoff RateLimitError or a contract-violation StitchError
-    // (`.inspect()` retain path) — is re-surfaced UNCHANGED.
-    if (source instanceof StitchError) return source;
-    // Otherwise a StitchError from the event, carrying any bare transport/internal `source` the engine
-    // pinned (an undici UND_ERR_SOCKET / ECONNRESET, a DNS failure, an AbortError, …) as `cause` — so
-    // callers can read `err.cause` (and its `.code`) to tell a socket reset from a generic "fetch
-    // failed". Absent a source, no cause (unchanged). `cause` is non-enumerable, so it never leaks into
-    // a trace sink.
-    return new StitchError(
-        ev.message,
-        compact({ status: ev.status, attempts: ev.attempts, cause: source }),
-    );
-}
-
-// Build the `Inspection` wrapper (ADR 0016 / ADR 0019): every field enumerable EXCEPT `raw`, which is
-// defined non-enumerable so `JSON.stringify(wrapper)`, `{ ...wrapper }`, and trace walkers all skip
-// the unredacted body — you reach for `wrapper.raw` deliberately. Mirrors the `__rawConfig`
-// discipline. `source` (ADR 0019) rides as a normal enumerable field — it is the interpretant of `raw`.
-function makeInspection<T>(
-    value: T | null,
-    raw: unknown,
-    findings: DriftFinding[],
-    status: number,
-    error: StitchError | null,
-    source: Inspection<T>['source'],
-): Inspection<T> {
-    // `source` (ADR 0019) rides as a normal enumerable field — the interpretant of `raw`.
-    const wrapper = {
-        data: value,
-        findings,
-        status,
-        error,
-        source,
-    } as Inspection<T>;
-    // `enumerable: false` is the whole point; the other descriptor flags default false (the wrapper
-    // is transient — nobody reassigns or reconfigures `raw`).
-    Object.defineProperty(wrapper, 'raw', { value: raw, enumerable: false });
-    return wrapper;
-}
-
-// What one drained run yields the inspect/report assemblers (ADR 0016 / 0019). `source` and `cache`
-// are derived from the spine here so both consumers read the same interpretation. `attempts`,
-// `timing`, and `waited` are collected for `.report()`; `.inspect()` simply ignores them.
-interface Drained<T> {
-    findings: DriftFinding[];
-    value: T | null;
-    raw: unknown;
-    status: number;
-    error: StitchError | null;
-    source: Inspection<T>['source'];
-    attempts: number;
-    elapsed: number;
-    waited: number;
-    /** The `phase:'cache'` event detail seen this run, if any (e.g. 'hit', 'miss', 'bypass: …'). */
-    cacheDetail: string | undefined;
-}
-
-// Drain ONE run off the event spine and gather everything inspect/report need — never throws.
-// `findings` collect from every `drift` event; `value`/`status`/`attempts` from the terminal
-// `result`; on a hard failure `value` stays `null` and `error` is the rebuilt StitchError. `raw`
-// rides the non-enumerable RAW_BODY channel — on the `result` event for a success, on the pinned
-// StitchError (recovered via ERROR_SOURCE) for a contract violation; it stays `null` when not
-// retained (streaming / cache hit). `source` (ADR 0019) is derived from the spine: a `delta` event
-// (the only streaming producer) ⇒ 'stream'; a `phase:'cache'` 'hit…' event ⇒ 'cache'; otherwise
-// 'live' (a real request ran — a miss or the default bypass). `ms`/`waited`/`cacheDetail` back the
-// `.report()` diagnostics.
-async function drainRun<T>(
-    gen: AsyncGenerator<StitchEvent<T>, void>,
-): Promise<Drained<T>> {
-    const findings: DriftFinding[] = [];
-    let value: T | null = null;
-    let raw: unknown = null;
-    let status = 0;
-    let error: StitchError | null = null;
-    let streamed = false;
-    let cacheHit = false;
-    let attempts = 0;
-    let elapsed = 0;
-    let waited = 0;
-    let cacheDetail: string | undefined;
-    const readRaw = (carrier: object): void => {
-        const r = (carrier as { [RAW_BODY]?: unknown })[RAW_BODY];
-        if (r !== undefined) raw = r;
-    };
-    try {
-        for await (const ev of gen) {
-            if (ev.type === 'drift') findings.push(ev.finding);
-            else if (ev.type === 'delta') streamed = true;
-            else if (ev.type === 'progress') {
-                if (typeof ev.waited === 'number') waited += ev.waited;
-                if (ev.phase === 'cache') {
-                    cacheDetail = ev.detail;
-                    if (ev.detail?.startsWith('hit')) cacheHit = true;
-                }
-            } else if (ev.type === 'result') {
-                value = ev.data;
-                status = ev.status;
-                attempts = ev.attempts;
-                readRaw(ev);
-            } else if (ev.type === 'error') {
-                if (ev.status !== undefined) status = ev.status;
-                attempts = ev.attempts;
-                const rebuilt = rebuildError(ev);
-                error = asStitchError(rebuilt);
-                readRaw(rebuilt);
-            } else if (ev.type === 'done') {
-                elapsed = ev.elapsed;
-                if (ev.attempts) attempts = ev.attempts;
-            }
-        }
-    } catch (e) {
-        // A stream that throws mid-drain (not an `error` event) still yields a never-throwing
-        // result — surface the throw as `error`, leaving `value` null.
-        error = asStitchError(e);
-    }
-    // `source` precedence (ADR 0019): a streaming surface wins (it can never buffer a body), then a
-    // cache hit (the cache stores only `{ value, status }`), else a live request ran.
-    const source: Inspection<T>['source'] = streamed
-        ? 'stream'
-        : cacheHit
-          ? 'cache'
-          : 'live';
-    if (error !== null && attempts === 0) attempts = error.attempts;
-    return {
-        findings,
-        value,
-        raw,
-        status,
-        error,
-        source,
-        attempts,
-        elapsed,
-        waited,
-        cacheDetail,
-    };
-}
-
-// P13/P20: the probe opts scalar — `true` ≡ `{ cache: true }` (honour the cache policy);
-// `false`/absent is the default fresh, cache-bypassing probe.
-function inspectOptions(
-    opts: boolean | InspectOptions | undefined,
-): InspectOptions | undefined {
-    if (opts === true) return { cache: true };
-    if (opts === false) return undefined;
-    return opts;
-}
-
-// ADR 0018: opt-in redaction of `raw` — applied AFTER findings are computed so the diff runs on the
-// unredacted body. `raw` is only non-null when a live request ran (streaming / cache hits stay
-// null, so redaction is a no-op on null).
-function redactRaw(raw: unknown, opts: InspectOptions | undefined): unknown {
-    const { redact } = opts ?? {};
-    return redact && raw !== null
-        ? redactSecretsDeep(raw, Array.isArray(redact) ? redact : undefined)
-        : raw;
-}
-
-// `.inspect()` consumer (ADR 0016 / ADR 0018 / ADR 0019): drain ONE run and assemble the
-// `Inspection`, including the derived `source` — never throws.
-async function consumeInspect<T>(
-    gen: AsyncGenerator<StitchEvent<T>, void>,
-    opts?: InspectOptions,
-): Promise<Inspection<T>> {
-    const d = await drainRun<T>(gen);
-    return makeInspection<T>(
-        d.value,
-        redactRaw(d.raw, opts),
-        d.findings,
-        d.status,
-        d.error,
-        d.source,
-    );
-}
-
-// Map the drained `cacheDetail` to a `CacheOutcome` (ADR 0019). A real `phase:'cache'` event maps
-// directly (`hit`/`hit (revalidated)`/`miss`); any runtime-`bypass: …` event also reads as `'bypass'`.
-// With no cache event at all the outcome is decided by whether the stitch has a `cache` block:
-// `'bypass'` when it does (the default `.report()` probe skipped it), else `'disabled'`.
-function cacheOutcome(
-    detail: string | undefined,
-    hasCacheConfig: boolean,
-): CacheOutcome {
-    if (detail === 'hit') return 'hit';
-    if (detail === 'hit (revalidated)') return 'hit (revalidated)';
-    if (detail === 'miss') return 'miss';
-    if (detail?.startsWith('bypass')) return 'bypass';
-    // No cache event this run (default bypass, or a streaming/uncached path).
-    return hasCacheConfig ? 'bypass' : 'disabled';
-}
-
-// `.report()` consumer (ADR 0019): the same drained run as `.inspect()`, assembled into a
-// `RunReport` — the `Inspection` fields plus `attempts`, `timing` (`{ elapsed, waited? }`), the resolved
-// redacted `config`, and the fine-grained `cache` outcome. `config` is the stitch's ALREADY-redacted
-// `__config` (never `__rawConfig`). Never throws. `waited` is omitted entirely when nothing waited
-// (exactOptionalPropertyTypes), so its absence reads as "no backoff/throttle wait".
-async function consumeReport<T>(
-    gen: AsyncGenerator<StitchEvent<T>, void>,
-    config: RedactedStitchConfig,
-    opts?: InspectOptions,
-): Promise<RunReport<T>> {
-    const d = await drainRun<T>(gen);
-    const base = makeInspection<T>(
-        d.value,
-        redactRaw(d.raw, opts),
-        d.findings,
-        d.status,
-        d.error,
-        d.source,
-    );
-    const timing: RunReport<T>['timing'] =
-        d.waited > 0
-            ? { elapsed: d.elapsed, waited: d.waited }
-            : { elapsed: d.elapsed };
-    const report = base as RunReport<T>;
-    report.attempts = d.attempts;
-    report.timing = timing;
-    report.config = config;
-    report.cache = cacheOutcome(d.cacheDetail, config.cache !== undefined);
-    return report;
-}
-
-// Throwing consumer: `await stitch(...)` / `stitch.unwrap(...)`. Rejects with the StitchError.
-async function consume<T>(
-    gen: AsyncGenerator<StitchEvent<T>, void>,
-): Promise<T> {
-    const out = await drain(gen);
-    if ('error' in out) throw out.error;
-    return out.value;
-}
-
-// Coerce any thrown value to a StitchError — a real StitchError passes through unchanged (which
-// since P10 includes a delegate-backoff RateLimitError, so `.safe()` hands back the SAME instance
-// the awaited path throws: `retryAfter`/`response`/`body` intact, no reaching through `.cause`);
-// anything else is wrapped with its message and original `cause`, carrying a numeric `status` off
-// the source onto the wrapper. Shared by the safe consumers.
-function asStitchError(e: unknown): StitchError {
-    if (e instanceof StitchError) return e;
-    const status = (e as { status?: unknown }).status;
-    return new StitchError(
-        scrubUrl(e instanceof Error ? e.message : String(e)),
-        {
-            ...(typeof status === 'number' ? { status } : {}),
-            cause: e,
-        },
-    );
-}
-
-// Safe consumer: `stitch.safe(...)` / `stitch(...).safe()`. Never throws — an `error` event or an
-// unexpected throw both come back as `{ ok: false, data: null, error }`. `SafeResult.error` is
-// always a StitchError by contract; a foreign terminal is coerced via `asStitchError`, preserving
-// the original as `.cause` and its `status`. A RateLimitError needs no coercion (it IS a
-// StitchError), so `.safe()` and `await` surface one and the same error.
-async function consumeSafe<T>(
-    gen: AsyncGenerator<StitchEvent<T>, void>,
-): Promise<SafeResult<T>> {
-    try {
-        const out = await drain(gen);
-        return 'error' in out
-            ? { ok: false, data: null, error: asStitchError(out.error) }
-            : { ok: true, data: out.value, error: null };
-    } catch (e) {
-        return { ok: false, data: null, error: asStitchError(e) };
-    }
-}
-
+// ---- the runtime behind a stitch ------------------------------------------
 function tee<T>(
     gen: AsyncGenerator<StitchEvent<T>, void>,
     trace: TraceSink,
@@ -942,29 +618,6 @@ function tee<T>(
         }
     }
     return wrapped();
-}
-
-function mergeInput(a: StitchInput = {}, b: StitchInput = {}): StitchInput {
-    const merged: StitchInput = {
-        params: { ...(a.params ?? {}), ...(b.params ?? {}) },
-        query: { ...(a.query ?? {}), ...(b.query ?? {}) },
-        headers: { ...(a.headers ?? {}), ...(b.headers ?? {}) },
-        body: b.body !== undefined ? b.body : a.body,
-    };
-    // `variables` is a first-class StitchInput field (GraphQL's primary input). It was dropped
-    // here, so `.with({ variables })` silently lost them; merge it like the rest. Omit the key
-    // entirely when neither side sets it (exactOptionalPropertyTypes forbids `variables:
-    // undefined`).
-    if (a.variables ?? b.variables)
-        merged.variables = { ...(a.variables ?? {}), ...(b.variables ?? {}) };
-    // Per-call execution controls (signal/onProgress, ADR 0005): the call argument wins over a
-    // bound value, so a `.with(...)`-bound download still honours a signal passed at call time.
-    // Omit the key when neither side sets it (exactOptionalPropertyTypes).
-    const signal = b.signal ?? a.signal;
-    if (signal) merged.signal = signal;
-    const onProgress = b.onProgress ?? a.onProgress;
-    if (onProgress) merged.onProgress = onProgress;
-    return merged;
 }
 
 /**
@@ -1122,33 +775,6 @@ export function redactConfig(cfg: ResolvedStitchConfig): RedactedStitchConfig {
     return redacted;
 }
 
-// Stamp the stitch identity: redacted public `__config`, full `__rawConfig`, and the `__stitch` brand.
-function attachMeta(target: object, cfg: ResolvedStitchConfig): void {
-    Object.defineProperty(target, '__config', { value: redactConfig(cfg) });
-    Object.defineProperty(target, '__rawConfig', { value: cfg });
-    Object.defineProperty(target, '__stitch', { value: true });
-}
-
-// Attach the cache surface (ADR 0003 §8). All three lazily reach the cache engine via the
-// runtime, so a cache-free stitch pays nothing and `import { stitch }` stays cache-free.
-// `resolve` folds in any `.with(...)` partial so a bound stitch invalidates the right entry.
-function attachCacheSurface(
-    target: object,
-    rt: Runtime,
-    resolve: (input?: StitchInput) => StitchInput,
-): void {
-    Object.defineProperty(target, 'invalidate', {
-        value: (input?: StitchInput) =>
-            cacheInvalidateExact(rt, resolve(input)),
-    });
-    Object.defineProperty(target, 'cache', {
-        value: {
-            invalidate: () => cacheInvalidateBulk(rt),
-            keyOf: (input?: StitchInput) => cacheKeyOf(rt, resolve(input)),
-        },
-    });
-}
-
 export function makeStitch<T = unknown>(
     config: ComposeInput,
     shared?: SharedRuntime,
@@ -1172,158 +798,33 @@ export function makeStitch<T = unknown>(
     if (shared?.principal !== undefined) rtOpts.principal = shared.principal;
     const rt: Runtime = makeRuntime(cfg, throttle, trace, store, rtOpts);
     const name = nameOf(cfg);
-
-    // One traced run for `input` under a given run identity (ADR 0007). `streamFn` mints a fresh
-    // ROOT run per consumption; composition (`linked`/`all`, stitchapi/pipe) supplies a CHILD run via
-    // `__runWith`, so a step joins the scope's chain (its events tee with parentSpanId set).
-    const streamWith = (
-        input: StitchInput,
-        run: RunContext,
-        flags?: RunFlags,
-    ) => tee<T>(execute(rt, input, run, flags) as never, rt.trace, name, run);
-    const streamFn = (input?: StitchInput) =>
-        streamWith(input ?? {}, newRunContext());
-    // `.inspect()` (ADR 0016 / ADR 0018): one fresh root run with the raw body retained and the
-    // cache bypassed by default (`true` / `{ cache: true }` opts caching back in). Consumed by the
-    // never-throwing `consumeInspect`, which also applies opt-in redaction (ADR 0018).
-    const inspectFn = (
-        input: StitchInput,
-        rawOpts?: boolean | InspectOptions,
-    ) => {
-        const opts = inspectOptions(rawOpts);
-        return consumeInspect<T>(
-            streamWith(input, newRunContext(), {
-                retainRaw: true,
-                bypassCache: !opts?.cache,
-            }),
-            opts,
-        );
-    };
-    // `.report()` (ADR 0019): the same fresh, raw-retaining, cache-bypassing-by-default probe as
-    // `.inspect()`, drained by `consumeReport` into a `RunReport` (the Inspection plus run
-    // diagnostics). The config echo is the stitch's ALREADY-redacted `__config` — never `__rawConfig`.
-    const reportConfig = redactConfig(cfg);
-    const reportFn = (
-        input: StitchInput,
-        rawOpts?: boolean | InspectOptions,
-    ) => {
-        const opts = inspectOptions(rawOpts);
-        return consumeReport<T>(
-            streamWith(input, newRunContext(), {
-                retainRaw: true,
-                bypassCache: !opts?.cache,
-            }),
-            reportConfig,
-            opts,
-        );
-    };
-
-    const result = (input?: StitchInput): StitchResult<T> => {
-        const make = () => streamFn(input);
-        // Consume the stream at most ONCE and share that promise across then/catch/finally —
-        // attaching more than one terminal handler must not re-run the call (the old code called
-        // make() independently per handler, so then+catch ran the stitch twice). `stream()` stays a
-        // separate, un-memoised consumption path (its own generator each time).
-        let consumed: Promise<T> | undefined;
-        const run = () => (consumed ??= consume<T>(make()));
-        return {
-            then: (onF, onR) => run().then(onF, onR),
-            catch: (onR: (e: unknown) => unknown) => run().catch(onR),
-            finally: (onF: (() => void) | null) => run().finally(onF),
-            // `safe()` shares that same single run — converting its resolve/reject into the
-            // SafeResult shape — so it never re-executes the call and never throws.
-            safe: (): Promise<SafeResult<T>> =>
-                run().then(
-                    (data): SafeResult<T> => ({
-                        ok: true,
-                        data,
-                        error: null,
-                    }),
-                    (e: unknown): SafeResult<T> => ({
-                        ok: false,
-                        data: null,
-                        error: asStitchError(e),
-                    }),
-                ),
-            stream: () => make(),
-        } as StitchResult<T>;
-    };
-
-    const stitchFn = result as unknown as Stitch<T> & {
-        __raw: (input?: StitchInput) => Promise<unknown>;
-        __rawTraced: (
-            input: StitchInput | undefined,
-            parent: RunContext,
-        ) => Promise<unknown>;
-        __runWith: (
-            input: StitchInput | undefined,
-            run: RunContext,
-        ) => Promise<unknown>;
-    };
-    stitchFn.stream = streamFn;
-    stitchFn.safe = (input?: StitchInput) => consumeSafe<T>(streamFn(input));
-    stitchFn.unwrap = (input?: StitchInput) => consume<T>(streamFn(input));
-    stitchFn.inspect = (input?: StitchInput, opts?: boolean | InspectOptions) =>
-        inspectFn(input ?? {}, opts);
-    stitchFn.report = (input?: StitchInput, opts?: boolean | InspectOptions) =>
-        reportFn(input ?? {}, opts);
-    stitchFn.with = (partial: StitchInput) => {
-        // bind partial input; the bound stitch reuses the same runtime (cookies/throttle persist)
-        const bound = ((input?: StitchInput) =>
-            result(mergeInput(partial, input))) as unknown as Stitch<T> & {
-            __raw: (input?: StitchInput) => Promise<unknown>;
-            __rawTraced: (
-                input: StitchInput | undefined,
-                parent: RunContext,
-            ) => Promise<unknown>;
-            __runWith: (
-                input: StitchInput | undefined,
-                run: RunContext,
-            ) => Promise<unknown>;
-        };
-        bound.stream = (input?: StitchInput) =>
-            streamFn(mergeInput(partial, input));
-        bound.safe = (input?: StitchInput) =>
-            consumeSafe<T>(streamFn(mergeInput(partial, input)));
-        bound.unwrap = (input?: StitchInput) =>
-            consume<T>(streamFn(mergeInput(partial, input)));
-        bound.inspect = (
-            input?: StitchInput,
-            opts?: boolean | InspectOptions,
-        ) => inspectFn(mergeInput(partial, input), opts);
-        bound.report = (input?: StitchInput, opts?: boolean | InspectOptions) =>
-            reportFn(mergeInput(partial, input), opts);
-        bound.with = (more: StitchInput) =>
-            stitchFn.with(mergeInput(partial, more));
-        bound.__raw = (input?: StitchInput) =>
-            executeRaw(rt, mergeInput(partial, input));
-        bound.__rawTraced = (input, parent) =>
-            executeRawTraced(
-                rt,
-                mergeInput(partial, input),
+    const made = makeHandle<T>({
+        config: redactConfig(cfg),
+        fullConfig: cfg,
+        // One traced run under the given identity (ADR 0007): a fresh root for a call, a CHILD run
+        // for a step of a composition, whose events then tee with `parentSpanId` set.
+        events: (input, run, flags) =>
+            tee<T>(
+                execute(rt, input, run, flags) as never,
                 rt.trace,
-                newRunContext(parent),
-            );
-        bound.__runWith = (input, run) =>
-            consume<T>(streamWith(mergeInput(partial, input), run));
-        attachMeta(bound, cfg);
-        attachCacheSurface(bound, rt, (input) => mergeInput(partial, input));
-        return bound;
-    };
-    stitchFn.__raw = (input?: StitchInput) => executeRaw(rt, input ?? {});
-    // Traced login child-run (ADR 0007): cookieSession reaches this to run its login under the
-    // caller's run. `newRunContext(parent)` inherits the parent's traceId + sets parentSpanId.
-    stitchFn.__rawTraced = (input, parent) =>
-        executeRawTraced(rt, input ?? {}, rt.trace, newRunContext(parent));
-    // Run this stitch under a supplied run identity (ADR 0007) and resolve to its value — `linked`
-    // mints a chain of run contexts and threads each step's here, so a step is a child of the prior.
-    stitchFn.__runWith = (input, run) =>
-        consume<T>(streamWith(input ?? {}, run));
-    attachMeta(stitchFn, cfg);
-    attachCacheSurface(stitchFn, rt, (input) => input ?? {});
+                name,
+                run,
+            ),
+        // The cache surface (ADR 0003 §8) reaches the cache engine lazily via the runtime, so a
+        // cache-free stitch pays nothing and `import { stitch }` stays cache-free.
+        cache: {
+            evict: (input) => cacheInvalidateExact(rt, input),
+            clear: () => cacheInvalidateBulk(rt),
+            keyOf: (input) => cacheKeyOf(rt, input),
+        },
+        raw: (input, parent) =>
+            parent
+                ? executeRawTraced(rt, input, rt.trace, newRunContext(parent))
+                : executeRaw(rt, input),
+    });
     // A seam records the stitches it created (registry/lifecycle); standalone stitches don't register.
-    shared?.register?.(stitchFn);
-    return stitchFn;
+    shared?.register?.(made);
+    return made;
 }
 
 // ---- public API -----------------------------------------------------------

@@ -209,13 +209,14 @@ describe('stubStitch / failStitch — testing code that calls a stitch', () => {
         });
     });
 
-    test('.with shallow-merges bound input slots', async () => {
+    test('.with merges bound input the way a real stitch does', async () => {
         const base = stubStitch((input) => input);
         const bound = base.with({ query: { tenant: 'acme' } });
 
         expect(await bound({ params: { id: 1 } })).toEqual({
             query: { tenant: 'acme' },
             params: { id: 1 },
+            headers: {},
         });
     });
 
