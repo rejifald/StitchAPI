@@ -4,6 +4,10 @@
 # generated content
 .source
 
+# agent instructions that `next dev` (Next 16.5+) writes and rewrites on every
+# run; this repo's own CLAUDE.md is the only committed agent-rules file
+/AGENTS.md
+
 # generated playground Worker bundle (built by `build:sandbox`)
 /public/sandbox/
 

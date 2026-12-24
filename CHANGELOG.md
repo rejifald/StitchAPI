@@ -13,6 +13,13 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`stitchapi/trace`: a custom `TraceSink` can log an event without logging a secret.**
+  ([#728](https://github.com/rejifald/StitchAPI/issues/728)) `traceView(event, ctx)` returns
+  `{ type, level, name, message, fields }` with metadata only (no payload, no URL userinfo, query
+  or fragment), or `null` for `delta` and `info`. The subpath also exports `redactEventForTransport` and
+  `scrubUrl` for a sink that wants the full event. `@stitchapi/pino`, `@stitchapi/nest`,
+  `@stitchapi/fastify` and `@stitchapi/sentry` are built on it, so they need
+  the `stitchapi` release that adds it. `pino` and `sentry` now require `^1.0.0-rc.9` or later.
 - **`stitchapi/http-error`: the reply an HTTP server gives for a failed stitch.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
   `failureReply(err, options)` returns `{ status, headers, body }`, or `undefined` for an error that
   is not a stitch failure. `genericReply(status)` builds the same shape for a server's own refusals,
@@ -244,6 +251,15 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Security
 
+- **The logger and error-monitoring sinks strip more from a logged URL.** `loggerSink` now drops
+  the whole query and the fragment from a `start` event's URL. `traceView`, and so the Pino,
+  NestJS, Fastify and Sentry sinks, drop the fragment as well as the query, and drop userinfo from
+  protocol-relative and unparseable URLs too.
+- **The `@stitchapi/fastify` and `@stitchapi/nest` logger sinks no longer log URL userinfo.**
+  `fastifyLoggerSink` and `nestLoggerSink` stripped only the query string from a `start` event's
+  URL, so HTTP Basic credentials in a `baseUrl` (`https://user:pass@host`) reached the logs. Both
+  now strip the userinfo too, as the Pino and Sentry sinks already did. Rotate a credential that
+  may have been logged.
 - **A secret nested in a query input no longer reaches the query key.**
   ([#880](https://github.com/rejifald/StitchAPI/issues/880)) `stitchKey` and `swrKey` redacted
   header values only, so `query: { access_token }`, `params: { apiKey }` or a `password` inside
