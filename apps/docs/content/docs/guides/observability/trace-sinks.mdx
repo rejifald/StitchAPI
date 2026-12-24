@@ -317,7 +317,7 @@ const search = stitch({
 
 A view is `{ type, level, name, message, fields }`. It holds metadata only: no
 request input, result data, `delta` chunk or drift `sample`, and a URL loses its
-userinfo and its whole query. It is `null` for `delta` and `info`, so those are
+userinfo, its whole query and its fragment. It is `null` for `delta` and `info`, so those are
 never logged. The pino, NestJS, Fastify and Sentry sinks are built on it.
 
 If your sink needs the full event, `stitchapi/trace` also exports

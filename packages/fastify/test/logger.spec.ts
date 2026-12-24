@@ -229,4 +229,16 @@ describe('fastifyLoggerSink — URL userinfo redaction', () => {
             `→ getUser GET https://api.example.com/users/1${suffix}`,
         ]);
     });
+
+    test('drops userinfo and the fragment from a protocol-relative URL', () => {
+        const { logger, calls } = recorder();
+        fastifyLoggerSink(logger).handle(
+            startEvent('//alice:s3cr3t@api.example.com/users/1#token=k3y'),
+            ctx,
+        );
+
+        expect(calls.map((c) => c.message)).toEqual([
+            '→ getUser GET //api.example.com/users/1#…',
+        ]);
+    });
 });

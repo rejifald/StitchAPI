@@ -6,6 +6,7 @@
 import { compact } from './compact';
 import type { LogLevel } from './trace';
 import type { StitchEvent, TraceContext } from './types';
+import { scrubUrl } from './util';
 
 export { redactEventForTransport } from './trace';
 export { scrubUrl } from './util';
@@ -33,8 +34,8 @@ export interface TraceView {
     fields: Record<string, string | number | boolean>;
 }
 
-// Strip the URL userinfo (`user:pass@`) and the whole query: either can carry a credential under
-// any name, so unlike `scrubUrl` no param name is trusted here.
+// Drop the URL userinfo (`user:pass@`), the query and the fragment: any of them can carry a
+// credential under any name, so unlike `scrubUrl` no param name is trusted here.
 function viewUrl(url: string): string {
     try {
         const u = new URL(url);
@@ -44,16 +45,18 @@ function viewUrl(url: string): string {
             url = u.toString();
         }
     } catch {
-        // not an absolute/parseable URL — fall through to the query-only strip
+        // not absolute or not parseable — `scrubUrl` below reads it as text
     }
-    const q = url.indexOf('?');
-    return q === -1 ? url : `${url.slice(0, q)}?…`;
+    // Also takes the userinfo off what the parser could not: a schemeless or rejected URL.
+    url = scrubUrl(url);
+    const cut = url.search(/[?#]/);
+    return cut === -1 ? url : `${url.slice(0, cut)}${url.charAt(cut)}…`;
 }
 
 /**
  * Read a {@link StitchEvent} as metadata that is safe to log. A custom `TraceSink` receives the
  * **raw** event; log what this returns instead. No payload is in it: not the request `input`, the
- * result `data`, a `delta` chunk or a drift `sample`. A URL loses its userinfo and its query.
+ * result `data`, a `delta` chunk or a drift `sample`. A URL loses its userinfo, its query and its fragment.
  *
  * Returns `null` for an event that is not to be logged: `delta` (raw response data), `info` (a
  * strategy announcement), and any event type this version does not know.

@@ -132,3 +132,27 @@ describe('traceView', () => {
         expect(JSON.stringify(safe)).not.toContain('SECRET_HEADER');
     });
 });
+
+describe('traceView URLs', () => {
+    test.each([
+        [
+            '//SECRET_USER:SECRET_PASS@api.example.test/u',
+            '//api.example.test/u',
+        ],
+        [
+            'https://SECRET_USER:SECRET_PASS@api.example.test:99999/u',
+            'https://api.example.test:99999/u',
+        ],
+        [
+            'https://api.example.test/u#token=SECRET_FRAGMENT',
+            'https://api.example.test/u#…',
+        ],
+        ['/u#SECRET_FRAGMENT', '/u#…'],
+        [
+            'https://api.example.test/u?a=SECRET_QUERY#SECRET_FRAGMENT',
+            'https://api.example.test/u?…',
+        ],
+    ])('reads %s as %s', (url, safe) => {
+        expect(traceView(start(url), ctx)?.fields['url']).toBe(safe);
+    });
+});

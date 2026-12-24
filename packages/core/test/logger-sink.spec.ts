@@ -315,3 +315,23 @@ test('a delta event is dropped before opts.levelOf/opts.format ever run', () => 
     expect(entries).toEqual([]); // never logged
     expect(sawDelta).toBe(false); // neither hook was invoked
 });
+
+test.each([
+    [
+        'https://api.example.test/u?anything=SECRET_QUERY',
+        'https://api.example.test/u',
+    ],
+    [
+        'https://api.example.test/u#SECRET_FRAGMENT',
+        'https://api.example.test/u',
+    ],
+    ['/u?a=SECRET_QUERY#SECRET_FRAGMENT', '/u'],
+    ['//SECRET_USER:SECRET?PASS@api.example.test/u', '//api.example.test/u'],
+])('the start line for %s carries no query and no fragment', (url, shown) => {
+    const { logger, entries } = fakeLogger();
+    loggerSink(logger).handle(
+        { type: 'start', name: 'ping', method: 'GET', url, input: {}, at: 0 },
+        { name: 'ping' },
+    );
+    expect(entries).toEqual([{ level: 'debug', message: `ping GET ${shown}` }]);
+});
