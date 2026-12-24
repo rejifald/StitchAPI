@@ -133,7 +133,7 @@ async function main(): Promise<void> {
     }
 
     // ── (b2) on the PAGINATE path it runs once per page — but only on `next`'s input ───────────
-    // `paginated` rebuilds the request each round (engine.ts:940), so `buildRequest` does see the
+    // `paginated` rebuilds the request for each further page, so `buildRequest` does see the
     // new body. It is downstream of `paginate.next`, not an independent rewrite seam.
     {
         const clock = manualClock();
@@ -173,10 +173,9 @@ async function main(): Promise<void> {
         });
         await call.safe({ body: dynamoBody(SIX) });
         check('(b2) pages fetched', db.requests.length, 3);
-        // One extra build: `paginated` builds the request once for the `start` event (engine.ts:936)
-        // and again at the head of each round (:940).
-        check('(b2) times `buildRequest` ran', builds, 4);
-        check('(b2) bodies it saw', bodies.join(','), 'abcdef,abcdef,cdef,ef');
+        // One build per page: the request the `start` event describes IS page 1's.
+        check('(b2) times `buildRequest` ran', builds, 3);
+        check('(b2) bodies it saw', bodies.join(','), 'abcdef,cdef,ef');
     }
 
     // ── (c) the `onRequest` HOOK can rewrite the body, and does it inside the chain ────────────
