@@ -1,7 +1,7 @@
 // `stitch serve`'s run of the shared host table (support/host-parity.ts), on a real socket, plus the
 // one part of the wire that is its own: the SSE dialect that forwards every engine event.
 import { stitch } from '../src';
-import type { StitchEvent } from '../src';
+import type { Stitch, StitchEvent } from '../src';
 import type { StitchErrorLike } from '../src/http-error';
 import { type StitchRegistry } from '../src/registry';
 import { createServeHandler } from '../src/serve';
@@ -9,9 +9,11 @@ import { stubStitch } from '../src/test-stub';
 import {
     GENERIC_500,
     PASSED_THROUGH,
+    describeGone,
     describeRelease,
     readReply,
     replyOf,
+    visitGoneNode,
     visitNode,
 } from './support/host-parity';
 
@@ -96,10 +98,34 @@ describe('the requests `serve` refuses itself answer in the same shape', () => {
             400,
             'malformed request path',
         ],
+        ...['[1]', '"q"', '7', 'true'].map(
+            (body): [string, string, RequestInit, number, string] => [
+                `the JSON body ${body}`,
+                '/stitch/run',
+                { body },
+                400,
+                'request body must be a JSON object',
+            ],
+        ),
     ];
     test.each(refusals)('%s', async (_what, path, init, status, message) => {
         const { response } = await visit({ run }, path, init);
         expect(await readReply(response)).toEqual(replyOf({ status, message }));
+    });
+
+    test.each(['', ' ', 'null'])('the body %j is no input', async (body) => {
+        const seen = vi.fn();
+        const echo = {
+            stream: (input: object) => {
+                seen(Object.keys(input));
+                return run.stream();
+            },
+        } as unknown as Stitch;
+        const { response } = await visit({ run: echo }, '/stitch/run', {
+            body,
+        });
+        expect(response.status).toBe(200);
+        expect(seen).toHaveBeenCalledWith(['signal']);
     });
 
     test('a URL it cannot parse is a 400, and the handler resolves', async () => {
@@ -203,6 +229,16 @@ describe('the `serve` SSE dialect', () => {
 });
 
 describeRelease((run) => visit({ run }, '/stitch/run?stream=1'));
+
+describeGone((source) =>
+    visitGoneNode(
+        createServeHandler({
+            run: { stream: () => source } as unknown as Stitch,
+        }),
+        { method: 'POST', body: '{}' },
+        '/stitch/run',
+    ),
+);
 
 test('a stitch bound with `.with()` streams, and is released, like its root', async () => {
     let signal: AbortSignal | undefined;

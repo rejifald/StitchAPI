@@ -2,6 +2,7 @@
 import {
     GENERIC_500,
     describeFailureParity,
+    describeGone,
     describeSseParity,
     readReply,
     replyOf,
@@ -31,6 +32,14 @@ describeSseParity(async (source, options) => {
     const app = new Hono();
     app.get('/', (c) => streamStitchSse(c, source, options));
     return visitResponse(await app.request('/'));
+});
+
+// Hono's server aborts the request's signal when the client leaves.
+describeGone(async (source) => {
+    const app = new Hono();
+    app.get('/', (c) => streamStitchSse(c, source));
+    const res = await app.request('/', { signal: AbortSignal.abort() });
+    await res.text();
 });
 
 // Hono has no handler behind `onError`: rethrowing leaves the reply to whatever runs the app.

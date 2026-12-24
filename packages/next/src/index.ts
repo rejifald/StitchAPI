@@ -79,19 +79,23 @@ export function streamStitchSse<T>(
     else options.signal?.addEventListener('abort', release, { once: true });
 
     const encoder = new TextEncoder();
-    const body = new ReadableStream<Uint8Array>({
-        // One frame per pull, so a slow client holds the stitch back instead of filling memory.
-        async pull(controller) {
-            const frame = await pump.next();
-            if (frame) {
-                controller.enqueue(encoder.encode(sseFrame(frame)));
-                return;
-            }
-            options.signal?.removeEventListener('abort', release);
-            controller.close();
+    const body = new ReadableStream<Uint8Array>(
+        {
+            // One frame per pull, so a slow client holds the stitch back instead of filling memory.
+            async pull(controller) {
+                const frame = await pump.next();
+                if (frame) {
+                    controller.enqueue(encoder.encode(sseFrame(frame)));
+                    return;
+                }
+                options.signal?.removeEventListener('abort', release);
+                controller.close();
+            },
+            cancel: release,
         },
-        cancel: release,
-    });
+        // Nothing runs until the body is read: a client that has already left never starts the stitch.
+        { highWaterMark: 0 },
+    );
 
     const headers = new Headers(SSE_HEADERS);
     for (const [name, value] of Object.entries(options.headers ?? {}))

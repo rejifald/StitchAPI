@@ -218,9 +218,14 @@ function readBody(
     });
 }
 
-function parseInput(raw: string): StitchInput {
-    if (!raw.trim()) return {};
-    return JSON.parse(raw) as StitchInput; // throws → caller responds 400
+// The run's input from the request body: an empty body and `null` are no input. `undefined` for any other
+// JSON that is not an object; text that is not JSON throws.
+function parseInput(raw: string): StitchInput | undefined {
+    const value: unknown = raw.trim() ? JSON.parse(raw) : null;
+    if (value === null) return {};
+    return typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : undefined;
 }
 
 const wantsSse = (req: IncomingMessage, url: URL): boolean =>
@@ -360,7 +365,7 @@ export function createServeHandler(
             return;
         }
 
-        let input: StitchInput;
+        let input: StitchInput | undefined;
         try {
             input = parseInput(await readBody(req, limit));
         } catch (e) {
@@ -369,6 +374,14 @@ export function createServeHandler(
                 e instanceof PayloadTooLargeError
                     ? genericReply(413, e.message)
                     : genericReply(400, 'invalid JSON body'),
+            );
+            return;
+        }
+
+        if (!input) {
+            sendJson(
+                res,
+                genericReply(400, 'request body must be a JSON object'),
             );
             return;
         }

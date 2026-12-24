@@ -3,6 +3,7 @@
 // serializer, which owns the response headers and numbers every message that carries no id.
 import {
     describeFailureParity,
+    describeGone,
     describeSseParity,
 } from '../../core/test/support/host-parity';
 import { StitchExceptionFilter, streamStitchSse } from '../src';
@@ -70,6 +71,9 @@ describeSseParity(
     },
     { headers: false },
 );
+
+// Nest subscribes only while the client is there, so the helper must do nothing until it does.
+describeGone((source) => Promise.resolve(streamStitchSse(source)));
 
 test('any other throw stays with Nest, which answers 500', async () => {
     const { BaseExceptionFilter } = await import('@nestjs/core');

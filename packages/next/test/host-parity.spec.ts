@@ -1,13 +1,14 @@
 // Next's run of the shared host table (packages/core/test/support/host-parity.ts).
 import {
     describeFailureParity,
+    describeGone,
     describeRelease,
     describeSseParity,
     visitResponse,
 } from '../../core/test/support/host-parity';
 import { stitchError, streamStitchSse } from '../src';
 
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 describeFailureParity((err, options) => {
     const mapped = stitchError.map(err, options);
@@ -28,6 +29,16 @@ describeRelease((chat) => {
             request.abort();
         },
     });
+});
+
+// Known from the request's signal, or, without one, only from a body nobody reads.
+describe('with the request signal', () => {
+    describeGone((source) =>
+        streamStitchSse(source, { signal: AbortSignal.abort() }).text(),
+    );
+});
+describe('without it', () => {
+    describeGone((source) => Promise.resolve(streamStitchSse(source)));
 });
 
 test('any other error is left to the route to rethrow', () => {

@@ -2,7 +2,9 @@
 // and a real socket.
 import {
     describeFailureParity,
+    describeGone,
     describeSseParity,
+    visitGoneNode,
     visitNode,
 } from '../../core/test/support/host-parity';
 import { stitchError, streamStitchSse } from '../src';
@@ -26,6 +28,19 @@ describeSseParity((source, options) => {
     );
     return visitNode(app);
 });
+
+describeGone((source) =>
+    visitGoneNode(
+        (req, res) =>
+            new Promise((resolve) => {
+                const app = express();
+                app.get('/', (_req, reply) => {
+                    resolve(streamStitchSse(reply, source));
+                });
+                app(req, res);
+            }),
+    ),
+);
 
 test('any other throw stays with Express, which answers 500', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);

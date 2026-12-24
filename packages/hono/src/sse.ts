@@ -44,6 +44,9 @@ export function streamStitchSse<T>(
     options: StreamStitchSseOptions = {},
 ): Response {
     const pump = ssePump(source, options);
+    // The client may have left before this call. Hono starts writing at once, so a run nobody will
+    // read has to be let go first.
+    if (c.req.raw.signal.aborted) void pump.release();
     const response = streamSSE(c, async (stream) => {
         stream.onAbort(() => pump.release());
         // `write`, not `writeSSE`: the frame is already checked and serialised.

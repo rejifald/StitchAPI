@@ -3,7 +3,9 @@
 import {
     type SseVisit,
     describeFailureParity,
+    describeGone,
     describeSseParity,
+    visitGoneNode,
 } from '../../core/test/support/host-parity';
 import { stitchError, streamStitchSse } from '../src';
 
@@ -47,6 +49,23 @@ describeSseParity((source, options) => {
     const app = Fastify({ forceCloseConnections: true });
     app.get('/', (_req, reply) => streamStitchSse(reply, source, options));
     return visit(app);
+});
+
+describeGone(async (source) => {
+    const app = Fastify();
+    open.push(app);
+    const streamed = new Promise((resolve) => {
+        app.get('/', (_req, reply) => {
+            const done = streamStitchSse(reply, source);
+            resolve(done);
+            return done;
+        });
+    });
+    await app.ready();
+    await visitGoneNode((req, res) => {
+        app.routing(req, res);
+        return streamed;
+    });
 });
 
 test('any other throw stays with Fastify, which answers 500', async () => {

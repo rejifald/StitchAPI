@@ -43,16 +43,20 @@ export function streamStitchSse<T>(
 ): Response {
     const pump = ssePump(source, options);
     const encoder = new TextEncoder();
-    const body = new ReadableStream<Uint8Array>({
-        // One frame per pull, so a slow client holds the stitch back instead of filling memory.
-        async pull(controller) {
-            const frame = await pump.next();
-            if (frame) controller.enqueue(encoder.encode(sseFrame(frame)));
-            else controller.close();
+    const body = new ReadableStream<Uint8Array>(
+        {
+            // One frame per pull, so a slow client holds the stitch back instead of filling memory.
+            async pull(controller) {
+                const frame = await pump.next();
+                if (frame) controller.enqueue(encoder.encode(sseFrame(frame)));
+                else controller.close();
+            },
+            cancel() {
+                void pump.release();
+            },
         },
-        cancel() {
-            void pump.release();
-        },
-    });
+        // Nothing runs until the body is read: a client that has already left never starts the stitch.
+        { highWaterMark: 0 },
+    );
     return new Response(body, { headers: SSE_HEADERS });
 }

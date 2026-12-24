@@ -46,6 +46,10 @@ increase-if-necessary`, so it leaves a range that already admits the new release
       used to say `Error`.
     - A failure that carries `retryAfter` sends `Retry-After` on every host, not only on `serve`. An
       exception you throw yourself from Nest's `stitchError.map` cannot carry it; the filter can.
+    - The hosts' `status` option answers `502` for anything but an integer from 400 to 599, so
+      `(e) => e.status ?? 502` no longer sends a failed stitch as a `200`.
+    - `serve` answers `400` to a JSON body that is not an object (an array, a string, a number, a
+      boolean). An empty body and `null` still run the stitch with no input.
     - `serve`'s own refusals use the same body, and an unmatched path says `Not Found`, not `not_found`.
     - `@stitchapi/hono`'s `stitchError.handler()` answers an error that is not a stitch failure with a
       generic `500` and logs it with `console.error`. It used to rethrow. To handle such errors
@@ -153,11 +157,14 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 - **A client that leaves stops the stitch, even while the upstream is silent.** ([#868](https://github.com/rejifald/StitchAPI/issues/868))
   `streamStitchSse` and `serve` used to notice only at the next event, and `@stitchapi/next` not at
-  all without `signal`. `@stitchapi/next` now also reads the upstream no faster than the client does.
+  all without `signal`. A client that left before `streamStitchSse` was called never starts the stitch,
+  where the host can tell. `@stitchapi/next` now also reads the upstream no faster than the client does.
 - **`@stitchapi/fastify`'s `streamStitchSse` keeps headers already set on the reply**, such as CORS
   headers from a plugin. ([#886](https://github.com/rejifald/StitchAPI/issues/886))
 - **`@stitchapi/express`'s `streamStitchSse` works with `req` on a `POST` whose body was already
   read.** The request's `close` event ended the stream before its first frame.
+- **`stitch run` prints a `BigInt` in an event as its decimal string**, where it used to stop with an
+  error, and a `verdict.flag` that is `0n` fails the call with its own message.
 - **A `delta.data` shaper may return an object.** It used to throw; the object is now sent as JSON.
   A lone carriage return in the data starts a new `data:` line, as the SSE format requires.
 - **`serve` turns a result into JSON before it sends a header.** A value that cannot be serialised

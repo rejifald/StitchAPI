@@ -64,6 +64,11 @@ export async function streamStitchSse<T>(
     options: ExpressStreamStitchSseOptions = {},
 ): Promise<void> {
     const pump = ssePump(source, options);
+    if (res.destroyed) {
+        // The client left before this call: no `close` is coming, and nobody will read the run.
+        await pump.release();
+        return;
+    }
     const { req } = options;
     const onClose = (): void => {
         void pump.release();

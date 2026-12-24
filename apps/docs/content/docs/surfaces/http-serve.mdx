@@ -35,7 +35,8 @@ Two routes serve the registry of named stitches:
 - `GET /` lists the available stitch names.
 - `POST /stitch/:name` runs that stitch; the JSON request body is its input.
   Any other method returns `405`, an unknown name returns `404`, and a name that
-  cannot be decoded returns `400`.
+  cannot be decoded returns `400`, and so does a body that is not a JSON object.
+  An empty body, or `null`, runs the stitch with no input.
 
 `:name` is one of the names `GET /` lists: a registry key, which for
 `stitch serve` is the export name. A stitch's configured `name` labels its

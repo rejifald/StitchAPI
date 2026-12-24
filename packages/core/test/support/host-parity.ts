@@ -364,6 +364,58 @@ export function describeRelease(
     });
 }
 
+// ---- a client that has already left ------------------------------------------
+
+/**
+ * The client leaves before the route opens the stream (an `await` in the handler, a slow guard), so
+ * no event announces it any more. `visitGone` drives the host to that point and through it.
+ */
+export function describeGone(
+    visitGone: (source: StitchEventSource) => Promise<unknown>,
+): void {
+    test('host parity: a client that has already left never starts the stitch', async () => {
+        const adapter = vi.fn(() =>
+            Promise.reject(new Error('the stitch ran for nobody')),
+        );
+        const chat = sse({
+            url: 'https://llm.example.test/chat',
+            adapter,
+        }) as unknown as Stitch;
+        await visitGone(chat.stream());
+        // Long enough for a run that did start to reach its adapter.
+        await new Promise((r) => setTimeout(r, 20));
+        expect(adapter).not.toHaveBeenCalled();
+    });
+}
+
+/** Hand a Node handler a request whose client is already gone; resolves once the handler has. */
+export async function visitGoneNode(
+    handler: (req: IncomingMessage, res: ServerResponse) => Promise<unknown>,
+    init: RequestInit = {},
+    path = '/',
+): Promise<void> {
+    const ctrl = new AbortController();
+    const server = createServer();
+    const handled = new Promise<unknown>((resolve) => {
+        server.once('request', (req, res) => {
+            res.once('close', () => {
+                resolve(handler(req, res));
+            });
+            ctrl.abort();
+        });
+    });
+    await new Promise<void>((resolve) => {
+        server.listen(0, '127.0.0.1', resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    await fetch(`http://127.0.0.1:${port}${path}`, {
+        ...init,
+        signal: ctrl.signal,
+    }).catch(() => undefined);
+    await handled;
+    server.close();
+}
+
 // ---- drivers ----------------------------------------------------------------
 
 /** Visit a Web `Response` a host returned; leaving cancels its body. */

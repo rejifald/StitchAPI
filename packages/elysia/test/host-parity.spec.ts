@@ -1,6 +1,7 @@
 // Elysia's run of the shared host table (packages/core/test/support/host-parity.ts).
 import {
     describeFailureParity,
+    describeGone,
     describeSseParity,
     visitResponse,
 } from '../../core/test/support/host-parity';
@@ -28,6 +29,13 @@ describeSseParity(async (source, options) =>
             .get('/', () => streamStitchSse(source, options))
             .handle(new Request('http://localhost/')),
     ),
+);
+
+// The helper sees no request, so a client that has gone shows only as a body nobody reads.
+describeGone((source) =>
+    new Elysia()
+        .get('/', () => streamStitchSse(source))
+        .handle(new Request('http://localhost/')),
 );
 
 test('any other throw stays with Elysia, which answers 500', async () => {

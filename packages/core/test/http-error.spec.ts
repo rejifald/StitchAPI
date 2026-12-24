@@ -39,6 +39,26 @@ describe('failureReply', () => {
         });
     });
 
+    test.each([200, 302, 399, 600, 0, -1, 404.5, Number.NaN])(
+        'a `status` of %s is not an error status, so it is a 502',
+        (status) => {
+            const err = new StitchError('contract violation', { status });
+            const body = vi.fn((_e: Error, answered: number) => answered);
+            for (const pick of [status, () => status])
+                expect(failureReply(err, { status: pick })).toMatchObject({
+                    status: 502,
+                    body: { error: { status: 502, message: 'Bad Gateway' } },
+                });
+            expect(failureReply(err, { status, body })?.body).toBe(502);
+        },
+    );
+
+    test('the first and last error statuses are kept', () => {
+        const err = new StitchError('x');
+        expect(failureReply(err, { status: 400 })?.status).toBe(400);
+        expect(failureReply(err, { status: 599 })?.status).toBe(599);
+    });
+
     test('`disclose` sends the raw message, and `body` the whole body', () => {
         const err = new StitchError('raw', { status: 404 });
         expect(failureReply(err, { disclose: true })?.body).toEqual({

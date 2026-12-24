@@ -37,7 +37,8 @@ export interface StitchErrorOptions {
      * The HTTP status to answer with. Default `502 Bad Gateway` for **every** upstream failure, so
      * an upstream's own `401` or `404` is never mistaken for yours. Override with a number, or a
      * function: pass the upstream status through with `(e) => e.status ?? 502`, or remap one code
-     * (`(e) => (e.status === 429 ? 429 : 502)`).
+     * (`(e) => (e.status === 429 ? 429 : 502)`). Anything but an integer from 400 to 599 is answered
+     * as `502`: a failure can carry a success status (a `200` whose body broke the contract).
      */
     status?: number | ((err: StitchErrorLike) => number);
     /**
@@ -162,7 +163,11 @@ export function failureReply(
 ): FailureReply | undefined {
     if (!isStitchFailure(err)) return undefined;
     const { status: pick = 502, disclose, body } = options;
-    const status = typeof pick === 'function' ? pick(err) : pick;
+    const picked = typeof pick === 'function' ? pick(err) : pick;
+    const status =
+        Number.isInteger(picked) && picked >= 400 && picked <= 599
+            ? picked
+            : 502;
     const reply = genericReply(
         status,
         disclose ? err.message : undefined,

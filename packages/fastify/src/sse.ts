@@ -40,13 +40,18 @@ export async function streamStitchSse<T>(
 ): Promise<void> {
     const pump = ssePump(source, options);
     const res = reply.raw;
+    // Take control of the reply: we own the socket from here, Fastify won't try to send.
+    reply.hijack();
+    if (res.destroyed) {
+        // The client left before this call: no `close` is coming, and nobody will read the run.
+        await pump.release();
+        return;
+    }
     const onClose = (): void => {
         void pump.release();
     };
     res.on('close', onClose);
 
-    // Take control of the reply: we own the socket from here, Fastify won't try to send.
-    reply.hijack();
     if (!res.headersSent) {
         // Fastify writes the headers set on `reply` when it sends, and after a hijack it never does.
         for (const [name, value] of Object.entries(reply.getHeaders()))
