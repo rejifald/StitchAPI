@@ -89,7 +89,7 @@ async function main(): Promise<void> {
             Object.keys(thrown as object)
                 .sort()
                 .join(','),
-            'attempts,body,name,status,url',
+            'attempts,name,status,url',
         );
         check(
             '(b) `error.body`',
@@ -198,7 +198,7 @@ async function main(): Promise<void> {
 
     finish(
         'C7',
-        'REACHABLE — through exactly one channel, `.stream()`, and lost through every other. A drop after 3 of 5 tokens leaves a `.stream()` consumer holding `ABC` (measured), because the deltas were DELIVERED before the failure rather than returned after it. Everything buffered is empty: `.safe().data` is `null`, the thrown `StitchError` has own keys `attempts,body,name,status,url` with `body`, `data`, `partial` and `chunks` all `undefined`, and `.inspect()` — the accessor whose whole job is "what did the server actually send?" — returns `data: null`, `raw: null`, `status: 0`. Hooks are not a channel either (measured hook sequence `[onRequest, onResponse]`; `onError` never fires post-200). The engine is holding the answer at the moment it discards it: `delta` fired 3 times and `result` never did, because engine.ts:1467-1472 returns before reaching `resultEvt(chunks, …)` at engine.ts:1492. Better than scenario 3’s batch residue — there the data had no channel at all — but only for a caller already reading `.stream()`',
+        'REACHABLE — through exactly one channel, `.stream()`, and lost through every other. A drop after 3 of 5 tokens leaves a `.stream()` consumer holding `ABC` (measured), because the deltas were DELIVERED before the failure rather than returned after it. Everything buffered is empty: `.safe().data` is `null`, the thrown `StitchError` has own keys `attempts,name,status,url`, so `body`, `data`, `partial` and `chunks` are all `undefined`, and `.inspect()` — the accessor whose whole job is "what did the server actually send?" — returns `data: null`, `raw: null`, `status: 0`. Hooks are not a channel either (measured hook sequence `[onRequest, onResponse]`; `onError` never fires post-200). The engine is holding the answer at the moment it discards it: `delta` fired 3 times and `result` never did, because engine.ts:1467-1472 returns before reaching `resultEvt(chunks, …)` at engine.ts:1492. Better than scenario 3’s batch residue — there the data had no channel at all — but only for a caller already reading `.stream()`',
     );
 }
 
