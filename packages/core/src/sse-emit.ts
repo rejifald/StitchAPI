@@ -190,8 +190,9 @@ export interface SsePump {
      */
     next(): Promise<SseFrame | undefined>;
     /**
-     * The client has gone: abort the run, even one that is waiting on its upstream, and end the
-     * source. A pending {@link SsePump.next} resolves with `undefined`. Safe to call twice.
+     * The client has gone: abort the run, even one that is waiting on its upstream, and let it send
+     * its closing events to the trace. A pending {@link SsePump.next} resolves with `undefined`.
+     * Safe to call twice.
      */
     release(): Promise<void>;
 }

@@ -159,6 +159,8 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `streamStitchSse` and `serve` used to notice only at the next event, and `@stitchapi/next` not at
   all without `signal`. A client that left before `streamStitchSse` was called never starts the stitch,
   where the host can tell. `@stitchapi/next` now also reads the upstream no faster than the client does.
+- **A run that fails, or whose client leaves, sends its closing `done` to the trace.** The SSE hosts
+  and `serve` stopped reading such a run too early, so `otlp.sink` exported no span for it.
 - **`@stitchapi/fastify`'s `streamStitchSse` keeps headers already set on the reply**, such as CORS
   headers from a plugin. ([#886](https://github.com/rejifald/StitchAPI/issues/886))
 - **`@stitchapi/express`'s `streamStitchSse` works with `req` on a `POST` whose body was already
