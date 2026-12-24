@@ -112,6 +112,7 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     To migrate a test: read bound calls off the original stub, expect the merged input of a bound call
     to carry all of `params`, `query`, `headers` and `body` (empty when unset), and read your own error
     class from `error.cause`.
+
 - **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
   `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
   It was `{ error: 'Bad Gateway' }` on the hosts, `{ error, status }` on `serve` and Nest's own shape
