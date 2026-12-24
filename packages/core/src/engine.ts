@@ -2002,18 +2002,23 @@ export async function cacheInvalidateBulk(rt: Runtime): Promise<void> {
     await ctl.invalidate();
 }
 
-/** The derived opaque key for `input`, for introspection. Backs `stitch.cache.keyOf(input)`. */
+/** The derived opaque key for `input`, for introspection. Backs `stitch.cache.keyOf(input)`.
+ *  `undefined` without a `cache` block, or for input that cannot be keyed or fails `input`. */
 export async function cacheKeyOf(
     rt: Runtime,
-    input: StitchInput = {},
+    callInput: StitchInput = {},
 ): Promise<string | undefined> {
     const ctl = await ensureCache(rt);
-    if (!ctl) return undefined;
+    if (!ctl) return;
     let baseReq: AdapterRequest;
+    let input: StitchInput;
     try {
+        // Keyed on the VALIDATED input, as `cacheInvalidateExact` is (issue #648). Spelled the same
+        // way on purpose: a shared helper gzips larger, and the whole entry has no bytes to spare.
+        input = await validateInput(rt.cfg, callInput);
         baseReq = buildRequest(rt.cfg, input);
     } catch {
-        return undefined;
+        return;
     }
     return ctl.keyOf(describe(baseReq), input);
 }
