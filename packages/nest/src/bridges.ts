@@ -55,8 +55,9 @@ export interface NestLoggerSinkOptions {
  * `cookie` and a `delta`'s `chunk` is raw response data. This sink therefore logs
  * **only metadata** — name, method, redacted URL, status, attempt counts, drift
  * path/level, timing — never `event.input`, `event.data`, a `delta` chunk, or
- * `JSON.stringify(event)`, and it strips the URL query (it can carry `?api_key=…`).
- * That keeps it safe on a secret-bearing seam independent of core's trace redaction.
+ * `JSON.stringify(event)`, and it strips both the URL userinfo (`user:pass@`) and the
+ * query (either can carry a credential — `?api_key=…`). That keeps it safe on a
+ * secret-bearing seam independent of core's trace redaction.
  */
 export function nestLoggerSink(
     logger: NestLoggerLike = new Logger('Stitch'),
@@ -124,8 +125,9 @@ function nestLevel(event: StitchEvent, lifecycle: boolean): LogLevel | null {
 // built-in sinks), so a `start` event's `input.headers` still holds `authorization` /
 // `cookie` and a `delta`'s `chunk` is raw response data. This logs **only metadata** — never
 // `event.input`, `event.data`, a `delta` chunk, or `JSON.stringify(event)` — and strips the
-// URL query (it can carry `?api_key=…`), keeping the sink safe on a secret-bearing seam
-// independent of core's trace redaction. `null` ⇒ skip the event.
+// URL userinfo (`user:pass@`) and query (either can carry a credential — `?api_key=…`),
+// keeping the sink safe on a secret-bearing seam independent of core's trace redaction.
+// `null` ⇒ skip the event.
 function nestFormat(name: string, event: StitchEvent): string | null {
     switch (event.type) {
         case 'start':
@@ -149,8 +151,21 @@ function nestFormat(name: string, event: StitchEvent): string | null {
     }
 }
 
-// Drop the query string (it may carry secrets, e.g. `?api_key=…`) before logging.
+// Strip BOTH the URL userinfo (`user:pass@`, e.g. HTTP Basic auth embedded in the
+// baseUrl) and the query string (it may carry secrets, e.g. `?api_key=…`) — either can
+// carry a credential — before logging. Core's own sinks strip userinfo via `scrubUrl`;
+// that helper is internal (not exported from `stitchapi`), so this mirrors it locally.
 function redactUrl(url: string): string {
+    try {
+        const u = new URL(url);
+        if (u.username || u.password) {
+            u.username = '';
+            u.password = '';
+            url = u.toString();
+        }
+    } catch {
+        // not an absolute/parseable URL — fall through to the query-only strip
+    }
     const q = url.indexOf('?');
     return q === -1 ? url : `${url.slice(0, q)}?…`;
 }

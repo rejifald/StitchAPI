@@ -8,7 +8,13 @@ const src = (p: string): string =>
 
 export default defineConfig({
     resolve: {
-        alias: [{ find: /^stitchapi$/, replacement: src('index.ts') }],
+        alias: [
+            {
+                find: /^stitchapi\/(http-error|sse-emit)$/,
+                replacement: src('$1.ts'),
+            },
+            { find: /^stitchapi$/, replacement: src('index.ts') },
+        ],
     },
     test: {
         globals: true,

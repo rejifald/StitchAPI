@@ -1,4 +1,5 @@
 {"data":"hello"}
 {"data":"{\"text\":\"wor\",\"n\":1}"}
 {"data":"two\nlines"}
-error: error
+{"data":"{\"status\":502,\"message\":\"Bad Gateway\"}","type":"stitch-error"}
+complete

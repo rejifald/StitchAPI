@@ -207,7 +207,9 @@ describe('stitchPlugin', () => {
         expect(res.statusCode).toBe(200);
         expect(res.headers['content-type']).toContain('text/event-stream');
         // Only the two delta chunks become frames; control events are not forwarded.
-        expect(res.body).toBe('data: hello\n\ndata: world\n\n');
+        expect(res.body).toBe(
+            'data: hello\n\ndata: world\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
     test('accepts the { stream() } arm of StitchEventSource', async () => {
@@ -236,10 +238,12 @@ describe('stitchPlugin', () => {
         await app.ready();
 
         const res = await app.inject({ method: 'GET', url: '/sse-source' });
-        expect(res.body).toBe('data: via-stream()\n\n');
+        expect(res.body).toBe(
+            'data: via-stream()\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
-    test('by default an error event yields a named event: error frame with a generic token, never the raw message', async () => {
+    test('by default an error event yields a stitch-error frame with a generic body, never the raw message', async () => {
         async function* events(): AsyncGenerator<StitchEvent> {
             yield { type: 'delta', chunk: 'partial', at: 1 };
             yield {
@@ -274,7 +278,9 @@ describe('stitchPlugin', () => {
 
         const res = await app.inject({ method: 'GET', url: '/sse-err' });
         // The stream still ends with a named `error` frame, but the data is a generic token.
-        expect(res.body).toBe('data: partial\n\nevent: error\ndata: error\n\n');
+        expect(res.body).toBe(
+            'data: partial\n\nevent: stitch-error\ndata: {"status":502,"message":"Bad Gateway"}\n\n',
+        );
         expect(res.body).not.toContain('payments.internal.corp');
         expect(res.body).not.toContain('ENOTFOUND');
     });
@@ -310,7 +316,7 @@ describe('stitchPlugin', () => {
 
         const res = await app.inject({ method: 'GET', url: '/sse-err' });
         expect(res.body).toBe(
-            'data: partial\n\nevent: error\ndata: upstream blew up\n\n',
+            'data: partial\n\nevent: stitch-error\ndata: upstream blew up\n\n',
         );
     });
 
@@ -349,16 +355,18 @@ describe('stitchPlugin', () => {
 
         const res = await app.inject({ method: 'GET', url: '/sse-err' });
         // Client still gets the generic token — the raw message is withheld.
-        expect(res.body).toBe('data: partial\n\nevent: error\ndata: error\n\n');
+        expect(res.body).toBe(
+            'data: partial\n\nevent: stitch-error\ndata: {"status":502,"message":"Bad Gateway"}\n\n',
+        );
         expect(res.body).not.toContain('payments.internal.corp');
         // … but observe got the real failure server-side.
         expect((observed[0] as Error).message).toContain('ENOTFOUND');
     });
 
-    test('a throw mid-stream still ends the reply with a named event: error frame', async () => {
+    test('a throw mid-stream still ends the reply with a stitch-error frame', async () => {
         // The upstream generator THROWS instead of surfacing an `error` event — an adapter socket
         // that dies mid-stream, a `transform` that blows up on a chunk. Without the consume
-        // loop's catch arm the hijacked reply just ended: no `event: error` frame reached the
+        // loop's catch arm the hijacked reply just ended: no error frame reached the
         // client and `error.observe` never fired (CONTRACT.md P16 — the four peer hosts all
         // handle it).
         const observed: unknown[] = [];
@@ -387,7 +395,9 @@ describe('stitchPlugin', () => {
         await app.ready();
 
         const res = await app.inject({ method: 'GET', url: '/sse-throw' });
-        expect(res.body).toBe('data: partial\n\nevent: error\ndata: error\n\n');
+        expect(res.body).toBe(
+            'data: partial\n\nevent: stitch-error\ndata: {"status":500,"message":"Internal Server Error"}\n\n',
+        );
         // The throw is framed with the SAME generic token as a surfaced error event — the raw
         // message can disclose internal topology.
         expect(res.body).not.toContain('payments.internal.corp');
@@ -423,7 +433,7 @@ describe('stitchPlugin', () => {
 
         const res = await app.inject({ method: 'GET', url: '/sse-throw' });
         expect(res.body).toBe(
-            'data: partial\n\nevent: error\ndata: upstream blew up\n\n',
+            'data: partial\n\nevent: stitch-error\ndata: upstream blew up\n\n',
         );
     });
 
@@ -449,7 +459,9 @@ describe('stitchPlugin', () => {
         const res = await app.inject({ method: 'GET', url: '/fail' });
         expect(res.statusCode).toBe(502); // gateway default — upstream 503 is not leaked
         // The default body is the generic, status-tied phrase — NOT the raw upstream message.
-        expect(res.json()).toEqual({ error: 'Bad Gateway' });
+        expect(res.json()).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('the error handler can propagate the upstream status', async () => {
@@ -499,7 +511,9 @@ describe('stitchPlugin', () => {
 
         const res = await app.inject({ method: 'GET', url: '/limited' });
         expect(res.statusCode).toBe(502);
-        expect(res.json()).toEqual({ error: 'Bad Gateway' });
+        expect(res.json()).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(res.body).not.toContain('rate limited');
         expect(res.body).not.toContain('payments.internal');
     });
@@ -529,7 +543,9 @@ describe('stitchPlugin', () => {
 
         const res = await app.inject({ method: 'GET', url: '/lookalike' });
         expect(res.statusCode).toBe(502);
-        expect(res.json()).toEqual({ error: 'Bad Gateway' });
+        expect(res.json()).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(res.body).not.toContain('payments.internal');
     });
 
@@ -681,7 +697,7 @@ describe('stitchError.is / stitchError.handler unit', () => {
         ).toThrow('plain');
     });
 
-    // A fake reply capturing the `.status(code).send(body)` chain, so the handler can be driven
+    // A fake reply capturing the `.status(code).headers(…).send(body)` chain, so the handler can be driven
     // directly (no Fastify instance) to assert exactly what body leaves the process.
     function captureReply(): {
         reply: FastifyReply;
@@ -695,6 +711,9 @@ describe('stitchError.is / stitchError.handler unit', () => {
         const reply = {
             status(code: number) {
                 captured.statusCode = code;
+                return this;
+            },
+            headers() {
                 return this;
             },
             send(body: unknown) {
@@ -725,7 +744,9 @@ describe('stitchError.is / stitchError.handler unit', () => {
         const serialized = JSON.stringify(cap.sent);
         expect(serialized).not.toContain('payments.internal.corp');
         expect(serialized).not.toContain('ENOTFOUND');
-        expect(cap.sent).toEqual({ error: 'Bad Gateway' });
+        expect(cap.sent).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('does not leak the upstream status message (`HTTP 401`) by default', () => {
@@ -738,7 +759,9 @@ describe('stitchError.is / stitchError.handler unit', () => {
 
         expect(cap.statusCode).toBe(502);
         expect(JSON.stringify(cap.sent)).not.toContain('HTTP 401');
-        expect(cap.sent).toEqual({ error: 'Bad Gateway' });
+        expect(cap.sent).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('the `body` opt-in still includes the raw message', () => {

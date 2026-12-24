@@ -171,7 +171,7 @@ app.useGlobalFilters(new StitchExceptionFilter(app.getHttpAdapter()));
 // …or as a provider: { provide: APP_FILTER, useClass: StitchExceptionFilter }
 ```
 
-The options envelope is `StitchErrorOptions` — the same `{ status?, body? }` shape as
+The options envelope is `StitchErrorOptions` — the same `{ status?, disclose?, body? }` shape as
 `@stitchapi/hono`'s and `@stitchapi/elysia`'s error helpers. `status` takes a fixed number
 or a `(err) => number` function. Outside a filter, use `stitchError.map(err, { status })` /
 `stitchError.is(err)` directly.
@@ -181,8 +181,8 @@ concept. It has no `.handler` member: Nest registers a filter **instance** throu
 the handler stays the `StitchExceptionFilter` class above — the Nest idiom, and what
 ADR 0012 rule 1 blesses for a host adapter's primary surface.
 
-The client-facing **body** defaults to Nest's rendering of a fixed
-`'Upstream request failed'` — the raw `err.message` is withheld, because it can disclose an
+The client-facing **body** defaults to
+`{ error: { status: 502, message: 'Bad Gateway' } }` — the raw `err.message` is withheld, because it can disclose an
 internal hostname (a transport failure reads like
 `getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's status (`HTTP 401`). The
 original error is always attached as the exception's `cause` for server-side logging. Shape
@@ -190,31 +190,48 @@ your own envelope with `body`: `{ body: (e, status) => ({ error: 'Payment provid
 or opt in to the raw message with `{ body: (e) => ({ error: e.message }) }` when the
 upstream messages are known safe.
 
+A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts
+the raw message in the same body, and `body` replaces the body. The filter sets that header; an exception you throw yourself from
+`stitchError.map` cannot carry it.
+
 ## Streaming → SSE — `streamStitchSse`
 
 Return a stitch's `stream()` (or any `StitchEventSource`) from a Nest `@Sse()` endpoint:
-`delta` chunks become messages, an `error` event errors the stream (a generic `data: error`
-frame by default — see below), and a client disconnect aborts the upstream generator. The
-options (`StreamStitchSseOptions`) are the canonical host set shared with
-`@stitchapi/express` / `@stitchapi/hono`: `data`, `event`, `id`, `errorData`, `onError`.
+`delta` chunks become messages, a run that succeeds ends with a
+`done` message, an `error` event (or a throw) ends it with a `stitch-error` message, and a client
+disconnect aborts the upstream run. The options (`StreamStitchSseOptions`) are the set every host
+shares: `delta`, `error`, `done` and `retry`.
 
 ```ts
 @Sse('chat')
 chat(@Query('q') q: string) {
     return streamStitchSse(this.complete.stream({ body: { prompt: q } }), {
-        data: (c: any) => c.text, // map a delta chunk → message data
+        delta: (c: any) => c.text, // map a delta chunk → message data
     });
 }
 ```
 
-Nest renders an errored `@Sse()` observable's message to the client as the final `event: error`
-frame, so the client-facing **data** defaults to a generic `error` token — the raw
-`event.message` is withheld, since it can disclose an internal hostname (a transport failure reads
-like `getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's status (`HTTP 401`). Observe
-the real failure server-side with `onError`; it is also attached as the errored observable's
-`cause`. Shape the client frame with `errorData` when you need to:
-`{ errorData: (e) => e.message }` opts in to the raw message,
-`{ errorData: () => 'Stream unavailable' }` sets a curated one.
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
+
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. The
+observable completes rather than errors, because Nest writes an errored one with the error's
+own message. Observe the real failure server-side with `error: { observe }`, and shape the
+client frame with `error`: `error: (e) => e.message` opts in to the raw message,
+`error: () => 'Stream unavailable'` sets a curated one.
 
 ## Testing
 

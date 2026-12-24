@@ -56,19 +56,25 @@ describe('stitch serve --disclose', () => {
         const out = await serveAndFail([]);
         expect(out.code).toBe(0);
         expect(out.status).toBe(502);
-        expect(out.body).toEqual({ error: 'Bad Gateway' });
+        expect(out.body).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('`--disclose` sends the raw message', async () => {
         const out = await serveAndFail(['--disclose']);
         expect(out.code).toBe(0);
         expect(out.status).toBe(502);
-        expect(out.body).toEqual({ error: LEAK });
+        expect(out.body).toEqual({
+            error: { status: 502, message: LEAK },
+        });
     });
 
     test('the removed `--expose` spelling does not switch disclosure on', async () => {
         const out = await serveAndFail(['--expose']);
-        expect(out.body).toEqual({ error: 'Bad Gateway' });
+        expect(out.body).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 });
 
