@@ -310,7 +310,9 @@ export function toOpenApi(
     for (const [key, stitch] of Object.entries(registry)) {
         const cfg = stitch.__config;
         // `''` = never configured, or a thunk resolved at call time (it never survives redaction).
-        const endpoint = endpointTarget(cfg);
+        // Scrubbed WHOLE, before the split: the document is often published or shared, and only the
+        // whole URL shows where its userinfo ends.
+        const endpoint = scrubUrl(endpointTarget(cfg));
         if (!endpoint) {
             warnings.push(
                 `skipped "${key}": no static url/baseUrl/path to export (a thunk endpoint is resolved at call time and never survives redaction)`,
@@ -318,12 +320,7 @@ export function toOpenApi(
             continue;
         }
         const { server, path: rawPath } = splitServer(endpoint);
-        // Scrub the origin before it lands in `servers[].url`: `splitServer` captures the whole
-        // authority incl. userinfo (`https://user:pass@host`), and this document is often
-        // published/shared, so a URL basic-auth credential must not survive. `scrubUrl` strips
-        // userinfo and redacts secret query values — the same treatment every other url-emitting
-        // sink in core gives a URL (trace.ts, otlp.ts, the console renderer).
-        if (server) servers.add(scrubUrl(server));
+        if (server) servers.add(server);
         const { path, parameters } = parsePath(rawPath);
         const method = wireMethod(cfg).toLowerCase();
         const item = (paths[path] ??= {});

@@ -8,6 +8,7 @@ import { apiKey, basic, bearer, cookieSession, oauth2 } from '../src/auth';
 import { main } from '../src/cli';
 import { toOpenApi } from '../src/openapi';
 import type { StitchRegistry } from '../src/registry';
+import type { Stitch } from '../src/types';
 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -499,6 +500,21 @@ describe('toOpenApi server/path split', () => {
         ['https://{user}:{pass}@h.test/a', 'https://{user}:{pass}@h.test'],
     ])('%s: a plain variable stays in the authority', (url, server) => {
         expect(exported(url)).toEqual({ server, path: '/a', params: [] });
+    });
+
+    // `__config` is scrubbed already, so these entries are hand-made: the export must not depend on it.
+    test.each([
+        'https://zzuser:zzpa?zzss@h.test/a',
+        'https://zzuser:zzpa#zzss@h.test/a',
+        'https://zzuser:zzpa/zzss@h.test/a',
+        'https://zzuser:zzpass@h.test/a',
+    ])('%s: no part of the userinfo is exported', (url) => {
+        const entry = { __config: { kind: 'http', url } } as unknown as Stitch;
+        // Twice, so the duplicate warning is covered too.
+        const { document, warnings } = toOpenApi({ x: entry, y: entry });
+        expect(JSON.stringify([document, warnings])).not.toMatch(/zz/);
+        expect(document.servers).toEqual([{ url: 'https://h.test' }]);
+        expect(Object.keys(document.paths)).toEqual(['/a']);
     });
 
     test('a long run of braces is split in linear time', () => {
