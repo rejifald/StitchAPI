@@ -59,9 +59,9 @@ unambiguous and does not depend on the error's shape. Keep the two tools
 distinct: a deadline you can declare (`timeout`) belongs on the stitch, so
 reach for `signal` only for caller-driven cancellation — a user gesture, a
 component unmounting, a shutdown. The framework hooks are built on this same
-signal: [React's](/docs/integrations/react) `useStitch` returns an imperative
-`cancel()`, and [Angular's](/docs/integrations/angular) `injectStitch` aborts
-the in-flight run on its own when the input changes.
+signal: they abort the in-flight request when the component goes away or the input
+changes, and return an imperative `cancel()`. See
+[the query lifecycle](/docs/integrations/react#the-query-lifecycle).
 
 ## See also
 

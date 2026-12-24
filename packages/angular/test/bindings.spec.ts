@@ -116,7 +116,8 @@ describe('injectStitch', () => {
         expect(result.data()).toEqual({ name: 'v1' });
 
         result.refetch();
-        expect(result.status()).toBe('pending');
+        expect(result.status()).toBe('success');
+        expect(result.isFetching()).toBe(true);
         await tick();
         expect(result.data()).toEqual({ name: 'v2' });
     });
@@ -158,7 +159,7 @@ describe('injectStitch', () => {
         result.cancel();
         resolveIt('late');
         await tick();
-        expect(result.status()).toBe('pending'); // never advanced
+        expect(result.status()).toBe('error'); // never advanced to success
         expect(result.data()).toBeUndefined();
     });
 

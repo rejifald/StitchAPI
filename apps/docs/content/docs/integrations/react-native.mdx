@@ -117,6 +117,10 @@ function Inbox() {
 functions — `onAppActive(appState, cb)` and `onReconnect(netInfo, cb)` — for use
 outside React.
 
+The screen keeps showing the data it has while the refetch runs; read `isFetching` for a
+"refreshing" hint, and `isPending` for the first load only. The hooks are React's own, so
+[the query lifecycle](/docs/integrations/react#the-query-lifecycle) applies as it is.
+
 ## The persistent store
 
 `asyncStorageStore(storage, options?)` accepts any client matching

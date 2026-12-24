@@ -50,7 +50,7 @@ export class ProfileComponent {
 }
 ```
 
-The query is recreated (and re-fetched) when the input signal changes. The in-flight run is aborted when the component is destroyed.
+The query is recreated (and re-fetched) when the input signal changes. The in-flight request is aborted when the component is destroyed. `refetch()` keeps `data` on display while it runs, with `isFetching` set. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle).
 
 ## `injectStitchStream` — live deltas
 
@@ -94,6 +94,7 @@ interface InjectStitchResult<T> {
     error: Signal<unknown>;
     status: Signal<'idle' | 'pending' | 'streaming' | 'success' | 'error'>;
     chunks: Signal<readonly unknown[]>;
+    isFetching: Signal<boolean>;
     isPending: Signal<boolean>;
     isError: Signal<boolean>;
     isSuccess: Signal<boolean>;

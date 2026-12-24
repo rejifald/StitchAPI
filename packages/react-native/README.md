@@ -84,6 +84,8 @@ function Inbox() {
 }
 ```
 
+The screen keeps showing the data it has while a refetch runs; `isFetching` says one is in flight. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle).
+
 `useReconnectRefetch` takes the NetInfo module positionally; pass the options envelope (`{ netInfo, enabled }`) when you also need `enabled`. Both subscriptions are also available as plain functions — `onAppActive(appState, cb)` and `onReconnect(netInfo, cb)` — for use outside React.
 
 ## The persistent store

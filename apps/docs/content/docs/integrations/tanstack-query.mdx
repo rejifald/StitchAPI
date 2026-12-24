@@ -74,6 +74,17 @@ different altitudes:
 | **Invalidation**     | not its job                                          | `queryClient.invalidateQueries`, mutations           |
 | **Lifecycle**        | none — it is a function                              | subscriptions, refetch on focus/reconnect, `enabled` |
 
+## Cancellation
+
+`stitchQueryOptions` hands TanStack's `signal` to the stitch, so a query TanStack cancels
+(the component unmounts, the key changes, you call `queryClient.cancelQueries`) severs the
+request and stops its retries. A `signal` of your own in the input still works; either one
+aborts. In a hand-written `queryFn`, pass it yourself:
+
+```tsx
+queryFn: ({ signal }) => getUser({ params: { id }, signal });
+```
+
 ## Let the stitch throw — don't use `.safe()` here
 
 TanStack Query discriminates success from failure by whether `queryFn` **throws**.

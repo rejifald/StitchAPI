@@ -21,6 +21,7 @@ import {
     type StitchLike,
     type StitchQuery,
     type StitchQueryResult,
+    changeKey,
     createStitchQuery,
     stitchKey,
 } from '@stitchapi/query-core';
@@ -77,13 +78,15 @@ export interface VueUseStitchResult<T> {
     readonly error: ComputedRef<unknown>;
     /** Accumulated `delta` chunks, in arrival order. */
     readonly chunks: ComputedRef<readonly unknown[]>;
+    /** A run is in flight, a background refetch included. */
+    readonly isFetching: ComputedRef<boolean>;
     readonly isPending: ComputedRef<boolean>;
     readonly isError: ComputedRef<boolean>;
     readonly isSuccess: ComputedRef<boolean>;
     readonly isStreaming: ComputedRef<boolean>;
-    /** Abort the in-flight run and re-run from scratch. */
+    /** Run again (aborting a run in flight), keeping the current `data` on display meanwhile. */
     refetch: () => void;
-    /** Abort the in-flight run, if any. */
+    /** Abort the in-flight run, if any, and settle as `error` with an `AbortError`. */
     cancel: () => void;
 }
 
@@ -115,62 +118,10 @@ export interface VueUseStitchOptions<T> extends Omit<
 // Shared driver
 // ---------------------------------------------------------------------------
 
-// A structural key of the input so an equal-shaped literal does not re-create the
-// handle, but `{ id: 1 }` → `{ id: 2 }` does. Mirrors `@stitchapi/react`.
-//
-// The CHANGE KEY: a string that differs whenever the input differs, so the handle is re-created
-// (and the call re-run) exactly when it should be. It is NOT the query key, and the difference is
-// the point: `stitchKey.input` digests every secret for a key that is persisted and shown in
-// devtools, while this one keeps the raw values so a changed `Authorization` header is a change.
-// So it never leaves this module — not returned, not logged, not exported, never in a query key —
-// and lives only as a dependency in memory. `@stitchapi/react` carries the same private copy.
-//
-// Deterministic for every input: the runtime-only `signal` / `onProgress` are dropped (an inline
-// `onProgress` is a fresh function each render and would loop), record keys are sorted, a `bigint`
-// is written as its digits plus `n` (`JSON.stringify` throws on it, and the old fallback — a
-// random key — refetched on every render), a function or `undefined` as a bare `u`, and a cycle
-// as a `[Circular]` marker rather than an exception.
-function changeKey(input: unknown): string {
-    if (input === null || input === undefined) return 'null';
-    if (typeof input !== 'object' || Array.isArray(input))
-        return serialise(input, []);
-    const {
-        signal: _signal,
-        onProgress: _onProgress,
-        ...rest
-    } = input as { signal?: unknown; onProgress?: unknown } & Record<
-        string,
-        unknown
-    >;
-    return serialise(rest, []);
-}
-
-function serialise(value: unknown, ancestors: object[]): string {
-    if (typeof value === 'bigint') return `${value.toString()}n`;
-    if (
-        value === undefined ||
-        typeof value === 'function' ||
-        typeof value === 'symbol'
-    )
-        return 'u';
-    if (typeof value !== 'object' || value === null)
-        return JSON.stringify(value);
-    if (typeof (value as { toJSON?: unknown }).toJSON === 'function')
-        return JSON.stringify(value);
-    if (ancestors.includes(value)) return '"[Circular]"';
-    ancestors.push(value);
-    const out = Array.isArray(value)
-        ? `[${value.map((v) => serialise(v, ancestors)).join(',')}]`
-        : `{${Object.keys(value)
-              .sort()
-              .map(
-                  (k) =>
-                      `${JSON.stringify(k)}:${serialise((value as Record<string, unknown>)[k], ancestors)}`,
-              )
-              .join(',')}}`;
-    ancestors.pop();
-    return out;
-}
+// The re-create trigger is query-core's `changeKey`: an equal-shaped literal does not
+// re-create the handle, `{ id: 1 }` → `{ id: 2 }` does. It holds RAW SECRET VALUES, so it
+// stays a dependency in memory: never returned, never logged, never re-exported and never
+// in a query key.
 
 // `input` and `options` may be passed as plain values, refs, or getters so a
 // composable in a `<script setup>` re-runs the call when they change. `toValue`
@@ -186,41 +137,41 @@ function useStitchInternal<T>(
     // never tears. `shallowRef` is deliberate: the snapshot is already immutable,
     // so deep reactivity would only add overhead.
     const snapshot = shallowRef<StitchQueryResult<T>>(
-        // Seed with a synchronous read below once the first handle exists; this
-        // placeholder is replaced before any consumer can observe it.
+        // Filled by the first `build()` below, before any consumer can observe it.
         undefined as unknown as StitchQueryResult<T>,
     );
 
-    let query: StitchQuery<T> | undefined;
+    // Read when a run settles, so the callbacks are always the current ones, whether
+    // `options` is a plain object, a ref or a getter.
+    const callbacks = {
+        get onSuccess() {
+            return toValue(options).onSuccess;
+        },
+        get onError() {
+            return toValue(options).onError;
+        },
+    };
+
+    let query!: StitchQuery<T>;
     let unsubscribe: (() => void) | undefined;
 
-    // (Re)build the handle for the current input/options. Tears down the previous
-    // one first so a superseded run can't keep publishing.
+    const mirror = (): void => {
+        snapshot.value = query.getSnapshot();
+    };
+
+    // (Re)build the handle for the current input/options. Leaving the previous handle
+    // aborts its run; subscribing to the new one starts the next.
     function build(): void {
         unsubscribe?.();
-        query?.destroy();
-
-        const opts = toValue(options);
-        const resolvedInput = toValue(input);
+        const { mode, enabled } = toValue(options);
         query = createStitchQuery<T>(
             stitch,
-            resolvedInput,
-            compact({
-                streaming,
-                mode: opts.mode,
-                enabled: opts.enabled,
-                onSuccess: opts.onSuccess,
-                onError: opts.onError,
-            }),
+            toValue(input),
+            compact({ streaming, mode, enabled }),
         );
-
-        // Seed synchronously (the store may already be `pending`), then track.
-        snapshot.value = query.getSnapshot();
-        unsubscribe = query.subscribe(() => {
-            // `query` is non-null here — the listener can only fire while the
-            // handle that registered it is live.
-            snapshot.value = query!.getSnapshot();
-        });
+        query.setCallbacks(callbacks);
+        unsubscribe = query.subscribe(mirror);
+        mirror();
     }
 
     build();
@@ -241,13 +192,15 @@ function useStitchInternal<T>(
             opts.enabled ?? null,
         ]);
     };
-    watch(depKey, () => build());
+    watch(depKey, () => {
+        build();
+    });
 
-    // Drop listeners and abort the run when the owning scope (component / manual
-    // `effectScope`) is disposed.
+    // Leaving aborts the run when the owning scope (component / manual `effectScope`)
+    // is disposed. That publishes nothing, so take the settled state by hand.
     onScopeDispose(() => {
         unsubscribe?.();
-        query?.destroy();
+        mirror();
     });
 
     const field = <K extends keyof StitchQueryResult<T>>(
@@ -260,12 +213,17 @@ function useStitchInternal<T>(
         data: field('data'),
         error: field('error'),
         chunks: field('chunks'),
+        isFetching: field('isFetching'),
         isPending: field('isPending'),
         isError: field('isError'),
         isSuccess: field('isSuccess'),
         isStreaming: field('isStreaming'),
-        refetch: () => query?.refetch(),
-        cancel: () => query?.cancel(),
+        refetch: () => {
+            query.refetch();
+        },
+        cancel: () => {
+            query.cancel();
+        },
     };
 }
 
@@ -278,7 +236,8 @@ function useStitchInternal<T>(
  *
  * `input` and `options` accept a plain value, a `ref`, or a getter — change any
  * of them and the query is re-created (and re-fetched) when a structural key
- * shifts. The in-flight run is aborted when the scope is disposed.
+ * shifts. The in-flight run is aborted when the scope is disposed. The latest
+ * `onSuccess` / `onError` are always the ones called; changing them does not re-fetch.
  *
  * @example
  * ```vue

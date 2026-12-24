@@ -1018,7 +1018,8 @@ async function* attemptLoop(
 // Wraps attemptLoop with a circuit breaker (when configured). When the breaker is OPEN it
 // fast-fails BEFORE any network call (emitting a `circuit` progress event), so a failing
 // dependency stops being hammered; a success closes it, a failure (re)opens it. With no
-// `circuit` config this is a transparent pass-through.
+// `circuit` config this is a transparent pass-through. A run its own caller aborted says nothing
+// about the host, so it records neither a failure nor a success.
 async function* attemptWithCircuit(
     rt: Runtime,
     baseReq: AdapterRequest,
@@ -1061,7 +1062,7 @@ async function* attemptWithCircuit(
         await circuit.onSuccess();
         return settled;
     } catch (e) {
-        if (!(e instanceof CircuitOpenError)) {
+        if (!(e instanceof CircuitOpenError) && !baseReq.signal?.aborted) {
             const opened = await circuit.onFailure();
             if (opened)
                 yield {

@@ -22,6 +22,7 @@ const EXPORTS = [
     'StitchQueryOptions',
     'StitchQueryResult',
     'StitchQueryStatus',
+    'changeKey',
     'createStitchQuery',
     'stitchKey',
     'stitchQueryOptions',

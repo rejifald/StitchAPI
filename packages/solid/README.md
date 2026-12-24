@@ -45,7 +45,7 @@ function Profile(props: { id: string }) {
 }
 ```
 
-`input` and `options` may be plain values (read once) or accessors (`() => props.id`, a signal getter) — when an accessor's value changes the handle is recreated and re-fetched. The in-flight run is aborted on scope teardown (`onCleanup`).
+`input` and `options` may be plain values (read once) or accessors (`() => props.id`, a signal getter) — when the input accessor's value, `mode` or `enabled` changes, the handle is recreated and re-fetched. The in-flight request is aborted on scope teardown (`onCleanup`). `refetch()` keeps `data` on display while it runs, with `isFetching` set. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle).
 
 ## `createStitchStream` — live deltas
 
@@ -84,6 +84,7 @@ interface StitchStore<T> {
         data: T | undefined;
         error: unknown;
         chunks: readonly unknown[];
+        isFetching: boolean;
         isPending: boolean;
         isError: boolean;
         isSuccess: boolean;

@@ -41,7 +41,7 @@ pnpm add @stitchapi/svelte@rc @stitchapi/query-core@rc stitchapi@rc svelte
 {/if}
 ```
 
-The run starts on the store's first subscriber (so `$user` fetches when the component mounts) and is aborted when the last subscriber leaves (component teardown). Call `refetch()` to re-run, `cancel()` to abort. Re-create the store when `input` changes — derive it in a `$:` block keyed on the input.
+The run starts on the store's first subscriber (so `$user` fetches when the component mounts) and is aborted when the last subscriber leaves (component teardown); subscribing again starts a new run. Call `refetch()` to re-run, `cancel()` to abort. `refetch()` keeps `data` on display while it runs, with `isFetching` set. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle). Re-create the store when `input` changes — derive it in a `$:` block keyed on the input.
 
 ## `stitchStreamStore` — live deltas
 
@@ -71,6 +71,7 @@ interface StitchQueryResult<T> {
     data: T | undefined;
     error: unknown;
     chunks: readonly unknown[];
+    isFetching: boolean;
     isPending: boolean;
     isError: boolean;
     isSuccess: boolean;

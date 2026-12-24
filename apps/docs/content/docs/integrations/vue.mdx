@@ -58,9 +58,11 @@ const { data, isPending, isError, refetch } = useStitch(getUser, () => ({
 </template>
 ```
 
-The query is re-created (and re-fetched) when the stitch's name or a structural
-key of `input` changes. The in-flight run is aborted when the component's scope is
-disposed (`onScopeDispose`).
+The query is re-created (and re-fetched) when a structural key of `input` changes.
+The in-flight request is aborted when the component's scope is disposed
+(`onScopeDispose`). `refetch()` keeps `data` on display while it runs, with
+`isFetching` set. The rules are the same in every binding: see
+[the query lifecycle](/docs/integrations/react#the-query-lifecycle).
 
 ## `useStitchStream` — live deltas
 
@@ -90,8 +92,8 @@ const { chunks, isStreaming } = useStitchStream(chat, () => ({
 ```
 
 Both composables return the same shape — `data`, `error`, `status`, `chunks`, the
-`isPending` / `isError` / `isSuccess` / `isStreaming` flags (each a `ComputedRef`),
-plus `refetch` and `cancel`.
+`isFetching` / `isPending` / `isError` / `isSuccess` / `isStreaming` flags (each a
+`ComputedRef`), plus `refetch` and `cancel`.
 
 ## The shared store: `@stitchapi/query-core`
 
