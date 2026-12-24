@@ -10,6 +10,7 @@ export default defineConfig({
     resolve: {
         alias: [
             { find: /^stitchapi\/testing$/, replacement: src('testing.ts') },
+            { find: /^stitchapi\/trace$/, replacement: src('trace-view.ts') },
             { find: /^stitchapi$/, replacement: src('index.ts') },
         ],
     },

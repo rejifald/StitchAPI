@@ -163,6 +163,20 @@
                 "default": "./lib/sse-emit.js"
             }
         },
+        "./trace": {
+            "browser": {
+                "types": "./lib/trace-view.d.mts",
+                "default": "./lib/trace-view.mjs"
+            },
+            "import": {
+                "types": "./lib/trace-view.d.mts",
+                "default": "./lib/trace-view.mjs"
+            },
+            "require": {
+                "types": "./lib/trace-view.d.ts",
+                "default": "./lib/trace-view.js"
+            }
+        },
         "./stream": {
             "browser": {
                 "types": "./lib/stream.d.mts",

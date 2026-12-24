@@ -13,6 +13,13 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`stitchapi/trace`: a custom `TraceSink` can log an event without logging a secret.**
+  ([#728](https://github.com/rejifald/StitchAPI/issues/728)) `traceView(event, ctx)` returns
+  `{ type, level, name, message, fields }` with metadata only (no payload, no URL userinfo or
+  query), or `null` for `delta` and `info`. The subpath also exports `redactEventForTransport` and
+  `scrubUrl` for a sink that wants the full event. `@stitchapi/pino`, `@stitchapi/nest`,
+  `@stitchapi/fastify` and `@stitchapi/sentry` are built on it, with unchanged output, so they need
+  the `stitchapi` release that adds it. `pino` and `sentry` now require `^1.0.0-rc.9` or later.
 - **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
   commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
 increase-if-necessary`, so it leaves a range that already admits the new release alone.

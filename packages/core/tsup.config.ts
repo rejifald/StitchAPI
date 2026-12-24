@@ -64,6 +64,8 @@ export default defineConfig([
             'src/sse.ts',
             // server-side SSE emission kit shared by the HTTP adapters → stitchapi/sse-emit
             'src/sse-emit.ts',
+            // metadata-only event view + redactors for custom sinks → stitchapi/trace; root never imports it
+            'src/trace-view.ts',
             'src/stream.ts',
             'src/download.ts',
             // the postMessage surface (ADR 0009) → stitchapi/postmessage
