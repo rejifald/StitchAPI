@@ -56,6 +56,7 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
     To migrate, check streaming stitches (and seams they inherit from) that declare `retry`, `timeout`
     or `circuit`: the options now take effect.
+
 - **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
   `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
   It was `{ error: 'Bad Gateway' }` on the hosts, `{ error, status }` on `serve` and Nest's own shape
