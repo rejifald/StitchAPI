@@ -34,6 +34,8 @@
             "stitchapi/auth": ["../core/src/auth.ts"],
             "stitchapi/http-error": ["../core/src/http-error.ts"],
             "stitchapi/sse-emit": ["../core/src/sse-emit.ts"],
+            "stitchapi/testing": ["../core/src/testing.ts"],
+            "stitchapi/trace": ["../core/src/trace-view.ts"],
             "stitchapi": ["../core/src/index.ts"]
         }
     },
