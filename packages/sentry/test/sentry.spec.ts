@@ -234,6 +234,28 @@ describe('sentrySink', () => {
         });
     });
 
+    test('drops userinfo and the fragment from a protocol-relative URL', () => {
+        const { sentry, breadcrumbs, captures } = mockSentry();
+        sentrySink(sentry, { lifecycle: true }).handle(
+            {
+                type: 'start',
+                name: 'getUser',
+                method: 'GET',
+                url: '//alice:s3cr3t@api.example.com/users/1#token=k3y',
+                input: {},
+                at: 0,
+            },
+            ctx,
+        );
+
+        expect(JSON.stringify({ breadcrumbs, captures })).not.toMatch(
+            /s3cr3t|alice|k3y/,
+        );
+        expect(breadcrumbs[0]!.data).toMatchObject({
+            url: '//api.example.com/users/1#…',
+        });
+    });
+
     test('metadata only: no secret query, no input/data/chunk reaches Sentry', () => {
         const { sentry, breadcrumbs, captures } = mockSentry();
         const sink = sentrySink(sentry, { lifecycle: true });

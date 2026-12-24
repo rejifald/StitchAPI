@@ -11,18 +11,13 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 ### `StitchErrorLike`
 
 ```ts
-type StitchErrorLike = Error & {
-    status?: number;
-};
+export type { StitchErrorLike } from 'stitchapi/http-error';
 ```
 
 ### `StitchErrorOptions`
 
 ```ts
-interface StitchErrorOptions {
-    status?: number | ((err: StitchErrorLike) => number);
-    body?: (err: StitchErrorLike, status: number) => unknown;
-}
+export type { StitchErrorOptions } from 'stitchapi/http-error';
 ```
 
 ### `StitchEventSource`
@@ -44,7 +39,7 @@ interface StreamStitchSseOptions extends SseEmitOptions {
 
 ```ts
 declare const stitchError: {
-    readonly is: typeof isStitchError;
+    readonly is: typeof isStitchFailure;
     readonly map: typeof stitchErrorResponse;
 };
 ```
@@ -58,12 +53,6 @@ declare function streamStitchSse<T>(source: StitchEventSource<T>, options?: Stre
 ## Referenced, not exported
 
 Declarations the exports above reach without exporting them. A consumer still depends on their shape.
-
-### `isStitchError`
-
-```ts
-declare function isStitchError(err: unknown): err is StitchErrorLike;
-```
 
 ### `stitchErrorResponse`
 

@@ -81,7 +81,7 @@ describe('streamStitchSse — delta mapping', () => {
         app.get('/x', (c) => streamStitchSse(c, holder));
 
         const body = await (await app.request('/x')).text();
-        expect(dataLines(body)).toEqual(['data: held']);
+        expect(dataLines(body)).toEqual(['data: held', 'data: {}']);
     });
 
     test('a custom data mapper pulls text out of a structured chunk', async () => {
@@ -155,14 +155,14 @@ describe('streamStitchSse — control events', () => {
         );
 
         const body = await (await app.request('/x')).text();
-        expect(dataLines(body)).toEqual(['data: only-this']);
+        expect(dataLines(body)).toEqual(['data: only-this', 'data: {}']);
         // The result value is a control payload — it must never reach the wire.
         expect(body).not.toContain('SHOULD-NOT-APPEAR');
     });
 });
 
 describe('streamStitchSse — error paths', () => {
-    test('by default an error event writes a generic event: error frame (raw message withheld), while error.observe still gets the real failure', async () => {
+    test('by default an error event writes a generic stitch-error frame (raw message withheld), while error.observe still gets the real failure', async () => {
         let captured: unknown;
         const app = new Hono();
         app.get('/x', (c) =>
@@ -195,8 +195,8 @@ describe('streamStitchSse — error paths', () => {
 
         const body = await (await app.request('/x')).text();
         expect(body).toContain('data: a');
-        expect(body).toContain('event: error');
-        expect(body).toContain('data: error');
+        expect(body).toContain('event: stitch-error');
+        expect(body).toContain('data: {"status":502,"message":"Bad Gateway"}');
         // The raw message is withheld from the client by default …
         expect(body).not.toContain('payments.internal.corp');
         expect(body).not.toContain('ENOTFOUND');
@@ -228,11 +228,11 @@ describe('streamStitchSse — error paths', () => {
         );
 
         const body = await (await app.request('/x')).text();
-        expect(body).toContain('event: error');
+        expect(body).toContain('event: stitch-error');
         expect(body).toContain('data: upstream failed');
     });
 
-    test('a throw mid-stream is caught: error.observe fires and a final generic event: error frame is written (raw message withheld)', async () => {
+    test('a throw mid-stream is caught: error.observe fires and a final generic stitch-error frame is written (raw message withheld)', async () => {
         let captured: unknown;
         async function* boom(): AsyncGenerator<StitchEvent, void> {
             yield { type: 'delta', chunk: 'a', at: 0 };
@@ -252,8 +252,10 @@ describe('streamStitchSse — error paths', () => {
 
         const body = await (await app.request('/x')).text();
         expect(body).toContain('data: a');
-        expect(body).toContain('event: error');
-        expect(body).toContain('data: error');
+        expect(body).toContain('event: stitch-error');
+        expect(body).toContain(
+            'data: {"status":500,"message":"Internal Server Error"}',
+        );
         expect(body).not.toContain('payments.internal.corp');
         expect(body).not.toContain('ENOTFOUND');
         // error.observe still sees the real thrown error server-side.
@@ -274,7 +276,7 @@ describe('streamStitchSse — error paths', () => {
         );
 
         const body = await (await app.request('/x')).text();
-        expect(body).toContain('event: error');
+        expect(body).toContain('event: stitch-error');
         expect(body).toContain('data: stream blew up');
     });
 });

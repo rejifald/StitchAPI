@@ -282,6 +282,8 @@ const search = stitch({
 });
 ```
 
+## Write a safe custom sink
+
 A `TraceSink` is just `{ handle(event, ctx), flush?() }` — implement those two
 and you have a custom consumer you can pass to `trace` or `multiplex`. The same
 shape backs the console, JSONL, and OTLP sinks, which is why all three come from
@@ -292,15 +294,45 @@ union a sink receives. A sink only observes: if its `handle` throws or rejects, 
 call goes on unaffected and a warning is printed once for that sink, naming the
 kind of error but never the event.
 
+The event your `handle` receives is **raw**. A `start` event's `input.headers`
+still holds `authorization` and `cookie`, its `url` can hold a credential, and
+`result` and `delta` carry the response itself. Log `traceView` from
+`stitchapi/trace`, not the event:
+
+```ts twoslash
+import { type TraceSink, stitch } from 'stitchapi';
+import { traceView } from 'stitchapi/trace';
+
+const sink: TraceSink = {
+    handle(event, ctx) {
+        const view = traceView(event, ctx);
+        if (view) console[view.level](view.message, view.fields);
+    },
+};
+
+const search = stitch({
+    baseUrl: 'https://api.example.com',
+    path: '/search',
+    trace: sink,
+});
+```
+
+A view is `{ type, level, name, message, fields }`. It holds metadata only: no
+request input, result data, `delta` chunk or drift `sample`, and a URL loses its
+userinfo, its whole query and its fragment. It is `null` for `delta` and `info`, so those are
+never logged. The pino, NestJS, Fastify and Sentry sinks are built on it.
+
+If your sink needs the full event, `stitchapi/trace` also exports
+`redactEventForTransport`, which scrubs the credentials a `start` event echoes
+back, and `scrubUrl`. It keeps the payload: `result` data and `delta` chunks pass
+through as they are.
+
 <Callout type="warn">
     **Anti-pattern:** don't assume a custom `TraceSink` inherits the built-in
-    `[REDACTED]` scrubbing and write the raw event payload straight to your
-    destination — its headers still carry the live secret (`authorization`,
-    `cookie`, `x-api-key`), so a `handle` that logs them verbatim leaks a
-    credential the call resolves but the caller never sees; scrub the same
-    header denylist inside your `handle` before you persist, or wrap the
-    built-in sink via `multiplex` so redaction runs first. See [Capability, not
-    credential](/docs/concepts/capability-not-credential).
+    `[REDACTED]` scrubbing. `multiplex` does not redact either: every sink in it
+    receives the same raw event. A `handle` that writes the event verbatim leaks
+    a credential the call resolves but the caller never sees. See [Capability,
+    not credential](/docs/concepts/capability-not-credential).
 </Callout>
 
 <Callout type="info">

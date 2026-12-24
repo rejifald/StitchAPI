@@ -11,11 +11,13 @@
 // framework and NO `node:*` — its only runtime import is its `stitchapi` peer
 // (for the shared secret-key predicate) — so it is browser- and edge-safe.
 //
-// The store owns the lifecycle the engine deliberately leaves to a host: it runs
-// the call under an `AbortController`, publishes status transitions to listeners,
-// `cancel()`s by aborting, and `refetch()`es by re-running. For a streaming
-// surface it consumes `.stream()` and pushes a state update as each `delta`
-// arrives — the reactive differentiator over plain request/response query libs.
+// The store owns the lifecycle the engine deliberately leaves to a host, so that a
+// framework binding only has to mirror snapshots into its own state. Subscribers
+// drive it: the first one starts the run, the last one leaving aborts it, and a
+// later one starts again. The run's `AbortSignal` reaches the stitch, so an abort
+// severs the request. For a streaming surface it consumes `.stream()` and pushes a
+// state update as each `delta` arrives — the reactive differentiator over plain
+// request/response query libs.
 import { secrets } from 'stitchapi';
 import type { Stitch, StitchEvent } from 'stitchapi';
 
@@ -23,8 +25,16 @@ import type { Stitch, StitchEvent } from 'stitchapi';
 // Public types
 // ---------------------------------------------------------------------------
 
-/** The lifecycle status of a query. `'streaming'` is entered when a streaming
- * surface has emitted at least one `delta` but not yet its terminal `result`. */
+/**
+ * The lifecycle status of a query: what there is to SHOW. Whether a run is in flight is a separate
+ * question, answered by {@link StitchQueryResult.isFetching}.
+ *
+ * - `'idle'`: `enabled: false` and never fetched.
+ * - `'pending'`: no data yet. An enabled query reads `pending` from creation.
+ * - `'streaming'`: a streaming surface has emitted at least one `delta` but not yet its `result`.
+ * - `'success'` / `'error'`: how the last run settled. A refetch that has data on display leaves
+ *   the status as it is until the new run settles (or its first `delta` arrives).
+ */
 export type StitchQueryStatus =
     'idle' | 'pending' | 'streaming' | 'success' | 'error';
 
@@ -36,13 +46,18 @@ export type StitchQueryStatus =
  */
 export interface StitchQueryResult<T> {
     readonly status: StitchQueryStatus;
-    /** The validated output (unary) or the latest streamed value (streaming). */
+    /** The validated output (unary) or the latest streamed value (streaming). Kept through a
+     * refetch, a failure and a `cancel()`: only a newer value replaces it. */
     readonly data: T | undefined;
-    /** The thrown reason on failure (a `StitchError` from core, or any throw). */
+    /** The thrown reason on failure (a `StitchError` from core, or any throw), or an error named
+     * `AbortError` after `cancel()`. */
     readonly error: unknown;
     /** Accumulated `delta` chunks, in arrival order. Empty for a unary call, or
      * when `mode: 'replace'` (only the latest chunk is kept on `data`). */
     readonly chunks: readonly unknown[];
+    /** `true` while any run is in flight, a background refetch included. `status` does not say
+     * this: a refetch with data on display reads `success` with `isFetching: true`. */
+    readonly isFetching: boolean;
     /** `status === 'pending'` — a convenience flag for the common render branch. */
     readonly isPending: boolean;
     /** `status === 'error'`. */
@@ -69,27 +84,51 @@ export interface CreateStitchQueryOptions<T> {
      * Ignored for a unary call.
      */
     readonly mode?: 'append' | 'replace';
-    /** Run the call immediately on creation. Default `true`. Set `false` to start
-     * `idle` and fetch lazily via `refetch()`. */
+    /** Let the first subscriber start the run. Default `true`. Set `false` to start
+     * `idle` and fetch only via `refetch()`. */
     readonly enabled?: boolean;
-    /** Called with the validated value on success (unary or stream terminal). */
+    /** Called with the validated value on success (unary or stream terminal). Replace it later
+     * with {@link StitchQuery.setCallbacks}. */
     readonly onSuccess?: (data: T) => void;
-    /** Called with the thrown reason on failure. */
+    /** Called with the thrown reason on failure. Not called for a `cancel()` or for a run aborted
+     * because its last subscriber left. */
     readonly onError?: (error: unknown) => void;
 }
 
-/** A subscribable query handle — the shape `useSyncExternalStore` consumes. */
+/**
+ * A subscribable query handle — the shape `useSyncExternalStore` consumes.
+ *
+ * Creating one has no side effect. Subscribers drive the run, so a framework that mounts, unmounts
+ * and mounts again on one handle (React StrictMode, a re-subscribed Svelte store) works without
+ * the binding doing anything about it.
+ */
 export interface StitchQuery<T> {
-    /** Register a listener; returns an unsubscribe function. */
+    /**
+     * Register a listener; returns an unsubscribe function. The FIRST subscriber starts the run
+     * (when `enabled`, and unless a `refetch()` is already in flight); the LAST one leaving aborts
+     * the run in flight. That run publishes nothing: the state returns to what it was before it.
+     * The next subscriber starts again.
+     */
     subscribe(listener: () => void): () => void;
     /** The current immutable state. Identity-stable between real changes. */
     getSnapshot(): StitchQueryResult<T>;
-    /** Abort the in-flight run (if any) and re-run from scratch. */
+    /** Abort the in-flight run (if any) and run again, with or without subscribers. The previous
+     * `data` stays on display until the new run replaces it. */
     refetch(): void;
-    /** Abort the in-flight run, if any. Leaves the last state in place; the run
-     * settles as an `error` carrying the abort reason. */
+    /** Abort the in-flight run and settle as `error` carrying an error named `AbortError`. `data`
+     * is kept and `onError` is not called. Does nothing when no run is in flight. */
     cancel(): void;
-    /** Abort and drop all listeners — call when the owner unmounts. */
+    /**
+     * Replace `onSuccess` and `onError` without re-creating the handle; a callback left out is
+     * removed. The object is read when a run SETTLES, not now, so a caller whose callbacks live in
+     * something reactive can hand over one object with getters and never call this again.
+     */
+    setCallbacks(callbacks: {
+        readonly onSuccess?: ((data: T) => void) | undefined;
+        readonly onError?: ((error: unknown) => void) | undefined;
+    }): void;
+    /** End the handle for good: abort, drop every listener, and never run again. Optional: an
+     * unmount only needs to unsubscribe. */
     destroy(): void;
 }
 
@@ -150,26 +189,39 @@ interface Core<T> {
     chunks: readonly unknown[];
 }
 
-const IDLE: StitchQueryResult<never> = freeze<never>({
-    status: 'idle',
-    data: undefined,
-    error: undefined,
-    chunks: [],
-});
-
-function freeze<T>(partial: Core<T>): StitchQueryResult<T> {
-    const { status } = partial;
+function freeze<T>(core: Core<T>, isFetching: boolean): StitchQueryResult<T> {
+    const { status } = core;
     const state: StitchQueryResult<T> = {
         status,
-        data: partial.data,
-        error: partial.error,
-        chunks: partial.chunks,
+        data: core.data,
+        error: core.error,
+        chunks: core.chunks,
+        isFetching,
         isPending: status === 'pending',
         isError: status === 'error',
         isSuccess: status === 'success',
         isStreaming: status === 'streaming',
     };
     return Object.freeze(state);
+}
+
+const empty = (status: 'idle' | 'pending'): Core<never> => ({
+    status,
+    data: undefined,
+    error: undefined,
+    chunks: [],
+});
+
+/** One execution of the call. Identity is the staleness guard: only the store's current run may
+ * publish. */
+interface Run<T> {
+    readonly link: LinkedAbort;
+    /** What to go back to if the run is dropped before it settles. */
+    readonly before: {
+        readonly state: StitchQueryResult<T>;
+        readonly hasData: boolean;
+    };
+    settled: boolean;
 }
 
 /**
@@ -194,147 +246,133 @@ export function createStitchQuery<T>(
     input: unknown,
     options: CreateStitchQueryOptions<T> = {},
 ): StitchQuery<T> {
-    const {
-        streaming = false,
-        mode = 'append',
-        enabled = true,
-        onSuccess,
-        onError,
-    } = options;
+    const { streaming = false, mode = 'append', enabled = true } = options;
 
-    const listeners = new Set<() => void>();
-    let state = IDLE as StitchQueryResult<T>;
-    let controller: AbortController | undefined;
-    // A token guards against a stale run resolving after a newer refetch/cancel:
-    // every run captures the token live at start, and only the current run may
-    // publish.
-    let runToken = 0;
+    const subscribers = new Set<{ readonly listener: () => void }>();
+    let callbacks: Parameters<StitchQuery<T>['setCallbacks']>[0] = options;
+    let state: StitchQueryResult<T> = freeze<T>(
+        empty(enabled ? 'pending' : 'idle'),
+        false,
+    );
+    // Whether a value has ever arrived — not `data !== undefined`, because a stitch may resolve to
+    // `undefined` (a 204).
+    let hasData = false;
+    let run: Run<T> | undefined;
     let destroyed = false;
 
-    function setState(next: StitchQueryResult<T>): void {
-        state = next;
-        for (const l of listeners) l();
-    }
+    const inFlight = (): Run<T> | undefined => (run?.settled ? undefined : run);
 
-    function abortCurrent(reason?: unknown): void {
-        controller?.abort(reason);
-        controller = undefined;
-    }
-
-    async function runUnary(token: number): Promise<void> {
-        try {
-            const value = await stitch(input);
-            if (token !== runToken || destroyed) return;
-            setState(
-                freeze<T>({
-                    status: 'success',
-                    data: value,
-                    error: undefined,
-                    chunks: [],
-                }),
-            );
-            onSuccess?.(value);
-        } catch (error) {
-            if (token !== runToken || destroyed) return;
-            setState(
-                freeze<T>({
-                    status: 'error',
-                    data: undefined,
-                    error,
-                    chunks: [],
-                }),
-            );
-            onError?.(error);
-        }
-    }
-
-    async function runStream(token: number): Promise<void> {
-        const collected: unknown[] = [];
-        try {
-            for await (const event of stitch(input).stream()) {
-                if (token !== runToken || destroyed) return;
-                if (event.type === 'delta') {
-                    if (mode === 'append') {
-                        collected.push(event.chunk);
-                        setState(
-                            freeze<T>({
-                                status: 'streaming',
-                                data: collected.slice() as unknown as T,
-                                error: undefined,
-                                chunks: collected.slice(),
-                            }),
-                        );
-                    } else {
-                        setState(
-                            freeze<T>({
-                                status: 'streaming',
-                                data: event.chunk as T,
-                                error: undefined,
-                                chunks: [],
-                            }),
-                        );
-                    }
-                } else if (event.type === 'result') {
-                    const value = event.data;
-                    setState(
-                        freeze<T>({
-                            status: 'success',
-                            data: value,
-                            error: undefined,
-                            chunks: mode === 'append' ? collected.slice() : [],
-                        }),
-                    );
-                    onSuccess?.(value);
-                } else if (event.type === 'error') {
-                    const error = new Error(event.message);
-                    setState(
-                        freeze<T>({
-                            status: 'error',
-                            data: undefined,
-                            error,
-                            chunks: mode === 'append' ? collected.slice() : [],
-                        }),
-                    );
-                    onError?.(error);
-                }
-            }
-        } catch (error) {
-            if (token !== runToken || destroyed) return;
-            setState(
-                freeze<T>({
-                    status: 'error',
-                    data: undefined,
-                    error,
-                    chunks: mode === 'append' ? collected.slice() : [],
-                }),
-            );
-            onError?.(error);
-        }
+    function publish(core: Core<T>): void {
+        state = freeze(core, inFlight() !== undefined);
+        for (const { listener } of subscribers) listener();
     }
 
     function start(): void {
         if (destroyed) return;
-        abortCurrent(new DOMExceptionLike('The query was superseded.'));
-        const token = ++runToken;
-        controller = new AbortController();
-        setState(
-            freeze<T>({
-                status: 'pending',
-                data: undefined,
-                error: undefined,
-                chunks: [],
-            }),
-        );
+        const superseded = inFlight();
+        const current: Run<T> = {
+            link: linkAbort(callerSignal(input)),
+            before: superseded?.before ?? { state, hasData },
+            settled: false,
+        };
+        run = current;
+        if (superseded) {
+            // The state already reads as fetching; there is nothing new to say.
+            superseded.link.abort(abortError('The query was superseded.'));
+        } else {
+            publish(hasData ? state : empty('pending'));
+        }
+        // A listener may have cancelled, or refetched, from inside that publish.
         // `void` the promise: errors are folded into state, never unhandled.
-        void (streaming ? runStream(token) : runUnary(token));
+        if (run === current) void drive(current);
     }
 
-    if (enabled) start();
+    async function drive(current: Run<T>): Promise<void> {
+        const { link } = current;
+        try {
+            const call = stitch(withSignal(input, link.signal));
+            if (streaming) await consume(current, call.stream());
+            else succeed(current, await call, []);
+        } catch (error) {
+            fail(current, error);
+        } finally {
+            link.release();
+        }
+    }
+
+    async function consume(
+        current: Run<T>,
+        events: AsyncIterable<StitchEvent<T>>,
+    ): Promise<void> {
+        const collected: unknown[] = [];
+        for await (const event of events) {
+            if (run !== current) return;
+            // The tail after the terminal event (`done`) is read so the engine can finish, and
+            // otherwise ignored.
+            if (current.settled) continue;
+            if (event.type === 'delta') {
+                const append = mode === 'append';
+                if (append) collected.push(event.chunk);
+                hasData = true;
+                publish({
+                    status: 'streaming',
+                    data: (append ? collected.slice() : event.chunk) as T,
+                    error: undefined,
+                    chunks: collected.slice(),
+                });
+            } else if (event.type === 'result') {
+                succeed(current, event.data, collected.slice());
+            } else if (event.type === 'error') {
+                fail(current, new Error(event.message));
+            }
+        }
+        if (!current.settled)
+            fail(current, new Error('The stream ended without a result.'));
+    }
+
+    function succeed(current: Run<T>, data: T, chunks: unknown[]): void {
+        if (run !== current) return;
+        current.settled = true;
+        hasData = true;
+        publish({ status: 'success', data, error: undefined, chunks });
+        const { onSuccess } = callbacks;
+        onSuccess?.(data);
+    }
+
+    function fail(current: Run<T>, error: unknown): void {
+        if (run !== current) return;
+        current.settled = true;
+        settleAsError(error);
+        const { onError } = callbacks;
+        onError?.(error);
+    }
+
+    /** A failure never takes away what is on display. */
+    function settleAsError(error: unknown): void {
+        const { data, chunks } = state;
+        publish({ status: 'error', data, error, chunks });
+    }
+
+    /** Drop the in-flight run without publishing it. */
+    function abandon(message: string): void {
+        const abandoned = inFlight();
+        if (!abandoned) return;
+        run = undefined;
+        ({ state, hasData } = abandoned.before);
+        abandoned.link.abort(abortError(message));
+    }
 
     return {
         subscribe(listener) {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
+            if (destroyed) return () => undefined;
+            // An entry per subscription: the same function subscribed twice is two subscribers.
+            const entry = { listener };
+            subscribers.add(entry);
+            if (subscribers.size === 1 && enabled && !inFlight()) start();
+            return () => {
+                if (subscribers.delete(entry) && subscribers.size === 0)
+                    abandon('The query has no subscribers left.');
+            };
         },
         getSnapshot() {
             return state;
@@ -343,27 +381,147 @@ export function createStitchQuery<T>(
             start();
         },
         cancel() {
-            // Invalidate the in-flight run so its late resolution can't publish.
-            runToken++;
-            abortCurrent(new DOMExceptionLike('The query was cancelled.'));
+            const cancelled = inFlight();
+            if (!cancelled) return;
+            run = undefined;
+            const reason = abortError('The query was cancelled.');
+            cancelled.link.abort(reason);
+            settleAsError(reason);
+        },
+        setCallbacks(next) {
+            callbacks = next;
         },
         destroy() {
             destroyed = true;
-            runToken++;
-            abortCurrent(new DOMExceptionLike('The query was destroyed.'));
-            listeners.clear();
+            subscribers.clear();
+            abandon('The query was destroyed.');
         },
     };
 }
 
-// A minimal `AbortController.abort(reason)` reason that reads like a DOMException
-// without depending on the DOM lib at runtime (browser/edge/node all have
-// `Error`). Carries `name: 'AbortError'` so consumers can branch on it.
-class DOMExceptionLike extends Error {
-    override readonly name = 'AbortError';
-    constructor(message: string) {
-        super(message);
+// ---------------------------------------------------------------------------
+// Abort plumbing
+// ---------------------------------------------------------------------------
+
+/** An abort reason that reads like a `DOMException` without depending on the DOM: its name is
+ * `AbortError`, so consumers can branch on it. */
+function abortError(message: string): Error {
+    return Object.assign(new Error(message), { name: 'AbortError' });
+}
+
+/** A signal of our own that also follows other signals. */
+interface LinkedAbort {
+    readonly signal: AbortSignal;
+    abort(reason?: unknown): void;
+    /** Take our listeners off the followed signals. Aborting does this too. */
+    release(): void;
+}
+
+// By hand rather than `AbortSignal.any`, which React Native lacks. A caller's signal can outlive
+// many runs (one per page, say), so every way a run ends has to take its listener off again.
+function linkAbort(...sources: (AbortSignal | undefined)[]): LinkedAbort {
+    const controller = new AbortController();
+    const links: (() => void)[] = [];
+    const release = (): void => {
+        for (const unlink of links.splice(0)) unlink();
+    };
+    const abort = (reason?: unknown): void => {
+        release();
+        controller.abort(reason);
+    };
+    for (const source of sources) {
+        if (!source) continue;
+        if (source.aborted) {
+            abort(source.reason);
+            break;
+        }
+        const follow = (): void => {
+            abort(source.reason);
+        };
+        source.addEventListener('abort', follow);
+        links.push(() => {
+            source.removeEventListener('abort', follow);
+        });
     }
+    return { signal: controller.signal, abort, release };
+}
+
+/** Is `input` a call envelope, the object a `signal` slot can live on? */
+function isEnvelope(input: unknown): input is { signal?: AbortSignal } {
+    return isWalkable(input) && !Array.isArray(input);
+}
+
+/** The signal the caller put on the input, if any. */
+function callerSignal(input: unknown): AbortSignal | undefined {
+    return isEnvelope(input) ? (input.signal ?? undefined) : undefined;
+}
+
+/** `input` with `signal` on it. A primitive or an array has nowhere to carry one (only a hand-made
+ * stitch-like takes such an input) and goes through as it is. */
+function withSignal(input: unknown, signal: AbortSignal): unknown {
+    if (input === null || input === undefined) return { signal };
+    return isEnvelope(input) ? { ...input, signal } : input;
+}
+
+// ---------------------------------------------------------------------------
+// The change key — "is this a different input?", for bindings that compare inputs
+// ---------------------------------------------------------------------------
+
+/**
+ * For binding authors: a string that differs whenever the input differs, so a binding that is
+ * handed a fresh literal on every render (React, Vue) re-creates its handle exactly when it should.
+ *
+ * **It holds RAW SECRET VALUES. Never put it in a query key, never log it, never return it from a
+ * binding.** That is the difference from {@link stitchKey}: `stitchKey.input` digests every secret
+ * for a key that is persisted and shown in devtools, while this one keeps the raw values so that a
+ * changed `Authorization` header is a change. It lives only as a dependency in memory. No binding
+ * re-exports it.
+ *
+ * Deterministic for every input: the runtime-only `signal` / `onProgress` are dropped (an inline
+ * `onProgress` is a fresh function each render and would loop), record keys are sorted, a `bigint`
+ * is written as its digits plus `n` (`JSON.stringify` throws on it), a function or `undefined` as a
+ * bare `u`, and a cycle as a `[Circular]` marker rather than an exception.
+ */
+export function changeKey(input: unknown): string {
+    if (input === null || input === undefined) return 'null';
+    if (typeof input !== 'object' || Array.isArray(input))
+        return serialise(input, []);
+    const {
+        signal: _signal,
+        onProgress: _onProgress,
+        ...rest
+    } = input as { signal?: unknown; onProgress?: unknown } & Record<
+        string,
+        unknown
+    >;
+    return serialise(rest, []);
+}
+
+function serialise(value: unknown, ancestors: object[]): string {
+    if (typeof value === 'bigint') return `${value.toString()}n`;
+    if (
+        value === undefined ||
+        typeof value === 'function' ||
+        typeof value === 'symbol'
+    )
+        return 'u';
+    if (typeof value !== 'object' || value === null)
+        return JSON.stringify(value);
+    if (typeof (value as { toJSON?: unknown }).toJSON === 'function')
+        return JSON.stringify(value);
+    if (ancestors.includes(value)) return '"[Circular]"';
+    ancestors.push(value);
+    const out = Array.isArray(value)
+        ? `[${value.map((v) => serialise(v, ancestors)).join(',')}]`
+        : `{${Object.keys(value)
+              .sort()
+              .map(
+                  (k) =>
+                      `${JSON.stringify(k)}:${serialise((value as Record<string, unknown>)[k], ancestors)}`,
+              )
+              .join(',')}}`;
+    ancestors.pop();
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -702,6 +860,9 @@ export const stitchKey = {
  * {@link stitchKey}`.of`'s stable, secret-redacted key, so TanStack caches per
  * call without leaking a bearer token into the key or refetching every render.
  *
+ * The `queryFn` passes TanStack's `ctx.signal` to the stitch (merged with the
+ * input's own `signal`), so a query TanStack cancels severs its request.
+ *
  * Named `stitchQueryOptions` (not a bare `queryOptions`) because TanStack Query
  * itself exports a `queryOptions` — the bare name would clash on import. See
  * [ADR 0012](../../../docs/adr/0012-integration-symbol-naming.md).
@@ -720,6 +881,16 @@ export function stitchQueryOptions<T>(
 ): StitchQueryOptions<T> {
     return {
         queryKey: deriveQueryKey(stitch, input),
-        queryFn: () => Promise.resolve(stitch(input)),
+        queryFn: async (ctx) => {
+            // Read once: TanStack's `signal` is a getter that marks the query as abortable.
+            const signal = ctx?.signal;
+            if (!signal) return stitch(input);
+            const link = linkAbort(signal, callerSignal(input));
+            try {
+                return await stitch(withSignal(input, link.signal));
+            } finally {
+                link.release();
+            }
+        },
     };
 }

@@ -62,8 +62,12 @@ export default defineConfig([
             // surfaces (ADR 0005 Decision 10) — subpath-only; the root entry bundles http alone
             'src/graphql.ts',
             'src/sse.ts',
+            // the reply an HTTP server answers a failed stitch with → stitchapi/http-error
+            'src/http-error.ts',
             // server-side SSE emission kit shared by the HTTP adapters → stitchapi/sse-emit
             'src/sse-emit.ts',
+            // metadata-only event view + redactors for custom sinks → stitchapi/trace; root never imports it
+            'src/trace-view.ts',
             'src/stream.ts',
             'src/download.ts',
             // the postMessage surface (ADR 0009) → stitchapi/postmessage

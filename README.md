@@ -151,6 +151,8 @@ Knowing what a tool refuses to be is how you trust what it is:
 
 No server, no codegen, no config files, no implicit inheritance — **only explicit composition.**
 
+StitchAPI is an independent open-source project, on npm since 2024. It is not affiliated with Google Stitch or Qlik Stitch.
+
 ## Features
 
 - **One primitive, scoped to a surface** — `stitch(url | config)` returns a typed callable; **a service with more than one endpoint is a `seam`** that shares base, auth, throttle budget, store, and trace sink across its members.

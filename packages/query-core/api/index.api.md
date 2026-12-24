@@ -46,6 +46,10 @@ interface StitchQuery<T> {
     getSnapshot(): StitchQueryResult<T>;
     refetch(): void;
     cancel(): void;
+    setCallbacks(callbacks: {
+        readonly onSuccess?: ((data: T) => void) | undefined;
+        readonly onError?: ((error: unknown) => void) | undefined;
+    }): void;
     destroy(): void;
 }
 ```
@@ -69,6 +73,7 @@ interface StitchQueryResult<T> {
     readonly data: T | undefined;
     readonly error: unknown;
     readonly chunks: readonly unknown[];
+    readonly isFetching: boolean;
     readonly isPending: boolean;
     readonly isError: boolean;
     readonly isSuccess: boolean;
@@ -80,6 +85,12 @@ interface StitchQueryResult<T> {
 
 ```ts
 type StitchQueryStatus = 'idle' | 'pending' | 'streaming' | 'success' | 'error';
+```
+
+### `changeKey`
+
+```ts
+declare function changeKey(input: unknown): string;
 ```
 
 ### `createStitchQuery`

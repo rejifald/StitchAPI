@@ -49,6 +49,7 @@ import {
     getPath,
     hex,
     isSafeMethod,
+    joinUrl,
     newRunContext,
     now,
     parseDuration,
@@ -158,17 +159,6 @@ function emitInto(
 const storeKeyOf = (cfg: ResolvedStitchConfig) =>
     cfg.name ?? cfg.path ?? 'stitch';
 export const nameOf = (cfg: ResolvedStitchConfig) => scrubUrl(storeKeyOf(cfg));
-
-function joinUrl(base: string, path: string): string {
-    if (/^https?:\/\//i.test(path)) return path;
-    if (!base) return path;
-    // Strip trailing slashes from base with a linear scan rather than a regex.
-    // `/\/+$/` backtracks polynomially on an all-slashes string (js/polynomial-redos);
-    // this loop is O(n) and behaviourally identical (drops the whole trailing run).
-    let end = base.length;
-    while (end > 0 && base[end - 1] === '/') end--;
-    return base.slice(0, end) + (path.startsWith('/') ? path : '/' + path);
-}
 
 // The low-cardinality target an HTTP attempt span is named by — `{method} {template}`, the OTel
 // HTTP client convention, and the OTLP sink's `url.template` attribute. It is the stitch's RFC 6570
@@ -534,6 +524,14 @@ function errEvt(
     // the enumerable `status`/`message` are all a sink sees.
     return rides ? pinSource(evt, err) : evt;
 }
+
+// An author's callback over the response (`transform`, `output`, `paginate`) may call another stitch.
+// That call's StitchError arrives as it is, with its own body and url, instead of being rebuilt from
+// the event like one minted while sending.
+const callbackFailed = (run: Run, err: unknown): Failed => ({
+    ok: false,
+    error: errEvt(run, err, ridesThrough(err) || err instanceof StitchError),
+});
 
 // The one place a run's last two events are written: its `result` or `error`, then `done`.
 function* terminal(run: Run, end: RunOutcome): Generator<StitchEvent> {
@@ -1097,7 +1095,8 @@ async function* attemptLoop(
 // Wraps attemptLoop with a circuit breaker (when configured). When the breaker is OPEN it
 // fast-fails BEFORE any network call (emitting a `circuit` progress event), so a failing
 // dependency stops being hammered; a success closes it, a failure (re)opens it. With no
-// `circuit` config this is a transparent pass-through.
+// `circuit` config this is a transparent pass-through. A run its own caller aborted says nothing
+// about the host, so it records neither a failure nor a success.
 async function* attemptWithCircuit(
     run: Run,
     baseReq: AdapterRequest,
@@ -1132,7 +1131,7 @@ async function* attemptWithCircuit(
         await circuit.onSuccess();
         return settled;
     } catch (e) {
-        if (!(e instanceof CircuitOpenError)) {
+        if (!(e instanceof CircuitOpenError) && !baseReq.signal?.aborted) {
             const opened = await circuit.onFailure();
             if (opened)
                 yield {
@@ -1205,9 +1204,7 @@ async function* fetchBody(
     try {
         if (cfg.transform) value = await cfg.transform(value);
     } catch (e) {
-        // A transform may call another stitch. That call's StitchError arrives as it is, with its own
-        // body and url, instead of being rebuilt from the event like one thrown while sending.
-        return { ok: false, error: errEvt(run, e, e instanceof Error) };
+        return callbackFailed(run, e);
     }
     if (cfg.pick) value = getPath(value, cfg.pick);
     return {
@@ -1229,7 +1226,13 @@ async function* settle(
     run: Run,
     { res, value: raw, noticed, flag }: Fetched,
 ): AsyncGenerator<StitchEvent, RunOutcome> {
-    const { value, findings } = await validateOutput(run.rt.cfg, raw);
+    let checked: Awaited<ReturnType<typeof validateOutput>>;
+    try {
+        checked = await validateOutput(run.rt.cfg, raw);
+    } catch (e) {
+        return callbackFailed(run, e);
+    }
+    const { value, findings } = checked;
     const { status } = res;
     // Three diagnostic sources, merged in PIPELINE order so a reader of `.inspect().findings` walks
     // the call the way it ran: what the surface noticed while interpreting the response
@@ -1277,11 +1280,16 @@ async function* paginated(
         // The same dead path on every page is one thing to say, not fifty.
         flag ??= got.flag;
 
-        const items = pg.items
-            ? pg.items(value)
-            : Array.isArray(value)
-              ? value
-              : [value];
+        let items: unknown[];
+        try {
+            items = pg.items
+                ? pg.items(value)
+                : Array.isArray(value)
+                  ? value
+                  : [value];
+        } catch (e) {
+            return callbackFailed(run, e);
+        }
         acc.push(...items);
         pages += 1;
         yield {
@@ -1295,8 +1303,15 @@ async function* paginated(
             at: now(),
         };
 
-        const next =
-            items.length && pages < max ? pg.next(res.body, pages) : undefined;
+        let next: StitchInput | undefined;
+        try {
+            next =
+                items.length && pages < max
+                    ? pg.next(res.body, pages)
+                    : undefined;
+        } catch (e) {
+            return callbackFailed(run, e);
+        }
         // The aggregated pages ARE the body the contract validates and drift diffs against (ADR 0015).
         if (!next)
             return yield* settle(run, {
@@ -1580,8 +1595,14 @@ async function* runStreaming(
                     const target = cfg.kind.contractValue
                         ? cfg.kind.contractValue(chunk)
                         : chunk;
-                    const { errors } = await validateValue(cfg, target);
-                    if (yield* report(errors))
+                    let checked: Awaited<ReturnType<typeof validateValue>>;
+                    try {
+                        checked = await validateValue(cfg, target);
+                    } catch (e) {
+                        // Still a drop, like anything else that throws mid-stream.
+                        return { ...callbackFailed(run, e), drop: true };
+                    }
+                    if (yield* report(checked.errors))
                         return {
                             ok: false,
                             error: contractViolationEvt(run, res.status),
@@ -1745,8 +1766,13 @@ async function* runCached(
         if (ctl.revalidateOnHit && cfg.output) {
             // Only the hard validation result matters on a cache hit: a stored value that no longer
             // satisfies the schema is stale-shaped. Soft drift (raw-vs-validated) is meaningless here.
-            const { errors } = await validateValue(cfg, found.data);
-            stale = yield* report(errors);
+            let checked: Awaited<ReturnType<typeof validateValue>>;
+            try {
+                checked = await validateValue(cfg, found.data);
+            } catch (e) {
+                return callbackFailed(run, e);
+            }
+            stale = yield* report(checked.errors);
         }
         if (!stale) {
             yield cacheEvt(ctl.revalidateOnHit ? 'hit (revalidated)' : 'hit');
@@ -1915,18 +1941,23 @@ export async function cacheInvalidateBulk(rt: Runtime): Promise<void> {
     await ctl.invalidate();
 }
 
-/** The derived opaque key for `input`, for introspection. Backs `stitch.cache.keyOf(input)`. */
+/** The derived opaque key for `input`, for introspection. Backs `stitch.cache.keyOf(input)`.
+ *  `undefined` without a `cache` block, or for input that cannot be keyed or fails `input`. */
 export async function cacheKeyOf(
     rt: Runtime,
-    input: StitchInput = {},
+    callInput: StitchInput = {},
 ): Promise<string | undefined> {
     const ctl = await ensureCache(rt);
-    if (!ctl) return undefined;
+    if (!ctl) return;
     let baseReq: AdapterRequest;
+    let input: StitchInput;
     try {
+        // Keyed on the VALIDATED input, as `cacheInvalidateExact` is (issue #648). Spelled the same
+        // way on purpose: a shared helper gzips larger, and the whole entry has no bytes to spare.
+        input = await validateInput(rt.cfg, callInput);
         baseReq = buildRequest(rt.cfg, input);
     } catch {
-        return undefined;
+        return;
     }
     return ctl.keyOf(describe(baseReq), input);
 }

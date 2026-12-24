@@ -326,25 +326,116 @@ describe('what the awaited caller gets', () => {
         },
     );
 
-    // A transform may call another stitch. That call's failure is already a StitchError with its own
-    // body and url, so it arrives as it is.
-    test('a StitchError thrown by a transform keeps its body', async () => {
-        const nested = stitch({
-            url: 'https://x.test/detail',
-            trace: false,
-            adapter: () =>
-                Promise.resolve({
-                    status: 404,
-                    headers: {},
-                    body: { why: 'gone' },
+    // An author's callback may call another stitch. That call's failure is already a StitchError with
+    // its own body and url, so it arrives as it is.
+    const nested = stitch({
+        url: 'https://x.test/detail',
+        trace: false,
+        adapter: () =>
+            Promise.resolve({
+                status: 404,
+                headers: {},
+                body: { why: 'gone' },
+            }),
+    });
+    const callbacks: { at: string; on: Path[]; options: Options }[] = [
+        {
+            at: 'transform',
+            on: wholeBody,
+            options: { transform: () => nested() },
+        },
+        {
+            at: 'output validator',
+            on: all,
+            options: {
+                output: asValidator({
+                    validate: async () => ({ value: await nested() }),
                 }),
-        });
-        const err = await rejection(
-            paths.buffered({ transform: () => nested() })(),
-        );
+            },
+        },
+        {
+            at: 'paginate.items',
+            on: ['paginated'],
+            // Both callbacks are synchronous, so the nested failure is one already caught.
+            options: {
+                paginate: {
+                    ...paginate,
+                    items: () => {
+                        throw goneError;
+                    },
+                },
+            },
+        },
+        {
+            at: 'paginate.next',
+            on: ['paginated'],
+            options: {
+                paginate: {
+                    ...paginate,
+                    next: () => {
+                        throw goneError;
+                    },
+                },
+            },
+        },
+    ];
+    let goneError: unknown;
+    beforeAll(async () => {
+        goneError = await rejection(nested());
+    });
+
+    test.each(
+        callbacks.flatMap(({ on, ...c }) => on.map((path) => ({ path, ...c }))),
+    )(
+        '$path: a StitchError thrown by $at keeps its body',
+        async ({ path, options }) => {
+            const err = await rejection(paths[path](options)());
+            expect(err).toBeInstanceOf(StitchError);
+            expect(err).toMatchObject({ status: 404, body: { why: 'gone' } });
+        },
+    );
+
+    test('cache hit: a StitchError thrown by the re-validating output validator keeps its body', async () => {
+        let checks = 0;
+        const adapter = origin();
+        const s = stitch({
+            ...base({ adapter }),
+            cache: {
+                ttl: '60s',
+                tenancy: 'app',
+                fingerprint: { fallback: 'revalidate' },
+            },
+            output: asValidator({
+                validate: async (value: unknown) => ({
+                    ok: true,
+                    value: ++checks === 1 ? value : await nested(),
+                }),
+            }),
+        } as never) as never as Callable;
+        await expect(s()).resolves.toEqual({ items: [1] });
+        const err = await rejection(s());
         expect(err).toBeInstanceOf(StitchError);
         expect(err).toMatchObject({ status: 404, body: { why: 'gone' } });
+        // The second call failed on the stored value, not on a fresh response.
+        expect(adapter).toHaveBeenCalledTimes(1);
     });
+
+    test.each(wholeBody)(
+        '%s: a thrown non-Error carrying a `.response` keeps its body and cause',
+        async (path) => {
+            const original = { response: { body: { why: 'gone' } } };
+            const s = paths[path]({
+                transform: () => {
+                    // eslint-disable-next-line @typescript-eslint/only-throw-error -- the case under test
+                    throw original;
+                },
+            });
+            await expect(rejection(s())).resolves.toMatchObject({
+                body: { why: 'gone' },
+                cause: original,
+            });
+        },
+    );
 });
 
 describe('a cached run after its terminal events', () => {

@@ -48,27 +48,25 @@ describe('streamStitchSse', () => {
         const res = streamStitchSse(
             events(delta('a'), delta('b'), result(['a', 'b']), done),
         );
-        expect(res.headers.get('content-type')).toBe(
-            'text/event-stream; charset=utf-8',
-        );
+        expect(res.headers.get('content-type')).toBe('text/event-stream');
         const body = await res.text();
-        expect(body).toBe('data: a\n\ndata: b\n\n');
+        expect(body).toBe('data: a\n\ndata: b\n\nevent: done\ndata: {}\n\n');
     });
 
     test('accepts anything with a .stream() (the core StitchEventSource intake)', async () => {
         const source = { stream: () => events(delta('a'), done) };
         const res = streamStitchSse(source);
-        expect(await res.text()).toBe('data: a\n\n');
+        expect(await res.text()).toBe('data: a\n\nevent: done\ndata: {}\n\n');
     });
 
     test('a `delta` function shorthand pulls text out of a structured chunk', async () => {
         const res = streamStitchSse(events(delta({ text: 'hi' }), done), {
             delta: (c) => (c as { text: string }).text,
         });
-        expect(await res.text()).toBe('data: hi\n\n');
+        expect(await res.text()).toBe('data: hi\n\nevent: done\ndata: {}\n\n');
     });
 
-    test('by default an error event yields a named event: error frame with a generic token, never the raw message', async () => {
+    test('by default an error event yields a stitch-error frame with a generic body, never the raw message', async () => {
         const res = streamStitchSse(
             events(delta('a'), {
                 type: 'error',
@@ -84,7 +82,9 @@ describe('streamStitchSse', () => {
         );
         const body = await res.text();
         // The stream still ends with a named `error` frame, but the data is a generic token.
-        expect(body).toBe('data: a\n\nevent: error\ndata: error\n\n');
+        expect(body).toBe(
+            'data: a\n\nevent: stitch-error\ndata: {"status":502,"message":"Bad Gateway"}\n\n',
+        );
         expect(body).not.toContain('payments.internal.corp');
         expect(body).not.toContain('ENOTFOUND');
     });
@@ -102,7 +102,7 @@ describe('streamStitchSse', () => {
         );
         const body = await res.text();
         expect(body).toBe(
-            'data: a\n\nevent: error\ndata: upstream blew up\n\n',
+            'data: a\n\nevent: stitch-error\ndata: upstream blew up\n\n',
         );
     });
 
@@ -110,7 +110,9 @@ describe('streamStitchSse', () => {
         const res = streamStitchSse(events(delta('a'), done), {
             delta: { event: 'token' },
         });
-        expect(await res.text()).toBe('event: token\ndata: a\n\n');
+        expect(await res.text()).toBe(
+            'event: token\ndata: a\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
     test('the delta.id option emits an id: line per frame with the zero-based index', async () => {
@@ -118,13 +120,15 @@ describe('streamStitchSse', () => {
             delta: { id: (chunk, i) => `${String(chunk)}-${i}` },
         });
         expect(await res.text()).toBe(
-            'id: a-0\ndata: a\n\nid: b-1\ndata: b\n\n',
+            'id: a-0\ndata: a\n\nid: b-1\ndata: b\n\nevent: done\ndata: {}\n\n',
         );
     });
 
     test('a multi-line chunk gets one data: prefix per line (SSE spec)', async () => {
         const res = streamStitchSse(events(delta('l1\nl2'), done));
-        expect(await res.text()).toBe('data: l1\ndata: l2\n\n');
+        expect(await res.text()).toBe(
+            'data: l1\ndata: l2\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
     test('extra headers merge over the SSE defaults, with overrides winning', async () => {
@@ -133,9 +137,7 @@ describe('streamStitchSse', () => {
         });
         expect(res.headers.get('x-custom')).toBe('1');
         // A default that is not overridden survives…
-        expect(res.headers.get('content-type')).toBe(
-            'text/event-stream; charset=utf-8',
-        );
+        expect(res.headers.get('content-type')).toBe('text/event-stream');
         // …and an explicit override wins (spread after the defaults).
         expect(res.headers.get('cache-control')).toBe('no-store');
         await res.text();
@@ -156,7 +158,9 @@ describe('streamStitchSse', () => {
         }
         const res = streamStitchSse(boom());
         const body = await res.text();
-        expect(body).toBe('data: a\n\nevent: error\ndata: error\n\n');
+        expect(body).toBe(
+            'data: a\n\nevent: stitch-error\ndata: {"status":500,"message":"Internal Server Error"}\n\n',
+        );
         expect(body).not.toContain('payments.internal.corp');
         expect(body).not.toContain('ENOTFOUND');
     });
@@ -168,7 +172,9 @@ describe('streamStitchSse', () => {
         }
         const res = streamStitchSse(boom(), { error: (e) => e.message });
         const body = await res.text();
-        expect(body).toBe('data: a\n\nevent: error\ndata: stream blew up\n\n');
+        expect(body).toBe(
+            'data: a\n\nevent: stitch-error\ndata: stream blew up\n\n',
+        );
     });
 
     test('error.observe sees the real failure even when the client gets the generic token', async () => {
@@ -186,7 +192,9 @@ describe('streamStitchSse', () => {
         );
         const body = await res.text();
         // Client still gets the generic token — the raw message is withheld.
-        expect(body).toBe('data: a\n\nevent: error\ndata: error\n\n');
+        expect(body).toBe(
+            'data: a\n\nevent: stitch-error\ndata: {"status":502,"message":"Bad Gateway"}\n\n',
+        );
         expect(body).not.toContain('payments.internal.corp');
         // … but observe got the real failure server-side.
         expect((observed[0] as Error).message).toContain('ENOTFOUND');
@@ -227,7 +235,9 @@ describe('stitchError.map', () => {
         expect(res.status).toBe(502);
         expect(res.headers.get('content-type')).toContain('application/json');
         // the raw message is withheld by default (see the leak-regression block below)
-        expect(await res.json()).toEqual({ error: 'Bad Gateway' });
+        expect(await res.json()).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('status can propagate the upstream status', async () => {
@@ -328,7 +338,9 @@ describe('stitchError.map on a RateLimitError', () => {
         const res = stitchError.map(err);
         expect(res?.status).toBe(502);
         const body = await res!.text();
-        expect(JSON.parse(body)).toEqual({ error: 'Bad Gateway' });
+        expect(JSON.parse(body)).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(body).not.toContain('payments.internal');
     });
 });
@@ -400,6 +412,6 @@ describe('public surface: StreamStitchSseOptions', () => {
         };
         const res = streamStitchSse(events(delta('a'), done), options);
         expect(res.headers.get('x-trace')).toBe('abc');
-        expect(await res.text()).toBe('data: a\n\n');
+        expect(await res.text()).toBe('data: a\n\nevent: done\ndata: {}\n\n');
     });
 });

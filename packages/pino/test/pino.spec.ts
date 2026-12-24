@@ -268,6 +268,21 @@ describe('pinoSink — secret safety', () => {
         );
     });
 
+    it('drops userinfo and the fragment from a protocol-relative URL', () => {
+        const calls = run({
+            type: 'start',
+            name: 'getUser',
+            method: 'GET',
+            url: '//alice:s3cr3t@api.example.com/users/1#token=k3y',
+            input: {},
+            at: 0,
+        });
+        expect(loggedText(calls[0]!)).not.toMatch(/s3cr3t|alice|k3y/);
+        expect((calls[0]!.obj as { url: string }).url).toBe(
+            '//api.example.com/users/1#…',
+        );
+    });
+
     it('never logs an `input.headers.authorization` secret', () => {
         const calls = run({
             type: 'start',

@@ -2,6 +2,7 @@
 // Built here once, over whatever produces a run's events, so the engine (`makeStitch`), a bound
 // `.with()` handle and the testing stub (`test-stub.ts`) cannot drift apart: a member added here
 // exists on all three.
+import { RUN_INPUT } from './abort';
 import { compact } from './compact';
 import { ERROR_SOURCE, RAW_BODY, type RunFlags, mergeInput } from './engine';
 import {
@@ -309,8 +310,15 @@ export function makeHandle<T>(
     };
     const value = (input: StitchInput, run = newRunContext()): Promise<T> =>
         consume(source.events(input, run));
-    const stream = (input: StitchInput) =>
-        source.stream?.(input) ?? source.events(input, newRunContext());
+    const stream = (input: StitchInput) => {
+        // A copy, so a driver that sets a signal on it (see RUN_INPUT) never writes to the caller's.
+        const call = { ...input };
+        return Object.defineProperty(
+            source.stream?.(call) ?? source.events(call, newRunContext()),
+            RUN_INPUT,
+            { value: call },
+        );
+    };
     // `.inspect()` / `.report()` (ADR 0016 / 0018 / 0019): one fresh root run with the raw body
     // retained and the cache bypassed unless asked for. Never throws.
     const probe = async (

@@ -2,7 +2,7 @@
 //
 // These primitives are a THIN layer over `@stitchapi/query-core`: that package
 // owns the reactive store (subscribe / getSnapshot / refetch / cancel), and Solid
-// mirrors it into a `createStore` reconciled on each notification. Because all the
+// mirrors it into a `createStore` on each notification. Because all the
 // behaviour lives in the framework-agnostic core, the React / Vue / Svelte / Solid
 // bindings are the same few lines against their own reactive primitive.
 //
@@ -21,8 +21,8 @@ import {
     type StitchQueryResult,
     createStitchQuery,
 } from '@stitchapi/query-core';
-import { createEffect, on, onCleanup } from 'solid-js';
-import { createStore, reconcile } from 'solid-js/store';
+import { createEffect, createMemo, on, onCleanup, untrack } from 'solid-js';
+import { createStore } from 'solid-js/store';
 import { compact } from 'stitchapi';
 
 export type {
@@ -44,9 +44,9 @@ export interface SolidStitchStore<T> {
     /** The reactive state — a Solid store proxy. Read fields inside tracking
      * scopes (effects, JSX) to re-run on change. */
     readonly state: StitchQueryResult<T>;
-    /** Abort the in-flight run and re-run from scratch. */
+    /** Run again (aborting a run in flight), keeping the current `data` on display meanwhile. */
     refetch: () => void;
-    /** Abort the in-flight run, if any. */
+    /** Abort the in-flight run, if any, and settle as `error` with an `AbortError`. */
     cancel: () => void;
 }
 
@@ -79,19 +79,20 @@ export interface CreateStitchOptions<T> extends Omit<
 // Shared driver
 // ---------------------------------------------------------------------------
 
-// The store's seed value, read before the effect mirrors the first real snapshot
-// (the effect is non-deferred, so this is only ever visible for an instant). It
-// matches core's idle snapshot exactly so `state` is well-formed from the start.
-const IDLE_STATE: StitchQueryResult<unknown> = {
+// What the store holds until the effect mirrors the first real snapshot. A function, because
+// `createStore` adopts and mutates the object it is given: one shared constant would be one
+// shared store.
+const idleState = <T>(): StitchQueryResult<T> => ({
     status: 'idle',
     data: undefined,
     error: undefined,
     chunks: [],
+    isFetching: false,
     isPending: false,
     isError: false,
     isSuccess: false,
     isStreaming: false,
-};
+});
 
 function createStitchInternal<T>(
     stitch: StitchLike<T>,
@@ -99,18 +100,32 @@ function createStitchInternal<T>(
     options: MaybeAccessor<CreateStitchOptions<T>>,
     streaming: boolean,
 ): SolidStitchStore<T> {
-    // The Solid store we reconcile from the core query's snapshots. `reconcile`
-    // does a structural diff so only the fields that actually changed notify
-    // their dependents (mirrors core's identity-stable snapshots, fine-grained).
-    const [state, setState] = createStore<StitchQueryResult<T>>(
-        IDLE_STATE as StitchQueryResult<T>,
-    );
+    // The Solid store that mirrors the core query's snapshots, field by field: only the
+    // fields that changed notify their dependents. NOT `reconcile`, which merges a new
+    // `data` INTO the object already there. Data stays on display through a refetch, so
+    // that object is the caller's previous result (and possibly a cached one).
+    const [state, setState] = createStore<StitchQueryResult<T>>(idleState<T>());
 
     // Hold the latest `stitch` in a ref-like closure. A caller who passes an
     // INLINE stitch hands a fresh function identity, which must NOT recreate the
     // handle; the store always calls through this stable wrapper.
     let liveStitch = stitch;
     const stableStitch: StitchLike<T> = (arg?: unknown) => liveStitch(arg);
+
+    // Read when a run settles, so the callbacks are always the current ones.
+    const callbacks = {
+        get onSuccess() {
+            return untrack(() => access(options).onSuccess);
+        },
+        get onError() {
+            return untrack(() => access(options).onError);
+        },
+    };
+
+    // The options that shape the run. Memos, so an options accessor that only brings new
+    // callbacks does not recreate the handle.
+    const mode = createMemo(() => access(options).mode);
+    const enabled = createMemo(() => access(options).enabled);
 
     // The live query handle — reassigned by the effect on input/option changes.
     let query: StitchQuery<T> | undefined;
@@ -120,39 +135,32 @@ function createStitchInternal<T>(
     // so an inline stitch identity never enters the trigger.
     createEffect(
         on(
-            () => [access(input), access(options)] as const,
-            ([currentInput, currentOptions]) => {
+            () => [access(input), mode(), enabled()] as const,
+            ([currentInput, currentMode, currentEnabled]) => {
                 liveStitch = stitch;
-                // Tear down the superseded handle before standing up the new one.
-                query?.destroy();
-
-                const { mode, enabled, onSuccess, onError } = currentOptions;
                 const handle = createStitchQuery<T>(
                     stableStitch,
                     currentInput,
                     compact({
                         streaming,
-                        mode,
-                        enabled,
-                        onSuccess,
-                        onError,
+                        mode: currentMode,
+                        enabled: currentEnabled,
                     }),
                 );
+                handle.setCallbacks(callbacks);
                 query = handle;
 
-                // Mirror the snapshot into the store, then on every transition.
-                // `reconcile` keeps the proxy identity stable and only patches the
-                // changed fields.
-                setState(reconcile(handle.getSnapshot()));
-                const off = handle.subscribe(() => {
-                    setState(reconcile(handle.getSnapshot()));
-                });
-
-                // Drop the listener (and the handle) when this effect re-runs or
-                // the owning scope is disposed.
+                const mirror = (): void => {
+                    setState({ ...handle.getSnapshot() });
+                };
+                // Subscribing starts the run; leaving, when this effect re-runs or the
+                // owning scope is disposed, aborts it. That publishes nothing, so take
+                // the settled state by hand.
+                const off = handle.subscribe(mirror);
+                mirror();
                 onCleanup(() => {
                     off();
-                    handle.destroy();
+                    mirror();
                 });
             },
         ),
@@ -170,14 +178,16 @@ function createStitchInternal<T>(
 // ---------------------------------------------------------------------------
 
 /**
- * Run a stitch as a request/response query and reconcile its transitions into a
+ * Run a stitch as a request/response query and mirror its transitions into a
  * Solid store. Read `store.state.data` / `store.state.isPending` inside JSX or an
  * effect to re-render on change.
  *
  * `input` and `options` may be plain values (read once) or accessors (`() =>
  * props.id`, a signal getter) — when an accessor's value changes the query handle
  * is recreated and re-fetched. An inline stitch is safe: its function identity
- * does NOT trigger a recreate. The in-flight run is aborted on scope teardown.
+ * does NOT trigger a recreate, and neither does an options accessor that only brings
+ * new callbacks: the latest `onSuccess` / `onError` are always the ones called. The
+ * in-flight run is aborted on scope teardown.
  *
  * @example
  * ```tsx
@@ -212,7 +222,7 @@ export function createStitch<T>(
 // ---------------------------------------------------------------------------
 
 /**
- * Run a streaming stitch (an `sse` / `stream` surface) and reconcile each `delta`
+ * Run a streaming stitch (an `sse` / `stream` surface) and mirror each `delta`
  * chunk into the Solid store as it arrives. Same store shape as {@link
  * createStitch}; `state.data` is the accumulated chunks (`mode: 'append'`,
  * default) or the latest chunk (`mode: 'replace'`), and `state.chunks` is the

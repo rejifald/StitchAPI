@@ -13,6 +13,22 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`stitchapi/trace`: a custom `TraceSink` can log an event without logging a secret.**
+  ([#728](https://github.com/rejifald/StitchAPI/issues/728)) `traceView(event, ctx)` returns
+  `{ type, level, name, message, fields }` with metadata only (no payload, no URL userinfo, query
+  or fragment), or `null` for `delta` and `info`. The subpath also exports `redactEventForTransport` and
+  `scrubUrl` for a sink that wants the full event. `@stitchapi/pino`, `@stitchapi/nest`,
+  `@stitchapi/fastify` and `@stitchapi/sentry` are built on it, so they need
+  the `stitchapi` release that adds it. `pino` and `sentry` now require `^1.0.0-rc.9` or later.
+- **`stitchapi/http-error`: the reply an HTTP server gives for a failed stitch.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
+  `failureReply(err, options)` returns `{ status, headers, body }`, or `undefined` for an error that
+  is not a stitch failure. `genericReply(status)` builds the same shape for a server's own refusals,
+  and `isStitchFailure(err)` is the check on its own. `serve` and the six host adapters all use it.
+  The hosts gain its `disclose` option, which puts the raw message in the body.
+- **`stitchapi/sse-emit` gains `ssePump` and `SSE_HEADERS`, and `streamStitchSse` gains `done` and
+  `retry`.** ([#868](https://github.com/rejifald/StitchAPI/issues/868)) `done: false` leaves out the
+  final `done` frame. `retry` (`3000` or `'3s'`) sets how long a browser waits before it reconnects.
+  `delta.data` and `error.data` may return any value: a string is sent as it is, anything else as JSON.
 - **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
   commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
 increase-if-necessary`, so it leaves a range that already admits the new release alone.
@@ -25,6 +41,18 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   "Adding union members" section, and each of those unions carries the line in its JSDoc. No union
   member changes.
 - **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
+
+- **Every query result has `isFetching`, and the query handle has `setCallbacks`.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) `isFetching` is true while any run is
+  in flight, a background refetch included, in `@stitchapi/query-core` and all the bindings.
+  `StitchQuery.setCallbacks({ onSuccess, onError })` replaces the callbacks without a new handle.
+  `changeKey(input)` is exported from `@stitchapi/query-core` for binding authors; it holds raw
+  secret values, so it is never a query key.
+
+- **`stitchStreamUpdater` takes `onError`.** (`@stitchapi/rtk-query`,
+  [#879](https://github.com/rejifald/StitchAPI/issues/879)) It is called with the `Error` when the
+  stream fails; an `error` event used to be dropped in silence. The chunks that arrived stay
+  cached. Without it, nothing changes.
 
 ### Changed
 
@@ -54,8 +82,8 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `.stream()` with no terminal event, so a trace showed a run that never finished. Each is now an
   `error` event followed by `done`.
     - Awaiting such a call rejects with a `StitchError` whose `cause` is the original error, as a
-      transport error already did. A `StitchError` thrown by a `transform` that calls another stitch
-      still arrives unchanged.
+      transport error already did. A `StitchError` thrown by a `transform`, `paginate` callback or
+      output validator that calls another stitch still arrives unchanged.
     - A cache write that fails no longer fails the call that produced the value. The value is just
       not cached.
     - Calls waiting on an identical cached call in flight are released when its cache write fails or
@@ -84,7 +112,39 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     To migrate a test: read bound calls off the original stub, expect the merged input of a bound call
     to carry all of `params`, `query`, `headers` and `body` (empty when unset), and read your own error
     class from `error.cause`.
-
+- **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
+  `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
+  It was `{ error: 'Bad Gateway' }` on the hosts, `{ error, status }` on `serve` and Nest's own shape
+  on `@stitchapi/nest`. Read `body.error.message` where you read `body.error`, or pass `body` to keep
+  the old shape: `body: () => ({ error: 'Bad Gateway' })`. Also:
+    - `message` is the reason phrase of the status sent, for every standard 4xx and 5xx. A mapped 404
+      used to say `Error`.
+    - A failure that carries `retryAfter` sends `Retry-After` on every host, not only on `serve`. An
+      exception you throw yourself from Nest's `stitchError.map` cannot carry it; the filter can.
+    - The hosts' `status` option answers `502` for anything but an integer from 400 to 599, so
+      `(e) => e.status ?? 502` no longer sends a failed stitch as a `200`.
+    - `serve` answers `400` to a JSON body that is not an object (an array, a string, a number, a
+      boolean). An empty body and `null` still run the stitch with no input.
+    - `serve`'s own refusals use the same body, and an unmatched path says `Not Found`, not `not_found`.
+    - `@stitchapi/hono`'s `stitchError.handler()` answers an error that is not a stitch failure with a
+      generic `500` and logs it with `console.error`. It used to rethrow. To handle such errors
+      yourself, check `stitchError.is(err)` first in your own `onError`.
+    - The `HttpException` from `@stitchapi/nest` has the message `Http Exception`; the original error
+      is still its `cause`.
+- **BREAKING CHANGE (pre-GA): `streamStitchSse` writes the same frames on every host, and says how a run
+  ended.** ([#868](https://github.com/rejifald/StitchAPI/issues/868))
+    - A run that succeeds ends with `event: done`, `data: {}`. A bare close made `EventSource`
+      reconnect and run the stitch again: call `close()` on `done`, or pass `done: false`.
+    - A run that fails ends with `event: stitch-error` and `data: {"status":502,"message":"Bad Gateway"}`.
+      It was `event: error`, `data: error`, and `EventSource` uses `error` for a lost connection too.
+      Listen for `stitch-error`, or pass `error: { event: 'error' }`.
+    - `@stitchapi/nest`'s observable completes after that message; it used to error. Read the raw
+      failure with `error.observe`.
+    - A line break in `event` or `id` ends the stream with an error, on every host.
+    - Every host sends `Cache-Control: no-cache, no-transform`, except Nest, which writes its own.
+    - `stitchapi/sse-emit` no longer exports `deltaFrame`, `deltaEvent`, `toErrorEvent`, `toIterable`,
+      `defaultData` or `DEFAULT_ERROR_DATA`, and `sseFrame` takes one `{ event, id, data, retry }`
+      object. A server of your own reads frames from `ssePump(source, options)`.
 - **`@stitchapi/fingerprint-effect` requires `effect` 4.** Its peer range is now ^4.0.0 and the walker reads Effect 4's AST; Effect 3 schemas are no longer fingerprinted. Migrate by upgrading to effect 4 and wrapping schemas with `Schema.toStandardSchemaV1`. Existing tokens are unchanged.
 - **The bindings' barrels are trimmed to the types their own signatures name, and no barrel
   uses `export *` any more — a pre-GA break.** ([#881](https://github.com/rejifald/StitchAPI/issues/881))
@@ -168,6 +228,40 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     - **A `bigint` is written as `{ $bigint: '<digits>' }`**, so the key survives
       `JSON.stringify`; a circular input throws a `TypeError` naming the path of the cycle.
 
+- **BREAKING CHANGE (pre-GA; `@stitchapi/query-core` and every UI binding): subscribers drive a
+  query, and a refetch keeps its data.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) The bindings keep their names and
+  signatures. What behaves differently:
+    - `createStitchQuery` no longer sends the request when it is created. The first `subscribe()`
+      does, the last unsubscribe aborts it, and the next `subscribe()` starts again. Migrate: call
+      `refetch()` if you used a handle without subscribing, and drop a `destroy()` that only
+      followed an unsubscribe (it still ends the handle for good).
+    - `refetch()` keeps `data`, and `status` stays `success` while it runs. Migrate: read
+      `isFetching` where you used `isPending` to show that a refetch is running; `isPending` now
+      means "no data yet".
+    - A failed run keeps the last `data`. Migrate: check `isError` before `data` if you relied on
+      `data` being `undefined` after a failure.
+    - `cancel()` aborts the request and settles as `error` with an error named `AbortError`, where
+      the query used to stay `pending`. It does not call `onError`. Migrate: treat
+      `error.name === 'AbortError'` as "cancelled" where you render errors.
+    - The stitch now receives a `signal` in its input, merged with your own `input.signal`.
+      Unmounting, `cancel()` and a superseding `refetch()` sever the request. Migrate: a hand-made
+      stitch-like that compares its whole input should ignore `signal`.
+    - A stream that ends with neither a `result` nor an `error` settles as `error` instead of
+      staying `streaming`.
+    - `@stitchapi/solid`: an `options` accessor that only brings new callbacks no longer
+      re-creates the query, and `state.data` is replaced on a refetch, not merged in place.
+    - `@stitchapi/react`: a server render no longer sends the request.
+- **BREAKING CHANGE (pre-GA; `@stitchapi/rtk-query`): `stitchStreamUpdater` aborts its stream when
+  the cache entry is removed.** ([#879](https://github.com/rejifald/StitchAPI/issues/879)) It used
+  to stop reading and leave the request open. The stitch now receives a `signal` in its input,
+  merged with your own `input.signal`. Migrate: nothing to do, unless the request has to outlive
+  the cache entry; then call the stitch outside the updater.
+- **`stitchQueryOptions().queryFn` passes TanStack Query's `signal` to the stitch.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) A query that TanStack cancels now
+  severs its request. In TanStack Query, using the signal also means that an unmount cancels a
+  query nobody else observes.
+
 ### Fixed
 
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
@@ -188,6 +282,43 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **An error from another copy of `stitchapi` is passed on unchanged.** A `StitchError` from a second
   copy of the package that reached a stitch from outside (thrown by its `transform`, say) was wrapped
   in a new one. It is now recognised by `isStitchError`, as everywhere else.
+- **An aborted call no longer counts as a circuit failure.** A run ended by its caller's own
+  signal now records neither a failure nor a success, so unmounting a component, changing its
+  input, `cancel()` or a superseding `refetch()` cannot open the breaker on a healthy host. This
+  is the circuit part of [#705](https://github.com/rejifald/StitchAPI/issues/705); its coalescer
+  part is still open.
+- **`stitch export --openapi`, the MCP listing, `stitch diagram`, `stitch init` and `stitch run` now
+  name the call a stitch really makes.** All read one read-out of `__config`, which joins `baseUrl`
+  and `path` the way the engine does. GraphQL and LLM operations are exported as `post`, not `get`,
+  so one that meets a POST on the same path now raises the duplicate warning: regenerate a committed
+  spec. `https://h.test` + `a` no longer reads `https://h.testa`, an absolute `path` is no longer
+  appended to `baseUrl`, and a `baseUrl` with no `path` keeps the trailing slash the request carries.
+  `llm` and `download` stitches read as `POST` and `GET` even over an inherited `method`.
+- **`stitch export --openapi` keeps the query and fragment out of `servers[].url`.** An endpoint with
+  no `/` after the host (`https://h.test?a=1`, `https://h.test{?q}`) put them in the server; now the
+  server ends at the host and the template's variables are declared as parameters.
+- **A client that leaves stops the stitch, even while the upstream is silent.** ([#868](https://github.com/rejifald/StitchAPI/issues/868))
+  `streamStitchSse` and `serve` used to notice only at the next event, and `@stitchapi/next` not at
+  all without `signal`. A client that left before `streamStitchSse` was called never starts the stitch,
+  where the host can tell. `@stitchapi/next` now also reads the upstream no faster than the client does.
+- **A run that fails, or whose client leaves, sends its closing `done` to the trace.** The SSE hosts
+  and `serve` stopped reading such a run too early, so `otlp.sink` exported no span for it.
+- **`@stitchapi/fastify`'s `streamStitchSse` keeps headers already set on the reply**, such as CORS
+  headers from a plugin. ([#886](https://github.com/rejifald/StitchAPI/issues/886))
+- **`@stitchapi/express`'s `streamStitchSse` works with `req` on a `POST` whose body was already
+  read.** The request's `close` event ended the stream before its first frame.
+- **`stitch run` prints a `BigInt` in an event as its decimal string**, where it used to stop with an
+  error, and a `verdict.flag` that is `0n` fails the call with its own message.
+- **A `delta.data` shaper may return an object.** It used to throw; the object is now sent as JSON.
+  A lone carriage return in the data starts a new `data:` line, as the SSE format requires.
+- **`serve` turns a result into JSON before it sends a header.** A value that cannot be serialised
+  answers `500` instead of an empty `200`, and a `BigInt` is written as its decimal string, in JSON
+  and SSE alike. A name or path it cannot decode answers `400`.
+- **`cache.keyOf(input)` returns the key a run stores under when the stitch has an `input`
+  schema.** It keyed the input as passed, while a run and `invalidate(input)` key the parsed value,
+  so a schema that strips, coerces or transforms made it name an entry that did not exist. Input the
+  schema rejects now gives `undefined`. A custom `cache.keyOf` function receives the parsed input
+  here too.
 
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
@@ -223,8 +354,32 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   only — it is not returned, logged, exported or put in a query key — and serialises a `bigint`,
   a function and a cycle deterministically.
 
+- **`useStitch` reaches `success` under React StrictMode and `<Activity>`, and a re-subscribed
+  Svelte store runs again.** ([#879](https://github.com/rejifald/StitchAPI/issues/879)) Both used
+  to be stuck on a handle that the first unmount had destroyed. This covers `@stitchapi/react`,
+  `@stitchapi/react-native`, `@stitchapi/expo` and `@stitchapi/svelte`.
+- **The latest `onSuccess` / `onError` is the one called, in every binding.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) Vue kept the callbacks it saw when
+  the query was created.
+- **Two `@stitchapi/solid` stores no longer share one state object.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) Every `createStitch` call adopted the
+  same module-level seed, so one store's result showed up in the others.
+
+- **`stitchQueryFn` passes RTK Query's `signal` to the stitch.** (`@stitchapi/rtk-query`,
+  [#879](https://github.com/rejifald/StitchAPI/issues/879)) Aborting a query used to leave its
+  request running. Your own `input.signal` still works; either one aborts.
+
 ### Security
 
+- **The logger and error-monitoring sinks strip more from a logged URL.** `loggerSink` now drops
+  the whole query and the fragment from a `start` event's URL. `traceView`, and so the Pino,
+  NestJS, Fastify and Sentry sinks, drop the fragment as well as the query, and drop userinfo from
+  protocol-relative and unparseable URLs too.
+- **The `@stitchapi/fastify` and `@stitchapi/nest` logger sinks no longer log URL userinfo.**
+  `fastifyLoggerSink` and `nestLoggerSink` stripped only the query string from a `start` event's
+  URL, so HTTP Basic credentials in a `baseUrl` (`https://user:pass@host`) reached the logs. Both
+  now strip the userinfo too, as the Pino and Sentry sinks already did. Rotate a credential that
+  may have been logged.
 - **A secret nested in a query input no longer reaches the query key.**
   ([#880](https://github.com/rejifald/StitchAPI/issues/880)) `stitchKey` and `swrKey` redacted
   header values only, so `query: { access_token }`, `params: { apiKey }` or a `password` inside

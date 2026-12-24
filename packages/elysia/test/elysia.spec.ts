@@ -142,7 +142,7 @@ describe('streamStitchSse bridges a stitch stream to an SSE body', () => {
         await api.close();
     });
 
-    test('a mid-stream / upstream error ends with an event: error frame', async () => {
+    test('a mid-stream / upstream error ends with an stitch-error frame', async () => {
         const api = seam({ baseUrl: 'https://api.test' });
         const app = new Elysia()
             .use(stitch({ seam: api }))
@@ -158,9 +158,11 @@ describe('streamStitchSse bridges a stitch stream to an SSE body', () => {
 
         const res = await app.handle(GET('/events'));
         const body = await res.text();
-        // A generic `data: error` token — the raw upstream message (`HTTP 500`) is withheld
+        // A generic body — the raw upstream message (`HTTP 500`) is withheld
         // so upstream status/topology is not disclosed; `errorData` is the opt-in.
-        expect(body).toContain('event: error\ndata: error');
+        expect(body).toContain(
+            'event: stitch-error\ndata: {"status":502,"message":"Bad Gateway"}',
+        );
         expect(body).not.toContain('HTTP 500');
         await api.close();
     });
@@ -257,7 +259,9 @@ describe('stitchError.handler / stitchError.map map a StitchError to HTTP', () =
         );
         expect(mapped?.status).toBe(503);
         // The default body is a generic phrase — the raw `upstream` message is NOT echoed.
-        expect(await mapped?.json()).toEqual({ error: 'Error' });
+        expect(await mapped?.json()).toEqual({
+            error: { status: 503, message: 'Service Unavailable' },
+        });
     });
 
     // Regression: the default response body must not echo the raw upstream/transport message,
@@ -273,7 +277,9 @@ describe('stitchError.handler / stitchError.map map a StitchError to HTTP', () =
             const body = await res!.text();
             expect(body).not.toContain('payments.internal.corp');
             expect(body).not.toContain('ENOTFOUND');
-            expect(JSON.parse(body)).toEqual({ error: 'Bad Gateway' });
+            expect(JSON.parse(body)).toEqual({
+                error: { status: 502, message: 'Bad Gateway' },
+            });
         });
 
         test("an upstream 401 does not surface as 'HTTP 401' in the body", async () => {
@@ -347,7 +353,9 @@ describe('stitchError.handler / stitchError.map map a StitchError to HTTP', () =
         const res = await app.handle(GET('/limited'));
         expect(res.status).toBe(502);
         const body = await res.text();
-        expect(JSON.parse(body)).toEqual({ error: 'Bad Gateway' });
+        expect(JSON.parse(body)).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(body).not.toContain('rate limited');
         expect(body).not.toContain('payments.internal');
         await api.close();

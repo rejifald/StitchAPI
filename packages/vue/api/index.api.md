@@ -53,6 +53,7 @@ interface VueUseStitchResult<T> {
     readonly data: ComputedRef<T | undefined>;
     readonly error: ComputedRef<unknown>;
     readonly chunks: ComputedRef<readonly unknown[]>;
+    readonly isFetching: ComputedRef<boolean>;
     readonly isPending: ComputedRef<boolean>;
     readonly isError: ComputedRef<boolean>;
     readonly isSuccess: ComputedRef<boolean>;

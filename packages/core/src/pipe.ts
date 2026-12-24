@@ -19,6 +19,7 @@
 // the first failure, `any` on the first success, `race` on the first settle — via a per-group
 // `AbortSignal` linked to the caller's. There is deliberately NO `allSettled` (best-effort) variant;
 // for that, compose `.safe()` members by hand. Bundle-frugal: reached only through this subpath.
+import { linkedController } from './abort';
 import type { Args } from './infer';
 import type { RunContext, Stitch, StitchInput } from './types';
 import { newRunContext } from './util';
@@ -51,26 +52,9 @@ type Node<O = unknown> = Stitch<O> | Composable<O>;
 
 // ---- abort plumbing (auto-cancel losers) ----------------------------------
 
-/**
- * A controller whose `signal` is handed to every member of a parallel combinator. It is LINKED to the
- * caller's signal (an outer abort cancels the whole group), and the combinator aborts it the moment
- * the result is decided — cancelling the members that can no longer matter.
- */
-function linkedController(parent?: AbortSignal): AbortController {
-    const ctrl = new AbortController();
-    if (parent) {
-        if (parent.aborted) ctrl.abort(parent.reason);
-        else
-            parent.addEventListener(
-                'abort',
-                () => {
-                    ctrl.abort(parent.reason);
-                },
-                { once: true },
-            );
-    }
-    return ctrl;
-}
+// Every member of a parallel combinator gets the signal of one `linkedController`: an outer abort
+// cancels the whole group, and the combinator aborts it the moment the result is decided, which
+// cancels the members that can no longer matter.
 
 // Run one member under the group's abort signal, as a child run of the group node. The group's signal
 // REPLACES any inbound signal on the shared input (the inbound one is already linked into it).

@@ -298,28 +298,20 @@ export interface LoggerSinkOptions {
     format?: (event: StitchEvent, ctx: TraceContext) => string | null;
 }
 
-// The DEFAULT event-type → level mapping (drift is resolved per-finding at call time, and
-// 'delta' is absent because it is never logged — a streamed chunk is raw response data).
-const DEFAULT_LEVELS: Record<
-    Exclude<StitchEvent['type'], 'drift' | 'delta'>,
-    LogLevel
-> = {
-    start: 'debug',
-    progress: 'debug',
-    info: 'debug',
+// The DEFAULT level of the events that are not `debug`.
+const DEFAULT_LEVELS: Partial<Record<StitchEvent['type'], LogLevel>> = {
     result: 'info',
     error: 'error',
-    done: 'debug',
 };
 
 // Render one StitchEvent as a PLAIN (no ANSI) metadata-only one-liner — the same
-// name/method/scrubbed-url/status/attempts/timing fields `format` paints, minus colour and
-// glyphs. NEVER includes the response body / result value / delta chunk, so it is safe to log
+// name/method/url/status/attempts/timing fields `format` paints, minus colour and glyphs, except
+// that the URL here also loses its query and fragment. NEVER includes the response body / result value / delta chunk, so it is safe to log
 // verbatim even though a custom sink receives the un-redacted event. `null` ⇒ don't log.
 function summary(name: string, event: StitchEvent): string | null {
     switch (event.type) {
         case 'start':
-            return `${name} ${event.method} ${scrubUrl(event.url)}`;
+            return `${name} ${event.method} ${scrubUrl(event.url).replace(/[?#][^]*/, '')}`;
         case 'progress': {
             const waited =
                 event.waited != null ? ` waited ${event.waited}ms` : '';
@@ -365,8 +357,8 @@ function summary(name: string, event: StitchEvent): string | null {
  * sinks), so a `start` event's `input.headers` still holds `authorization` / `cookie` and a
  * `delta`'s `chunk` is raw response data. This sink therefore logs **only metadata** — name,
  * method, scrubbed URL, status, attempt counts, drift path/level, timing — never `event.input`,
- * `event.value`, a `delta` chunk, or `JSON.stringify(event)`, and it strips the URL query (it can
- * carry `?api_key=…`). That keeps it payload-free on a secret-bearing seam regardless of core's
+ * `event.value`, a `delta` chunk, or `JSON.stringify(event)`, and it strips the URL query and
+ * fragment (either can carry a credential). That keeps it payload-free on a secret-bearing seam regardless of core's
  * trace redaction.
  *
  * @example
@@ -405,7 +397,7 @@ export function loggerSink(
                       event.finding.level === 'verbose'
                         ? 'debug'
                         : event.finding.level
-                    : DEFAULT_LEVELS[event.type]);
+                    : (DEFAULT_LEVELS[event.type] ?? 'debug'));
             // Default formatter is payload-free; a `format` override owns that guarantee itself.
             const message = format
                 ? format(event, ctx)

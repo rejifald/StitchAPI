@@ -49,6 +49,10 @@ export const { useGetUserQuery } = api;
 // useGetUserQuery({ params: { id } })
 ```
 
+RTK Query's `signal` reaches the stitch, so aborting the query (`.abort()` on a dispatched
+`initiate`) severs the request and stops its retries. A `signal` of your own in the input
+still works; either one aborts.
+
 ## `stitchStreamUpdater` — streaming into the cache
 
 RTK Query is the one cache library here that models streaming, via
@@ -72,7 +76,23 @@ chat: build.query<number[], { prompt: string }>({
 The cached data is the accumulated chunks (`mode: 'append'`, default) or the latest
 chunk — pass the mode as a scalar shorthand:
 `stitchStreamUpdater(chat, 'replace')` ≡ `stitchStreamUpdater(chat, { mode: 'replace' })`.
-Streaming stops when the cache entry is removed (the last subscriber leaves).
+When the cache entry is removed (the last subscriber leaves), the stream is aborted and
+its request severed.
+
+A cache entry has no error slot that a streaming update can fill, so pass `onError` to
+hear about a failed stream. It gets the `Error`, and the chunks that arrived stay cached:
+
+```ts
+onCacheEntryAdded: (arg, api) =>
+    stitchStreamUpdater<number>(chat, {
+        onError: (error) => {
+            api.dispatch(chatFailed(String(error))); // an action of yours
+        },
+    })(arg, api),
+```
+
+Without `onError`, a stream that ends in an `error` event just ends. Removing the cache
+entry is not a failure, so it never calls `onError`.
 
 <Callout type="info">
     Reach for these adapters when RTK Query already owns your view state and you

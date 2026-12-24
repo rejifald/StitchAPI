@@ -329,3 +329,37 @@ describe('nestBorrowStore', () => {
         expect('release' in borrowed).toBe(false);
     });
 });
+
+describe('nestLoggerSink — URL userinfo redaction', () => {
+    test.each([
+        ['no query', 'https://alice:s3cr3t@api.example.com/users/1', ''],
+        [
+            'with a query',
+            'https://alice:s3cr3t@api.example.com/users/1?api_key=k3y',
+            '?…',
+        ],
+    ])('never logs URL-embedded Basic credentials (%s)', (_, url, suffix) => {
+        const { logger, calls } = recorder();
+        nestLoggerSink(logger).handle(startEvent(url), ctx);
+
+        const text = JSON.stringify(calls);
+        expect(text).not.toContain('s3cr3t');
+        expect(text).not.toContain('alice');
+        expect(text).not.toContain('k3y');
+        expect(calls.map((c) => c.message)).toEqual([
+            `→ getUser GET https://api.example.com/users/1${suffix}`,
+        ]);
+    });
+
+    test('drops userinfo and the fragment from a protocol-relative URL', () => {
+        const { logger, calls } = recorder();
+        nestLoggerSink(logger).handle(
+            startEvent('//alice:s3cr3t@api.example.com/users/1#token=k3y'),
+            ctx,
+        );
+
+        expect(calls.map((c) => c.message)).toEqual([
+            '→ getUser GET //api.example.com/users/1#…',
+        ]);
+    });
+});

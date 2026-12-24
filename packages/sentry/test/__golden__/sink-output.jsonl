@@ -1,0 +1,157 @@
+{"variant":"default"}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser throttled#1","data":{"phase":"throttled","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser paginate#3","data":{"phase":"paginate","attempt":3}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser request#1","data":{"phase":"request","attempt":1}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"error","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"error","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser x undeclared","data":{"path":"x","level":"error","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"warn","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser x undeclared","data":{"path":"x","level":"warn","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"info","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"info","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"info","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"verbose","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"verbose","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: HTTP 503","data":{"status":503,"attempts":3}}}
+{"message":"getUser: getUser — HTTP 503","context":{"level":"error","tags":{"stitch":"getUser","status":503},"extra":{"attempts":3}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: fetch failed","data":{"attempts":1}}}
+{"message":"getUser: getUser — fetch failed","context":{"level":"error","tags":{"stitch":"getUser"},"extra":{"attempts":1}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser throttled#1","data":{"phase":"throttled","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser paginate#3","data":{"phase":"paginate","attempt":3}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser request#1","data":{"phase":"request","attempt":1}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"error","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"error","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser x undeclared","data":{"path":"x","level":"error","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"warn","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser x undeclared","data":{"path":"x","level":"warn","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"info","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"info","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"info","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"verbose","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"verbose","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: HTTP 503","data":{"status":503,"attempts":3}}}
+{"message":"getUser: getUser — HTTP 503","context":{"level":"error","tags":{"stitch":"getUser","status":503},"extra":{"attempts":3,"spanId":"00f067aa0ba902b7"}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: fetch failed","data":{"attempts":1}}}
+{"message":"getUser: getUser — fetch failed","context":{"level":"error","tags":{"stitch":"getUser"},"extra":{"attempts":1,"spanId":"00f067aa0ba902b7"}}}
+{"variant":"lifecycle on, drift captured"}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/users/1","data":{"method":"GET","url":"https://api.example.test/users/1"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/users?…","data":{"method":"GET","url":"https://api.example.test/users?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/","data":{"method":"GET","url":"https://api.example.test/"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET /relative/path?…","data":{"method":"GET","url":"/relative/path?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p?…","data":{"method":"GET","url":"https://api.example.test/p?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET not a url?…","data":{"method":"GET","url":"not a url?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p#…","data":{"method":"GET","url":"https://api.example.test/p#…"}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser throttled#1","data":{"phase":"throttled","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser paginate#3","data":{"phase":"paginate","attempt":3}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser request#1","data":{"phase":"request","attempt":1}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"error","change":"coerced","detail":"string -> number"}}}
+{"message":"getUser: drift items[].id coerced","context":{"level":"warning","tags":{"stitch":"getUser","drift":"coerced"},"extra":{"path":"items[].id","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"error","change":"invalid"}}}
+{"message":"getUser: drift data.id invalid","context":{"level":"warning","tags":{"stitch":"getUser","drift":"invalid"},"extra":{"path":"data.id"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser x undeclared","data":{"path":"x","level":"error","change":"undeclared","detail":""}}}
+{"message":"getUser: drift x undeclared","context":{"level":"warning","tags":{"stitch":"getUser","drift":"undeclared"},"extra":{"path":"x","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"warn","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser x undeclared","data":{"path":"x","level":"warn","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"info","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"info","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"info","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"verbose","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"verbose","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"← getUser 200 (1 attempt(s))","data":{"status":200,"attempts":1}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: HTTP 503","data":{"status":503,"attempts":3}}}
+{"message":"getUser: getUser — HTTP 503","context":{"level":"error","tags":{"stitch":"getUser","status":503},"extra":{"attempts":3}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: fetch failed","data":{"attempts":1}}}
+{"message":"getUser: getUser — fetch failed","context":{"level":"error","tags":{"stitch":"getUser"},"extra":{"attempts":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"done getUser (ok, 12ms)","data":{"ok":true,"elapsed":12,"attempts":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"done getUser (failed, 99ms)","data":{"ok":false,"elapsed":99,"attempts":3}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/users/1","data":{"method":"GET","url":"https://api.example.test/users/1"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/users?…","data":{"method":"GET","url":"https://api.example.test/users?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/","data":{"method":"GET","url":"https://api.example.test/"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET /relative/path?…","data":{"method":"GET","url":"/relative/path?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p?…","data":{"method":"GET","url":"https://api.example.test/p?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET not a url?…","data":{"method":"GET","url":"not a url?…"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p#…","data":{"method":"GET","url":"https://api.example.test/p#…"}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser throttled#1","data":{"phase":"throttled","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser paginate#3","data":{"phase":"paginate","attempt":3}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser request#1","data":{"phase":"request","attempt":1}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"error","change":"coerced","detail":"string -> number"}}}
+{"message":"getUser: drift items[].id coerced","context":{"level":"warning","tags":{"stitch":"getUser","drift":"coerced"},"extra":{"path":"items[].id","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"error","change":"invalid"}}}
+{"message":"getUser: drift data.id invalid","context":{"level":"warning","tags":{"stitch":"getUser","drift":"invalid"},"extra":{"path":"data.id"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser x undeclared","data":{"path":"x","level":"error","change":"undeclared","detail":""}}}
+{"message":"getUser: drift x undeclared","context":{"level":"warning","tags":{"stitch":"getUser","drift":"undeclared"},"extra":{"path":"x","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"warn","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser x undeclared","data":{"path":"x","level":"warn","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"info","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"info","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"info","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"verbose","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"verbose","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"← getUser 200 (1 attempt(s))","data":{"status":200,"attempts":1}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: HTTP 503","data":{"status":503,"attempts":3}}}
+{"message":"getUser: getUser — HTTP 503","context":{"level":"error","tags":{"stitch":"getUser","status":503},"extra":{"attempts":3,"spanId":"00f067aa0ba902b7"}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: fetch failed","data":{"attempts":1}}}
+{"message":"getUser: getUser — fetch failed","context":{"level":"error","tags":{"stitch":"getUser"},"extra":{"attempts":1,"spanId":"00f067aa0ba902b7"}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"done getUser (ok, 12ms)","data":{"ok":true,"elapsed":12,"attempts":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"done getUser (failed, 99ms)","data":{"ok":false,"elapsed":99,"attempts":3}}}
+{"variant":"capture off"}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser throttled#1","data":{"phase":"throttled","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser paginate#3","data":{"phase":"paginate","attempt":3}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser request#1","data":{"phase":"request","attempt":1}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"error","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"error","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser x undeclared","data":{"path":"x","level":"error","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"warn","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser x undeclared","data":{"path":"x","level":"warn","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"info","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"info","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"info","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"verbose","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"verbose","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: HTTP 503","data":{"status":503,"attempts":3}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: fetch failed","data":{"attempts":1}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
+{"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser throttled#1","data":{"phase":"throttled","attempt":1}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser paginate#3","data":{"phase":"paginate","attempt":3}}}
+{"breadcrumb":{"category":"stitch","level":"debug","message":"· getUser request#1","data":{"phase":"request","attempt":1}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"error","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"error","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"error","message":"drift getUser x undeclared","data":{"path":"x","level":"error","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"warn","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"warning","message":"drift getUser x undeclared","data":{"path":"x","level":"warn","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"info","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"info","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"info","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser items[].id coerced","data":{"path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser data.id invalid","data":{"path":"data.id","level":"verbose","change":"invalid"}}}
+{"breadcrumb":{"category":"stitch.drift","level":"debug","message":"drift getUser x undeclared","data":{"path":"x","level":"verbose","change":"undeclared","detail":""}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: HTTP 503","data":{"status":503,"attempts":3}}}
+{"breadcrumb":{"category":"stitch","level":"error","message":"✗ getUser getUser: fetch failed","data":{"attempts":1}}}

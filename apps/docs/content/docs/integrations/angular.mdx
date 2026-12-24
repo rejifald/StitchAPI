@@ -33,8 +33,10 @@ Install the bindings, the store, core, and Angular:
 Call `injectStitch` in an injection context (a component field initializer). Pass
 the input as a **signal or getter** (`() => this.id()`) so the query re-fetches
 when it changes — Angular signal inputs are the natural source. Read the result's
-signals in the template; the in-flight run is aborted when the component is
-destroyed.
+signals in the template; the in-flight request is aborted when the component is
+destroyed. `refetch()` keeps `data()` on display while it runs, with `isFetching()`
+set. The rules are the same in every binding: see
+[the query lifecycle](/docs/integrations/react#the-query-lifecycle).
 
 ```ts
 import { Component, input } from '@angular/core';
@@ -102,8 +104,8 @@ export class ChatComponent {
 ```
 
 Both functions return the same shape — `data`, `error`, `status`, `chunks`, and the
-`isPending` / `isError` / `isSuccess` / `isStreaming` flags (each a `Signal`), the
-`state$` observable, plus `refetch` and `cancel`.
+`isFetching` / `isPending` / `isError` / `isSuccess` / `isStreaming` flags (each a
+`Signal`), the `state$` observable, plus `refetch` and `cancel`.
 
 ## The observable: `state$`
 

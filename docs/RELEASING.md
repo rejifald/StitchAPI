@@ -79,7 +79,9 @@ Flags: `--print-tag` (print the derived dist-tag and exit), `--changelog`,
 2. [ ] Set the new `version` in **every** publishable `packages/*/package.json`
        (lockstep — 33 packages at the time of writing; `check:release` fails if
        one is missed). For a **major** bump, also widen each companion's
-       `stitchapi` peer range to `^<new-major>.0.0`.
+       `stitchapi` peer range to `^<new-major>.0.0`. A companion that uses a core or
+       `query-core` export that is new since the last release gets that peer floor
+       raised to the version being released, since `check:release` can't detect it.
 3. [ ] Update [`CHANGELOG.md`](../CHANGELOG.md): rename `## [Unreleased]` to
        `## [X.Y.Z] — <YYYY-MM-DD>`, add a fresh empty `## [Unreleased]` above it,
        and update the compare links at the bottom.

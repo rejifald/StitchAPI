@@ -295,10 +295,16 @@ prerequisites: ['/docs/concepts/the-stitch', '/docs/concepts/the-seam']
    **`api.example.com`**, which the sandbox simulator serves so examples run.
    (This is a locked project convention, not a docs-only rule.) Draw every example
    from the shared roster — see
-   [The canonical example world](#the-canonical-example-world).
+   [The canonical example world](#the-canonical-example-world). One exception:
+   the name note on the entry pages (the README's "What StitchAPI is not" and
+   the Introduction's "About the name") names the two unrelated products that
+   share the word "stitch", so that readers and agents can tell them apart.
+   Nothing else may name them.
 4. **Terminology.** "stitch" is lowercase, both noun and verb. Say "capability,
    not credential" and "the event stream". Never "SDK", "endpoint wrapper", or
-   "client".
+   "client". The product is **StitchAPI**: one word, that capitalization, never
+   "Stitch API" or "Stitch-API". The two-word form is the search term of
+   unrelated products. The package is `stitchapi`.
 5. **Self-contained pages.** Each page must stand alone when extracted into
    `llms.mdx`. No "as we saw above" or "continuing from the previous page" —
    restate the one-line premise and link instead.
