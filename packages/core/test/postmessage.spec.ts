@@ -13,6 +13,7 @@ import {
     postMessageEventSurface,
     postMessageSurface,
 } from '../src/postmessage';
+import { manualClock } from '../src/testing';
 import type { Adapter } from '../src/types';
 import { toValidator } from '../src/validator';
 import { asValidator } from './support/schema';
@@ -906,8 +907,14 @@ describe('the origin gate has no in-band sentinel (security regression)', () => 
                 })();
                 drain.catch(() => undefined);
 
+                // The timeout runs on a manual clock: it cannot fire until the test advances it,
+                // however long the real waits below take on a loaded machine.
+                const clock = manualClock();
                 let settled: unknown = 'NOT-SETTLED';
-                const pending = ch.request('slow', { timeout: { each: 60 } });
+                const pending = ch.request('slow', {
+                    timeout: { each: 60 },
+                    clock,
+                });
                 const p = pending({ body: {} }).then(
                     (v) => (settled = { ok: v }),
                     () => (settled = 'REJECTED'),
@@ -953,6 +960,7 @@ describe('the origin gate has no in-band sentinel (security regression)', () => 
                 // the engine's own timeout rather than resolving with the attacker's payload.
                 expect(settled).toBe('NOT-SETTLED');
 
+                await clock.advance(60);
                 await p;
                 expect(settled).toBe('REJECTED');
                 await ch.close();
