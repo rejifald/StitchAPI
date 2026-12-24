@@ -176,6 +176,11 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   kind of error but not its message, which can quote the unredacted event. In `multiplex`, one failing
   sink no longer keeps an event or a `flush` from the others (`flush` still rejects, once all have had
   their turn), and `seam.close()` closes the store even when the sink fails to flush.
+- **One failure no longer cuts a shutdown short.** `SeamRegistry.closeAll` in `@stitchapi/nest`
+  stopped at the first seam that failed to close and left the rest open. `seam.close()` left a
+  separate `vault` open when the store failed to close, and a `postmessage` channel left its pending
+  requests waiting when its transport failed to detach. Each now finishes the whole teardown, then
+  rejects with the first failure.
 - **A failed load of the cache engine is tried again.** One failed `import('stitchapi/cache')` (a
   dropped chunk request, say) made every later call of that stitch fail. The next call now loads it
   again. The `STITCH_EXPORT=otlp` exporter likewise loads again for the next stitch built.

@@ -196,6 +196,28 @@ describe('flush', () => {
         await expect(api.close()).rejects.toThrow('flush failed');
         expect(closed).toBe(1);
     });
+
+    test('seam.close() closes the vault backend even when the store fails, and reports the first failure', async () => {
+        const order: string[] = [];
+        const closing = (name: string, fails: boolean): StitchStore => ({
+            ...memoryStore(),
+            close: async () => {
+                order.push(name);
+                if (fails) throw new Error(`${name} failed`);
+            },
+        });
+        const api = seam({
+            baseUrl: 'https://api.test',
+            store: closing('store', true),
+            vault: closing('vault', true),
+            trace: failing(() => {
+                order.push('flush');
+                return Promise.reject(new Error('flush failed'));
+            }),
+        });
+        await expect(api.close()).rejects.toThrow('flush failed');
+        expect(order).toEqual(['flush', 'store', 'vault']);
+    });
 });
 
 test('the conformance kit still sees the raw throw', async () => {

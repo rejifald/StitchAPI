@@ -537,6 +537,22 @@ export function observe(
 }
 
 /**
+ * Run every step in turn, even after one fails, then reject with the first failure. For a teardown,
+ * where stopping early would leave the remaining connections open.
+ */
+export async function inTurn(steps: (() => unknown)[]): Promise<void> {
+    const errors: unknown[] = [];
+    for (const step of steps) {
+        try {
+            await step();
+        } catch (error) {
+            errors.push(error);
+        }
+    }
+    if (errors.length) throw errors[0];
+}
+
+/**
  * Fan every event out to several sinks (e.g. console/JSONL + OTLP) — one event stream, many consumers.
  * They are independent: one that throws keeps neither an event nor a `flush` from the others. `flush`
  * takes them in turn and rejects with the first failure at the end.
@@ -547,15 +563,7 @@ export function multiplex(...sinks: TraceSink[]): TraceSink {
             for (const sink of sinks) observe(sink, event, ctx);
         },
         async flush(): Promise<void> {
-            const errors: unknown[] = [];
-            for (const sink of sinks) {
-                try {
-                    await sink.flush?.();
-                } catch (error) {
-                    errors.push(error);
-                }
-            }
-            if (errors.length) throw errors[0];
+            await inTurn(sinks.map((sink) => () => sink.flush?.()));
         },
     };
 }

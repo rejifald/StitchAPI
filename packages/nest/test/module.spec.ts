@@ -18,7 +18,7 @@ import {
 import { Scope } from '@nestjs/common';
 import { REQUEST } from '@nestjs/core';
 import type { Adapter, Seam, StitchStore } from 'stitchapi';
-import { memoryStore } from 'stitchapi';
+import { memoryStore, seam } from 'stitchapi';
 import { describe, expect, it } from 'vitest';
 
 // Minimal view of a provider object literal, for poking at the factories.
@@ -92,6 +92,35 @@ describe('StitchModule.forRoot', () => {
             .providers as FProv[];
         const traceProv = providers.find((p) => p.provide === STITCH_TRACE);
         expect(traceProv?.useValue).toBe(false);
+    });
+});
+
+describe('SeamRegistry.closeAll', () => {
+    it('closes every seam when some fail, forgets them, and rejects with the first failure', async () => {
+        const closed: string[] = [];
+        const closing = (name: string, fails = false): Seam =>
+            seam({
+                baseUrl: 'https://api.test',
+                trace: false,
+                store: {
+                    ...memoryStore(),
+                    close: async () => {
+                        closed.push(name);
+                        if (fails) throw new Error(`${name} failed`);
+                    },
+                },
+            });
+        const reg = new SeamRegistry();
+        reg.track(closing('a'));
+        reg.track(closing('b', true));
+        reg.track(closing('c', true));
+        reg.track(closing('d'));
+
+        await expect(reg.onApplicationShutdown()).rejects.toThrow('b failed');
+        expect(closed).toEqual(['a', 'b', 'c', 'd']);
+
+        await reg.closeAll(); // nothing left to close
+        expect(closed).toHaveLength(4);
     });
 });
 
