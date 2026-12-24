@@ -22,10 +22,11 @@ import {
     type StitchLike,
     type StitchQuery,
     type StitchQueryResult,
+    changeKey,
     createStitchQuery,
     stitchKey,
 } from '@stitchapi/query-core';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useInsertionEffect, useMemo, useRef } from 'react';
 import { useSyncExternalStore } from 'react';
 import { compact } from 'stitchapi';
 
@@ -74,9 +75,9 @@ export interface UseStitchOptions<T> extends Omit<
 /** What `useStitch` / `useStitchStream` return: the reactive state plus the
  * imperative `refetch` / `cancel` handles. */
 export interface UseStitchResult<T> extends StitchQueryResult<T> {
-    /** Abort the in-flight run and re-run from scratch. */
+    /** Run again (aborting a run in flight), keeping the current `data` on display meanwhile. */
     refetch: () => void;
-    /** Abort the in-flight run, if any. */
+    /** Abort the in-flight run, if any, and settle as `error` with an `AbortError`. */
     cancel: () => void;
 }
 
@@ -89,74 +90,15 @@ export interface UseStitchResult<T> extends StitchQueryResult<T> {
 // `{ id: 1 }` !== `{ id: 2 }` re-fetches but a re-render with an equal-shaped
 // literal does not. A caller who keys differently passes explicit `deps`.
 //
-// The CHANGE KEY: a string that differs whenever the input differs, so the handle is re-created
-// (and the call re-run) exactly when it should be. It is NOT the query key, and the difference is
-// the point: `stitchKey.input` digests every secret for a key that is persisted and shown in
-// devtools, while this one keeps the raw values so a changed `Authorization` header is a change.
-// So it never leaves this module — not returned, not logged, not exported, never in a query key —
-// and lives only as a dependency in memory. `@stitchapi/vue` carries the same private copy.
-//
-// Deterministic for every input: the runtime-only `signal` / `onProgress` are dropped (an inline
-// `onProgress` is a fresh function each render and would loop), record keys are sorted, a `bigint`
-// is written as its digits plus `n` (`JSON.stringify` throws on it, and the old fallback — a
-// random key — refetched on every render), a function or `undefined` as a bare `u`, and a cycle
-// as a `[Circular]` marker rather than an exception.
-function changeKey(input: unknown): string {
-    if (input === null || input === undefined) return 'null';
-    if (typeof input !== 'object' || Array.isArray(input))
-        return serialise(input, []);
-    const {
-        signal: _signal,
-        onProgress: _onProgress,
-        ...rest
-    } = input as { signal?: unknown; onProgress?: unknown } & Record<
-        string,
-        unknown
-    >;
-    return serialise(rest, []);
-}
-
-function serialise(value: unknown, ancestors: object[]): string {
-    if (typeof value === 'bigint') return `${value.toString()}n`;
-    if (
-        value === undefined ||
-        typeof value === 'function' ||
-        typeof value === 'symbol'
-    )
-        return 'u';
-    if (typeof value !== 'object' || value === null)
-        return JSON.stringify(value);
-    if (typeof (value as { toJSON?: unknown }).toJSON === 'function')
-        return JSON.stringify(value);
-    if (ancestors.includes(value)) return '"[Circular]"';
-    ancestors.push(value);
-    const out = Array.isArray(value)
-        ? `[${value.map((v) => serialise(v, ancestors)).join(',')}]`
-        : `{${Object.keys(value)
-              .sort()
-              .map(
-                  (k) =>
-                      `${JSON.stringify(k)}:${serialise((value as Record<string, unknown>)[k], ancestors)}`,
-              )
-              .join(',')}}`;
-    ancestors.pop();
-    return out;
-}
-
+// That structural key is query-core's `changeKey`. It holds RAW SECRET VALUES, so it
+// stays a dependency in memory: never returned, never logged, never re-exported and
+// never in a query key.
 function useStitchInternal<T>(
     stitch: StitchLike<T>,
     input: unknown,
     options: UseStitchOptions<T> & { streaming: boolean },
 ): UseStitchResult<T> {
     const { deps, streaming, mode, enabled, onSuccess, onError } = options;
-
-    // Keep the latest callbacks in a ref so changing them does not re-create the
-    // handle (and so the store never holds a stale closure).
-    const cbRef = useRef<{
-        onSuccess?: (d: T) => void;
-        onError?: (e: unknown) => void;
-    }>({});
-    cbRef.current = compact({ onSuccess, onError });
 
     // Hold the latest `stitch` in a ref. A caller who passes an INLINE stitch
     // (`useStitch(() => stitch(...), ...)`) hands us a fresh function identity on
@@ -188,17 +130,25 @@ function useStitchInternal<T>(
                     streaming,
                     mode,
                     enabled,
-                    onSuccess: (d: T) => cbRef.current.onSuccess?.(d),
-                    onError: (e: unknown) => cbRef.current.onError?.(e),
+                    onSuccess,
+                    onError,
                 }),
             ),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         depKey,
     );
 
-    // Destroy the previous handle when a new one supersedes it, and on unmount.
-    useEffect(() => () => query.destroy(), [query]);
+    // The callbacks of the last COMMITTED render, handed over before anything can
+    // settle against the older ones. An insertion effect, because it runs inside the
+    // commit and does not warn in a server render, where a layout effect does (React 18).
+    useInsertionEffect(() => {
+        query.setCallbacks({ onSuccess, onError });
+    }, [query, onSuccess, onError]);
 
+    // Subscribing is the whole lifecycle: React subscribes on mount, which starts the
+    // run, and unsubscribes on unmount or when a new handle takes over, which aborts it.
+    // StrictMode and `<Activity>` do that repeatedly on one handle, so there is
+    // deliberately no `destroy()` here.
     const subscribe = useCallback(
         (listener: () => void) => query.subscribe(listener),
         [query],
@@ -207,8 +157,12 @@ function useStitchInternal<T>(
 
     const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
-    const refetch = useCallback(() => query.refetch(), [query]);
-    const cancel = useCallback(() => query.cancel(), [query]);
+    const refetch = useCallback(() => {
+        query.refetch();
+    }, [query]);
+    const cancel = useCallback(() => {
+        query.cancel();
+    }, [query]);
 
     return useMemo(
         () => ({ ...state, refetch, cancel }),
@@ -226,7 +180,9 @@ function useStitchInternal<T>(
  * The query handle is re-created (and re-fetched) when a structural key of
  * `input` (or the stitch's `__config.name`) changes; pass `options.deps` to
  * control that explicitly. An inline stitch is safe — its function identity does
- * NOT trigger a re-create. The in-flight run is aborted on unmount.
+ * NOT trigger a re-create. The in-flight run is aborted on unmount, and
+ * mounting again (StrictMode, `<Activity>`) starts a new one. The latest
+ * `onSuccess` / `onError` are always the ones called.
  *
  * @example
  * ```tsx

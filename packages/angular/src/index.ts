@@ -110,6 +110,8 @@ export interface InjectStitchResult<T> {
     readonly status: Signal<StitchQueryStatus>;
     /** Accumulated `delta` chunks, in arrival order. */
     readonly chunks: Signal<readonly unknown[]>;
+    /** A run is in flight, a background refetch included. */
+    readonly isFetching: Signal<boolean>;
     /** `status === 'pending'`. */
     readonly isPending: Signal<boolean>;
     /** `status === 'error'`. */
@@ -121,9 +123,9 @@ export interface InjectStitchResult<T> {
     /** The same state as an observable — for the `async` pipe / RxJS consumers.
      * Multicast: it shares the one query execution with the signals above. */
     readonly state$: Observable<StitchQueryResult<T>>;
-    /** Abort the in-flight run and re-run from scratch. */
+    /** Run again (aborting a run in flight), keeping the current `data` on display meanwhile. */
     refetch: () => void;
-    /** Abort the in-flight run, if any. */
+    /** Abort the in-flight run, if any, and settle as `error` with an `AbortError`. */
     cancel: () => void;
 }
 
@@ -139,6 +141,7 @@ const IDLE_STATE: StitchQueryResult<unknown> = {
     data: undefined,
     error: undefined,
     chunks: [],
+    isFetching: false,
     isPending: false,
     isError: false,
     isSuccess: false,
@@ -171,22 +174,20 @@ function injectStitchInternal<T>(
     const injector = options.injector ?? inject(Injector);
     const destroyRef = injector.get(DestroyRef);
 
-    const { mode, enabled, onSuccess, onError } = options;
+    const { mode, enabled } = options;
     const coreOptions: CreateStitchQueryOptions<T> = compact({
         streaming,
         mode,
         enabled,
-        onSuccess,
-        onError,
     });
 
     // The live query handle, captured for the imperative refetch/cancel. It is
-    // reassigned whenever the input changes (switchMap tears down the old one).
+    // reassigned whenever the input changes (switchMap leaves the old one).
     let current: StitchQuery<T> | undefined;
 
     const state$ = inputObservable(input, injector).pipe(
-        // Recreate the handle on each input value; the inner Observable owns the
-        // store subscription and tears the handle down on unsubscribe.
+        // Recreate the handle on each input value. Subscribing starts the run;
+        // unsubscribing aborts it.
         switchMap(
             (value) =>
                 new Observable<StitchQueryResult<T>>((subscriber) => {
@@ -195,14 +196,16 @@ function injectStitchInternal<T>(
                         value,
                         coreOptions,
                     );
+                    // The caller's own object, read when a run settles, so a
+                    // callback replaced on it is the one called.
+                    handle.setCallbacks(options);
                     current = handle;
                     subscriber.next(handle.getSnapshot());
-                    const off = handle.subscribe(() =>
-                        subscriber.next(handle.getSnapshot()),
-                    );
+                    const off = handle.subscribe(() => {
+                        subscriber.next(handle.getSnapshot());
+                    });
                     return () => {
                         off();
-                        handle.destroy();
                         if (current === handle) current = undefined;
                     };
                 }),
@@ -224,6 +227,7 @@ function injectStitchInternal<T>(
         error: computed(() => state().error),
         status: computed(() => state().status),
         chunks: computed(() => state().chunks),
+        isFetching: computed(() => state().isFetching),
         isPending: computed(() => state().isPending),
         isError: computed(() => state().isError),
         isSuccess: computed(() => state().isSuccess),

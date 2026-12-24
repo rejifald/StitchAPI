@@ -55,14 +55,14 @@ export { stitchKey, stitchQueryOptions } from '@stitchapi/query-core';
 /**
  * A Svelte-readable view of a stitch query. It is a real `Readable<state>` (so
  * `$store` and `subscribe` work), with the imperative `refetch` / `cancel`
- * handles attached as methods. The underlying query is started lazily — on the
- * store's FIRST subscriber — and `destroy()`ed when the last unsubscribes, so an
- * unused store costs nothing and a torn-down scope aborts its run.
+ * handles attached as methods. The run starts on the store's FIRST subscriber and is
+ * aborted when the last one unsubscribes, so an unused store costs nothing and a
+ * torn-down scope aborts its run. Subscribing again starts a new run.
  */
 export interface SvelteStitchStore<T> extends Readable<StitchQueryResult<T>> {
-    /** Abort the in-flight run and re-run from scratch. */
+    /** Run again (aborting a run in flight), keeping the current `data` on display meanwhile. */
     refetch: () => void;
-    /** Abort the in-flight run, if any. */
+    /** Abort the in-flight run, if any, and settle as `error` with an `AbortError`. */
     cancel: () => void;
 }
 
@@ -74,39 +74,34 @@ function makeStore<T>(
     stitch: StitchLike<T>,
     input: unknown,
     options: CreateStitchQueryOptions<T>,
+    callbacks: Pick<CreateStitchQueryOptions<T>, 'onSuccess' | 'onError'>,
 ): SvelteStitchStore<T> {
-    // The query is created EAGERLY (so `getSnapshot` has a real handle to seed
-    // the store and `refetch`/`cancel` work before the first subscriber), but its
-    // run only starts when `enabled` says so, exactly like the core store. We
-    // pass `enabled: false` to defer the actual fetch to first subscription, then
-    // kick it off in `readable`'s start callback — so a store nobody subscribes to
-    // never fires a request.
-    const { enabled = true, ...rest } = options;
-    const query: StitchQuery<T> = createStitchQuery<T>(stitch, input, {
-        ...rest,
-        enabled: false,
-    });
+    const query: StitchQuery<T> = createStitchQuery<T>(stitch, input, options);
+    // The caller's own object, read when a run settles, so a callback replaced on it is
+    // the one called.
+    query.setCallbacks(callbacks);
 
-    // `readable(initial, start)`: `start(set)` runs on the first subscriber and
-    // returns a `stop` callback invoked when the last subscriber leaves. We seed
-    // with the current snapshot, push every notification through `set`, fire the
-    // deferred fetch, and tear the query down on stop.
+    // `readable(initial, start)`: `start(set)` runs on the first subscriber and returns
+    // the `stop` callback for when the last one leaves. That is query-core's own
+    // lifecycle, so the store holds ONE query subscription and adds nothing: subscribing
+    // starts the run, leaving aborts it, and a later subscriber starts again.
     const store = readable<StitchQueryResult<T>>(query.getSnapshot(), (set) => {
-        const unsubscribe = query.subscribe(() => set(query.getSnapshot()));
-        // Sync once in case state advanced between creation and subscription,
-        // then start the run if the caller didn't opt out.
-        set(query.getSnapshot());
-        if (enabled) query.refetch();
-        return () => {
-            unsubscribe();
-            query.destroy();
+        const mirror = (): void => {
+            set(query.getSnapshot());
         };
+        const unsubscribe = query.subscribe(mirror);
+        mirror();
+        return unsubscribe;
     });
 
     return {
         subscribe: store.subscribe,
-        refetch: () => query.refetch(),
-        cancel: () => query.cancel(),
+        refetch: () => {
+            query.refetch();
+        },
+        cancel: () => {
+            query.cancel();
+        },
     };
 }
 
@@ -119,10 +114,10 @@ function makeStore<T>(
  *
  * The run starts on the store's first subscriber (so `$store` in a component
  * fetches when the component mounts) and is aborted when the last subscriber
- * leaves (component teardown). Call `refetch()` to re-run, `cancel()` to abort.
- * The returned value is a Svelte store — re-create it when `input`/`options`
- * change (e.g. derive it inside a `$:` block keyed on those) and let scope
- * teardown destroy it.
+ * leaves (component teardown); subscribing again starts a new run. Call
+ * `refetch()` to re-run, `cancel()` to abort. The returned value is a Svelte store —
+ * re-create it when `input`/`options` change (e.g. derive it inside a `$:` block
+ * keyed on those).
  *
  * @example
  * ```svelte
@@ -151,7 +146,12 @@ export function stitchStore<T>(
     input: unknown,
     options: Omit<CreateStitchQueryOptions<T>, 'streaming'> = {},
 ): SvelteStitchStore<T> {
-    return makeStore<T>(stitch, input, { ...options, streaming: false });
+    return makeStore<T>(
+        stitch,
+        input,
+        { ...options, streaming: false },
+        options,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -190,5 +190,10 @@ export function stitchStreamStore<T>(
     input: unknown,
     options: Omit<CreateStitchQueryOptions<T>, 'streaming'> = {},
 ): SvelteStitchStore<T> {
-    return makeStore<T>(stitch, input, { ...options, streaming: true });
+    return makeStore<T>(
+        stitch,
+        input,
+        { ...options, streaming: true },
+        options,
+    );
 }

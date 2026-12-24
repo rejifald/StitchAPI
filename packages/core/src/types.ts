@@ -2359,7 +2359,8 @@ export interface Stitch<TOut = unknown, TIn = StitchInput> {
      * - `invalidate(input)` — **exact** eviction of the one entry that `input` would hit.
      * - `cache.invalidate()` — **bulk** eviction of every entry this stitch produced (a
      *   per-stitch generation bump; prior entries become unreachable and TTL out).
-     * - `cache.keyOf(input)` — the derived opaque key, for introspection (CONTRACT.md P6).
+     * - `cache.keyOf(input)` — the derived opaque key, for introspection (CONTRACT.md P6). Derived
+     *   from the input as the `input` schemas parse it; `undefined` for input they reject.
      */
     invalidate(input?: StitchInput): Promise<void>;
     readonly cache: {

@@ -122,7 +122,8 @@ describe('createStitch', () => {
         expect(store.state.data).toEqual({ name: 'v1' });
 
         store.refetch();
-        expect(store.state.status).toBe('pending');
+        expect(store.state.status).toBe('success');
+        expect(store.state.isFetching).toBe(true);
         await tick();
         expect(store.state.data).toEqual({ name: 'v2' });
         dispose();
@@ -172,7 +173,7 @@ describe('createStitch', () => {
         store.cancel();
         resolveIt('late');
         await tick();
-        expect(store.state.status).toBe('pending'); // never advanced
+        expect(store.state.status).toBe('error'); // never advanced to success
         expect(store.state.data).toBeUndefined();
         dispose();
     });

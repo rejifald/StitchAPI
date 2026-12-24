@@ -39,7 +39,7 @@ export const { useGetUserQuery } = api;
 // useGetUserQuery({ params: { id } })
 ```
 
-`queryFn` bypasses the `baseQuery`, so `fakeBaseQuery()` is the natural base when every endpoint is a stitch; mix with a real `baseQuery` to keep both.
+`queryFn` bypasses the `baseQuery`, so `fakeBaseQuery()` is the natural base when every endpoint is a stitch; mix with a real `baseQuery` to keep both. RTK Query's `signal` reaches the stitch, so aborting the query severs its request.
 
 ## `stitchStreamUpdater` — streaming into the cache
 
@@ -52,7 +52,9 @@ chat: build.query<number[], { prompt: string }>({
 }),
 ```
 
-The cached data is the accumulated chunks (`'append'`, default) or the latest chunk — pass the mode directly: `stitchStreamUpdater(chat, 'replace')` (≡ `{ mode: 'replace' }`). Streaming stops when the cache entry is removed (the last component unsubscribes).
+The cached data is the accumulated chunks (`'append'`, default) or the latest chunk — pass the mode directly: `stitchStreamUpdater(chat, 'replace')` (≡ `{ mode: 'replace' }`). When the cache entry is removed (the last component unsubscribes), the stream is aborted and its request severed.
+
+A cache entry has no error slot that a streaming update can fill, so pass `onError` to hear about a failed stream: `stitchStreamUpdater(chat, { onError: (error) => report(error) })`. The chunks that arrived stay cached. Without `onError`, a stream that ends in an `error` event just ends.
 
 ## License
 

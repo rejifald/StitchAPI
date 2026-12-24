@@ -72,6 +72,7 @@ type StreamUpdaterMode = 'append' | 'replace';
 ```ts
 interface StreamUpdaterOptions {
     readonly mode?: StreamUpdaterMode;
+    readonly onError?: (error: unknown) => void;
 }
 ```
 
@@ -86,8 +87,12 @@ type StreamableStitchLike<T, Input = unknown> = (input?: Input) => PromiseLike<T
 ### `stitchQueryFn`
 
 ```ts
-declare function stitchQueryFn<S extends StitchLike<unknown, never>>(stitch: S): (input: QueryInput<S>) => Promise<QueryFnResult<QueryOutput<S>>>;
-declare function stitchQueryFn<T, Input = unknown>(stitch: StitchLike<T, Input>): (input: Input) => Promise<QueryFnResult<T>>;
+declare function stitchQueryFn<S extends StitchLike<unknown, never>>(stitch: S): (input: QueryInput<S>, api?: {
+    signal?: AbortSignal;
+}) => Promise<QueryFnResult<QueryOutput<S>>>;
+declare function stitchQueryFn<T, Input = unknown>(stitch: StitchLike<T, Input>): (input: Input, api?: {
+    signal?: AbortSignal;
+}) => Promise<QueryFnResult<T>>;
 ```
 
 ### `stitchStreamUpdater`

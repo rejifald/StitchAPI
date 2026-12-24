@@ -25,6 +25,7 @@ interface InjectStitchResult<T> {
     readonly error: Signal<unknown>;
     readonly status: Signal<StitchQueryStatus>;
     readonly chunks: Signal<readonly unknown[]>;
+    readonly isFetching: Signal<boolean>;
     readonly isPending: Signal<boolean>;
     readonly isError: Signal<boolean>;
     readonly isSuccess: Signal<boolean>;

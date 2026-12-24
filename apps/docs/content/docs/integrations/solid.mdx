@@ -60,9 +60,11 @@ function Profile(props: { id: string }) {
 }
 ```
 
-The query is re-created (and re-fetched) when the stitch's name or a structural key
-of `input` changes. The in-flight run is aborted when the component's scope is
-disposed (`onCleanup`).
+The query is re-created (and re-fetched) when a signal read by the `input` accessor
+changes, or when `mode` or `enabled` does. The in-flight request is aborted when the
+component's scope is disposed (`onCleanup`). `refetch()` keeps `data` on display while
+it runs, with `isFetching` set. The rules are the same in every binding: see
+[the query lifecycle](/docs/integrations/react#the-query-lifecycle).
 
 <Callout type="warn">
     **Anti-pattern:** don't destructure `state` — `const {data} = user.state`
@@ -105,8 +107,8 @@ function Chat(props: { prompt: string }) {
 ```
 
 Both primitives return the same shape — a `state` proxy carrying `data`, `error`,
-`status`, `chunks`, and the `isPending` / `isError` / `isSuccess` / `isStreaming`
-flags, plus `refetch` and `cancel` methods.
+`status`, `chunks`, and the `isFetching` / `isPending` / `isError` / `isSuccess` /
+`isStreaming` flags, plus `refetch` and `cancel` methods.
 
 ## The shared store: `@stitchapi/query-core`
 
@@ -115,7 +117,7 @@ The primitives hold almost no logic. All of it — running the call under an
 state, `cancel()` by aborting, `refetch()` by re-running — lives in
 `@stitchapi/query-core`'s `createStitchQuery`, a `subscribe` / `getSnapshot` handle
 with **no framework imports** and **no `node:*`**, so it is browser- and edge-safe.
-Solid subscribes to it and reconciles each snapshot into a `createStore`:
+Solid subscribes to it and mirrors each snapshot into a `createStore`:
 
 ```ts twoslash
 import { createStitchQuery } from '@stitchapi/query-core';

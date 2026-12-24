@@ -5,6 +5,7 @@
 // every event the stitch emits is written to stdout as one line of JSON, so the
 // output pipes straight into jq and friends. No app boot required.
 import { compact } from './compact';
+import { templateVariables } from './config-summary';
 import { endpointLabel, toMermaid } from './diagram';
 import {
     type ParsedRequest,
@@ -33,6 +34,7 @@ import { serve } from './serve';
 import { redactEventForTransport } from './trace';
 import type { Stitch, StitchEvent, StitchInput } from './types';
 import { parseDuration } from './util';
+import { bigintAsString } from './wire-json';
 
 import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -53,23 +55,11 @@ function coerce(raw: string): unknown {
     }
 }
 
-// Template parameter names (`/users/{id}` → ["id"]) so a bare `--id` routes to params,
-// matching the engine's RFC 6570 expansion — operator prefixes (`{+id}`, `{?q,sort}`) and
-// `*`/`:n` modifiers are stripped to the bare names. Accepts an any-input `Stitch<unknown, never>`
-// (it only reads `__config`), so a templated-path stitch — whose call argument now requires `params`
-// (Phase 2c) — is still a valid argument.
+// Template parameter names (`/users/{id}` → ["id"]) so a bare `--id` routes to params. Accepts an
+// any-input `Stitch<unknown, never>` (it only reads `__config`), so a templated-path stitch — whose
+// call argument now requires `params` (Phase 2c) — is still a valid argument.
 export function paramNamesOf(stitch: Stitch<unknown, never>): string[] {
-    const { path, url } = stitch.__config;
-    const tpl = (path ?? '') + ' ' + (typeof url === 'string' ? url : '');
-    const names: string[] = [];
-    for (const m of tpl.matchAll(/\{([^{}]+)\}/g)) {
-        let expr = m[1] ?? '';
-        if ('+#./;?&'.includes(expr.charAt(0))) expr = expr.slice(1);
-        for (const spec of expr.split(',')) {
-            const name = spec.replace(/[:*].*$/, '').trim();
-            if (name) names.push(name);
-        }
-    }
+    const names = templateVariables(stitch.__config).map((v) => v.name);
     return [...new Set(names)];
 }
 
@@ -181,7 +171,7 @@ async function streamToJsonl(
 ): Promise<number> {
     let exit = 0;
     for await (const ev of stitch.stream(input) as AsyncIterable<StitchEvent>) {
-        writeLine(JSON.stringify(redactEventForTransport(ev)));
+        writeLine(JSON.stringify(redactEventForTransport(ev), bigintAsString));
         if (ev.type === 'error') exit = 1;
     }
     return exit;

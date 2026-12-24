@@ -104,6 +104,8 @@ Knowing what a tool refuses to be is how you trust what it is. StitchAPI holds a
 
 No server, no codegen, no config files, no implicit inheritance — **only explicit composition.**
 
+StitchAPI is an independent open-source project, on npm since 2024. It is not affiliated with Google Stitch or Qlik Stitch.
+
 ## Features
 
 - **One primitive, scoped to a surface** - `stitch(url | config)` returns a typed, callable function. One endpoint is a bare `stitch`; **a service with more than one endpoint is a `seam`** — declare the shared base, auth, and throttle budget once, add each endpoint with `.stitch()`, and members share config _and_ runtime (one store, throttle bucket, sink) behind a trusted principal boundary. Lighter, runtime-free sharing — a config fragment, or deriving one stitch from another — is `extends`, with `.with()` partial application on top.

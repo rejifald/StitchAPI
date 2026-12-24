@@ -23,6 +23,7 @@ import type {
     StitchInput,
 } from './types';
 import { envelope, scrubUrl, topLevelQueryIndex } from './util';
+import { bigintAsString } from './wire-json';
 
 import type { Readable, Writable } from 'node:stream';
 
@@ -124,12 +125,6 @@ const DESCRIBE_STITCH_TOOL = {
     // Built from the redacted `__config` alone, with no request made: read-only, closed world.
     annotations: { readOnlyHint: true, openWorldHint: false },
 } as const;
-
-// A BigInt is a decimal string in the JSON a tool returns (`JSON.stringify` throws on one, which
-// would turn a completed side effect into an error result).
-function bigintAsString(_key: string, value: unknown): unknown {
-    return typeof value === 'bigint' ? value.toString() : value;
-}
 
 // The result encoding, pinned: a string is sent raw; `undefined` (a 204, a void stitch) is an empty
 // `content` array — still a valid `CallToolResult`, where `{ type: 'text' }` with no `text` is not;

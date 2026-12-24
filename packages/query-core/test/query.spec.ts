@@ -3,7 +3,7 @@
 // unary lifecycle, cancel/refetch, and the streaming `delta` accumulation.
 import * as api from '../src';
 import { createStitchQuery, stitchKey, stitchQueryOptions } from '../src';
-import type { StitchLike } from '../src';
+import type { StitchLike, StitchQuery } from '../src';
 import { KEY_FIXTURES, fixtureStitch } from './support/key-fixtures';
 
 import { stitch as createStitch, graphql, secrets } from 'stitchapi';
@@ -62,12 +62,18 @@ function streamStitch<T>(events: StitchEvent<T>[]): StitchLike<T> {
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
+/** Subscribe, which is what starts an enabled query, and hand the query back. */
+function live<T>(q: StitchQuery<T>): StitchQuery<T> {
+    q.subscribe(() => undefined);
+    return q;
+}
+
 // --- unary lifecycle -------------------------------------------------------
 
 describe('unary query lifecycle', () => {
     test('idle never fires when enabled (default): starts pending → success', async () => {
         const stitch = unaryStitch(async () => ({ id: 1 }));
-        const q = createStitchQuery(stitch, undefined);
+        const q = live(createStitchQuery(stitch, undefined));
 
         expect(q.getSnapshot().status).toBe('pending');
         expect(q.getSnapshot().isPending).toBe(true);
@@ -99,7 +105,7 @@ describe('unary query lifecycle', () => {
         const stitch = unaryStitch(async () => {
             throw boom;
         });
-        const q = createStitchQuery(stitch, undefined);
+        const q = live(createStitchQuery(stitch, undefined));
 
         await tick();
         const s = q.getSnapshot();
@@ -133,9 +139,11 @@ describe('unary query lifecycle', () => {
             seen.push(input);
             return 'ok';
         });
-        createStitchQuery(stitch, { body: { name: 'a' } });
+        live(createStitchQuery(stitch, { body: { name: 'a' } }));
         await tick();
-        expect(seen).toEqual([{ body: { name: 'a' } }]);
+        expect(seen).toEqual([
+            { body: { name: 'a' }, signal: expect.any(AbortSignal) },
+        ]);
     });
 });
 
@@ -144,7 +152,7 @@ describe('unary query lifecycle', () => {
 describe('snapshot identity', () => {
     test('getSnapshot returns a stable reference between real changes', async () => {
         const stitch = unaryStitch(async () => 1);
-        const q = createStitchQuery(stitch, undefined);
+        const q = live(createStitchQuery(stitch, undefined));
         const a = q.getSnapshot();
         const b = q.getSnapshot();
         expect(a).toBe(b); // identical until the next transition
@@ -171,27 +179,34 @@ describe('cancel()', () => {
                 },
             };
         };
-        const q = createStitchQuery(stitch, undefined);
+        const q = live(createStitchQuery(stitch, undefined));
         expect(q.getSnapshot().status).toBe('pending');
 
         q.cancel();
         // Now resolve the underlying promise — it must be ignored.
         resolveIt('late');
         await tick();
-        expect(q.getSnapshot().status).toBe('pending'); // never advanced to success
+        expect(q.getSnapshot().status).toBe('error'); // never advanced to success
+        expect((q.getSnapshot().error as Error).name).toBe('AbortError');
         expect(q.getSnapshot().data).toBeUndefined();
     });
 
-    test('cancel passes an AbortController signal that the call can observe', async () => {
-        // The store aborts its controller on cancel; a real stitch reads it via
-        // its own signal. We can at least assert the run was invalidated.
-        const stitch = unaryStitch(async () => 'v');
+    test('the call receives a signal, and cancel aborts it', async () => {
+        const seen: unknown[] = [];
+        const stitch = unaryStitch(async (input) => {
+            seen.push(input);
+            return 'v';
+        });
         const q = createStitchQuery(stitch, undefined, { enabled: false });
         q.refetch();
+        const { signal } = seen[0] as { signal: AbortSignal };
+        expect(signal.aborted).toBe(false);
         q.cancel();
+        expect(signal.aborted).toBe(true);
+        expect((signal.reason as Error).name).toBe('AbortError');
         await tick();
         // The cancelled run never reaches success.
-        expect(q.getSnapshot().status).toBe('pending');
+        expect(q.getSnapshot().status).toBe('error');
     });
 });
 
@@ -201,12 +216,13 @@ describe('refetch()', () => {
     test('refetch re-runs the call', async () => {
         let n = 0;
         const stitch = unaryStitch(async () => ++n);
-        const q = createStitchQuery(stitch, undefined);
+        const q = live(createStitchQuery(stitch, undefined));
         await tick();
         expect(q.getSnapshot().data).toBe(1);
 
         q.refetch();
-        expect(q.getSnapshot().status).toBe('pending');
+        expect(q.getSnapshot().status).toBe('success');
+        expect(q.getSnapshot().isFetching).toBe(true);
         await tick();
         expect(q.getSnapshot().data).toBe(2);
     });
@@ -222,7 +238,7 @@ describe('refetch()', () => {
                 },
             };
         };
-        const q = createStitchQuery(stitch, undefined); // run #1
+        const q = live(createStitchQuery(stitch, undefined)); // run #1
         q.refetch(); // run #2
 
         // Resolve the FIRST (now-superseded) run last — it must not publish.
@@ -286,6 +302,7 @@ describe('streaming query', () => {
             streaming: true,
             mode: 'replace',
         });
+        live(q);
         await new Promise((r) => setTimeout(r, 10));
         const s = q.getSnapshot();
         expect(s.data).toBe(20);
@@ -307,6 +324,7 @@ describe('streaming query', () => {
         const q = createStitchQuery(streamStitch(events), undefined, {
             streaming: true,
         });
+        live(q);
         await new Promise((r) => setTimeout(r, 10));
         const s = q.getSnapshot();
         expect(s.status).toBe('error');
@@ -348,7 +366,8 @@ describe('destroy()', () => {
         };
         const q = createStitchQuery(stitch, undefined);
         const listener = vi.fn();
-        q.subscribe(listener);
+        q.subscribe(listener); // starts the run, so the listener has heard `pending`
+        listener.mockClear();
         q.destroy();
         resolveIt('late');
         await tick();
@@ -366,6 +385,7 @@ describe('onSuccess / onError callbacks', () => {
             undefined,
             { onSuccess },
         );
+        live(q);
         await tick();
         expect(onSuccess).toHaveBeenCalledTimes(1);
         expect(onSuccess).toHaveBeenCalledWith({ id: 1 });
@@ -382,6 +402,7 @@ describe('onSuccess / onError callbacks', () => {
             undefined,
             { onError },
         );
+        live(q);
         await tick();
         expect(onError).toHaveBeenCalledTimes(1);
         expect(onError).toHaveBeenCalledWith(boom);
@@ -398,6 +419,7 @@ describe('onSuccess / onError callbacks', () => {
             streaming: true,
             onSuccess,
         });
+        live(q);
         await tick();
         expect(onSuccess).toHaveBeenCalledWith('final');
         q.destroy();
@@ -419,6 +441,7 @@ describe('onSuccess / onError callbacks', () => {
             streaming: true,
             onError,
         });
+        live(q);
         await tick();
         expect(onError).toHaveBeenCalledTimes(1);
         const reason = onError.mock.calls[0]?.[0];
@@ -434,6 +457,7 @@ describe('onSuccess / onError callbacks', () => {
             undefined,
             { onSuccess },
         );
+        live(q);
         q.cancel(); // invalidate before the microtask resolves
         await tick();
         expect(onSuccess).not.toHaveBeenCalled();
@@ -828,12 +852,33 @@ describe('no public key output carries a raw secret (#880)', () => {
         }
     });
 
-    test('nothing on the barrel returns a non-redacting key', () => {
-        // The change detector the react/vue bindings keep is private to each binding: a public,
-        // non-redacting serialiser here would be one `queryKey: …` away from a leak.
-        expect(Object.keys(api).filter((k) => /change|dep/i.test(k))).toEqual(
-            [],
+    test('`changeKey` is equal for equal-shaped inputs and differs when a value does', () => {
+        const input = { params: { id: 1n, q: undefined }, query: { a: [1] } };
+        expect(
+            api.changeKey({
+                query: { a: [1] },
+                params: { q: undefined, id: 1n },
+                signal: new AbortController().signal,
+                onProgress: () => undefined,
+            }),
+        ).toBe(api.changeKey(input));
+        expect(api.changeKey({ ...input, query: { a: [2] } })).not.toBe(
+            api.changeKey(input),
         );
+        const cyclic: Record<string, unknown> = {};
+        cyclic['self'] = cyclic;
+        expect(api.changeKey(cyclic)).toContain('[Circular]');
+    });
+
+    test('`changeKey` is the only non-redacting key on the barrel, and it says so', () => {
+        // The change detector for react/vue (#879) has to see raw values. It is a binding-author
+        // helper: their own specs pin that it never reaches a binding's barrel, and this pins that
+        // no second one appears here and that no public query key is built from it.
+        expect(Object.keys(api).filter((k) => /change|dep/i.test(k))).toEqual([
+            'changeKey',
+        ]);
+        expect(api.changeKey(input)).toContain(secret);
+        expect(Object.keys(stitchKey)).not.toContain('change');
     });
 });
 

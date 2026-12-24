@@ -46,7 +46,7 @@ describe('streamStitchSse', () => {
             ),
         );
         expect(error).toBeUndefined();
-        expect(dataOf(messages)).toEqual(['a', 'b']); // control events not forwarded
+        expect(dataOf(messages)).toEqual(['a', 'b', '{}']); // control events not forwarded
     });
 
     it('accepts a { stream() } source (the core StitchEventSource intake)', async () => {
@@ -55,10 +55,10 @@ describe('streamStitchSse', () => {
         };
         const { messages, error } = await collect(streamStitchSse(source));
         expect(error).toBeUndefined();
-        expect(dataOf(messages)).toEqual(['a']);
+        expect(dataOf(messages)).toEqual(['a', '{}']);
     });
 
-    it('by default errors the observable with the generic token, withholding the raw upstream message', async () => {
+    it('by default an error event becomes a generic stitch-error message, withholding the raw upstream message', async () => {
         const { messages, error } = await collect(
             streamStitchSse(
                 events(
@@ -76,15 +76,16 @@ describe('streamStitchSse', () => {
                 ),
             ),
         );
-        expect(dataOf(messages)).toEqual(['a']); // prior deltas are still delivered
-        // Nest renders an errored observable's `message` to the client, so it must be the
-        // generic token — the same default `data: error` the express/hono helpers write.
-        expect(error?.message).toBe('error');
-        expect(error?.message).not.toContain('payments.internal.corp');
-        // …but the raw failure is preserved server-side as the error's `cause`.
-        expect(
-            (error?.cause as { message?: string } | undefined)?.message,
-        ).toBe('getaddrinfo ENOTFOUND payments.internal.corp');
+        // Prior deltas are still delivered, and the observable completes: Nest would write an
+        // errored one as `event: error` with the error's own message.
+        expect(error).toBeUndefined();
+        expect(messages).toEqual([
+            { data: 'a' },
+            {
+                type: 'stitch-error',
+                data: '{"status":502,"message":"Bad Gateway"}',
+            },
+        ]);
     });
 
     it('error.data shapes the client-facing error frame (raw message opt-in)', async () => {
@@ -100,7 +101,7 @@ describe('streamStitchSse', () => {
                 { error: (e) => e.message },
             ),
         );
-        expect(raw.error?.message).toBe('upstream blew up');
+        expect(dataOf(raw.messages)).toEqual(['upstream blew up']);
 
         const curated = await collect(
             streamStitchSse(
@@ -115,12 +116,12 @@ describe('streamStitchSse', () => {
                 { error: (e) => `upstream ${e.status ?? '???'}` },
             ),
         );
-        expect(curated.error?.message).toBe('upstream 503');
+        expect(dataOf(curated.messages)).toEqual(['upstream 503']);
     });
 
     it('error.observe sees the real failure server-side without shaping the client frame', async () => {
         const seen: unknown[] = [];
-        const { error } = await collect(
+        const { messages } = await collect(
             streamStitchSse(
                 events({
                     type: 'error',
@@ -136,11 +137,13 @@ describe('streamStitchSse', () => {
         expect((seen[0] as Error).message).toBe(
             'getaddrinfo ENOTFOUND payments.internal.corp',
         );
-        // The client frame stays generic — onError is observation only.
-        expect(error?.message).toBe('error');
+        // The client frame stays generic: `observe` is observation only.
+        expect(dataOf(messages)).toEqual([
+            '{"status":502,"message":"Bad Gateway"}',
+        ]);
     });
 
-    it('by default withholds the raw message on a thrown error too, preserving it as cause and reporting via error.observe', async () => {
+    it('by default withholds the raw message on a thrown error too, reporting it via error.observe', async () => {
         async function* boom(): AsyncGenerator<StitchEvent, void> {
             yield { type: 'delta', chunk: 'a', at: 0 };
             throw new Error('getaddrinfo ENOTFOUND payments.internal.corp');
@@ -151,12 +154,11 @@ describe('streamStitchSse', () => {
                 error: { observe: (err) => seen.push(err) },
             }),
         );
-        expect(dataOf(messages)).toEqual(['a']);
-        expect(error?.message).toBe('error');
-        expect(error?.message).not.toContain('payments.internal.corp');
-        expect((error?.cause as Error | undefined)?.message).toBe(
-            'getaddrinfo ENOTFOUND payments.internal.corp',
-        );
+        expect(error).toBeUndefined();
+        expect(dataOf(messages)).toEqual([
+            'a',
+            '{"status":500,"message":"Internal Server Error"}',
+        ]);
         expect((seen[0] as Error).message).toBe(
             'getaddrinfo ENOTFOUND payments.internal.corp',
         );
@@ -169,14 +171,14 @@ describe('streamStitchSse', () => {
                 { delta: (c) => (c as { text: string }).text },
             ),
         );
-        expect(dataOf(mapped.messages)).toEqual(['hi']);
+        expect(dataOf(mapped.messages)).toEqual(['hi', '{}']);
 
         const stringified = await collect(
             streamStitchSse(
                 events({ type: 'delta', chunk: { text: 'hi' }, at: 0 }),
             ),
         );
-        expect(dataOf(stringified.messages)).toEqual(['{"text":"hi"}']);
+        expect(dataOf(stringified.messages)).toEqual(['{"text":"hi"}', '{}']);
     });
 
     it('delta.data receives the zero-based message index', async () => {
@@ -189,7 +191,7 @@ describe('streamStitchSse', () => {
                 { delta: { data: (c, index) => `${String(c)}#${index}` } },
             ),
         );
-        expect(dataOf(messages)).toEqual(['a#0', 'b#1']);
+        expect(dataOf(messages)).toEqual(['a#0', 'b#1', '{}']);
     });
 
     it('delta.event accepts a function of the chunk for per-message event names', async () => {
@@ -218,6 +220,7 @@ describe('streamStitchSse', () => {
         expect(messages).toEqual([
             { data: 'a', type: 'token' },
             { data: 'b', type: 'usage' },
+            { data: '{}', type: 'done' },
         ]);
     });
 
@@ -239,6 +242,7 @@ describe('streamStitchSse', () => {
         expect(messages).toEqual([
             { data: 'a', type: 'token', id: '#0' },
             { data: 'b', type: 'token', id: '#1' },
+            { data: '{}', type: 'done' },
         ]);
     });
 

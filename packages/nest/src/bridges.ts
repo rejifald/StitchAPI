@@ -7,12 +7,11 @@ import { Logger } from '@nestjs/common';
 import { loggerSink as coreLoggerSink } from 'stitchapi';
 import type {
     LoggerLike as CoreLoggerLike,
-    LogLevel,
-    StitchEvent,
     StitchStore,
     TraceSink,
 } from 'stitchapi';
 import { credential } from 'stitchapi/auth';
+import { traceView } from 'stitchapi/trace';
 
 /**
  * The minimal logger surface this sink calls — declared structurally so Nest's
@@ -55,21 +54,29 @@ export interface NestLoggerSinkOptions {
  * `cookie` and a `delta`'s `chunk` is raw response data. This sink therefore logs
  * **only metadata** — name, method, redacted URL, status, attempt counts, drift
  * path/level, timing — never `event.input`, `event.data`, a `delta` chunk, or
- * `JSON.stringify(event)`, and it strips the URL query (it can carry `?api_key=…`).
- * That keeps it safe on a secret-bearing seam independent of core's trace redaction.
+ * `JSON.stringify(event)`, and it strips both the URL userinfo (`user:pass@`) and the
+ * query (either can carry a credential — `?api_key=…`). That keeps it safe on a
+ * secret-bearing seam independent of core's trace redaction.
  */
 export function nestLoggerSink(
     logger: NestLoggerLike = new Logger('Stitch'),
     options: NestLoggerSinkOptions = {},
 ): TraceSink {
     const lifecycle = options.lifecycle ?? true;
-    // DELEGATE the event→level→log dispatch (and the never-log-delta rule) to core's
-    // `loggerSink`, supplying Nest's house style: a verbose-aware logger adapter, the
-    // per-instance level rules (`nestLevel`), and the glyph one-liners (`nestFormat`). The
-    // resulting levels and messages are identical to the hand-rolled switch this replaced.
+    // DELEGATE the level→log dispatch (and the never-log-delta rule) to core's `loggerSink`,
+    // supplying Nest's house style as a verbose-aware logger adapter; what to log at which level,
+    // and the line itself, come from `traceView`, which holds no payload.
     return coreLoggerSink(toCoreLogger(logger), {
-        levelOf: (event) => nestLevel(event, lifecycle),
-        format: (event, ctx) => nestFormat(ctx.name, event),
+        levelOf: (event, ctx) => {
+            const view = traceView(event, ctx);
+            if (view === null) return null;
+            const { type } = view;
+            return !lifecycle &&
+                (type === 'start' || type === 'result' || type === 'done')
+                ? null
+                : view.level;
+        },
+        format: (event, ctx) => traceView(event, ctx)?.message ?? null,
     });
 }
 
@@ -84,75 +91,6 @@ function toCoreLogger(logger: NestLoggerLike): CoreLoggerLike {
         info: (m) => logger.verbose?.(m),
         debug: (m) => logger.debug?.(m),
     };
-}
-
-// Nest's per-event level rules — the crux core's per-type `levels` map can't express. A
-// `retry`/`circuit` progress means the upstream is misbehaving → surface at warn, while a
-// routine throttle/paginate/cache wait stays at debug; the happy-path lifecycle is gated by
-// `lifecycle` (`null` drops it); drift follows its finding level but pins info-drift to
-// debug. `result` → core `info`, which `toCoreLogger` routes to Nest `verbose`. An `info`
-// event (a strategy announcement) is dropped, exactly as the previous switch did.
-function nestLevel(event: StitchEvent, lifecycle: boolean): LogLevel | null {
-    switch (event.type) {
-        case 'start':
-            return lifecycle ? 'debug' : null;
-        case 'progress':
-            return event.phase === 'retry' || event.phase === 'circuit'
-                ? 'warn'
-                : 'debug';
-        case 'drift':
-            return event.finding.level === 'error'
-                ? 'error'
-                : event.finding.level === 'warn'
-                  ? 'warn'
-                  : 'debug';
-        case 'result':
-            return lifecycle ? 'info' : null;
-        case 'error':
-            return 'error';
-        case 'done':
-            return lifecycle ? 'debug' : null;
-        default:
-            return null; // 'info' (announcement) + 'delta' (already dropped by core)
-    }
-}
-
-// Paint the metadata-only one-liner Nest logs — name, method, redacted URL, status, attempt
-// counts, drift path/level, timing.
-//
-// SECURITY: a custom formatter receives the **raw** event (core only redacts inside its own
-// built-in sinks), so a `start` event's `input.headers` still holds `authorization` /
-// `cookie` and a `delta`'s `chunk` is raw response data. This logs **only metadata** — never
-// `event.input`, `event.data`, a `delta` chunk, or `JSON.stringify(event)` — and strips the
-// URL query (it can carry `?api_key=…`), keeping the sink safe on a secret-bearing seam
-// independent of core's trace redaction. `null` ⇒ skip the event.
-function nestFormat(name: string, event: StitchEvent): string | null {
-    switch (event.type) {
-        case 'start':
-            return `→ ${name} ${event.method} ${redactUrl(event.url)}`;
-        case 'progress':
-            return `· ${name} ${event.phase}#${event.attempt}${
-                event.waited !== undefined ? ` waited ${event.waited}ms` : ''
-            }`;
-        case 'drift': {
-            const f = event.finding;
-            return `drift ${name} ${f.path} ${f.change}${f.detail ? ` (${f.detail})` : ''}`;
-        }
-        case 'result':
-            return `← ${name} ${event.status} (${event.attempts} attempt(s))`;
-        case 'error':
-            return `✗ ${name} ${event.message}${event.status != null ? ` ${event.status}` : ''} (${event.attempts} attempt(s))`;
-        case 'done':
-            return `${name} done ${event.ok ? 'ok' : 'failed'} in ${event.elapsed}ms (${event.attempts} attempt(s))`;
-        default:
-            return null; // 'info' + 'delta' — never formatted (dropped upstream)
-    }
-}
-
-// Drop the query string (it may carry secrets, e.g. `?api_key=…`) before logging.
-function redactUrl(url: string): string {
-    const q = url.indexOf('?');
-    return q === -1 ? url : `${url.slice(0, q)}?…`;
 }
 
 /** The minimal slice of Nest's `ConfigService` this package needs — kept structural so
