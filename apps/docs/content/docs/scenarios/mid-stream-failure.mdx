@@ -66,6 +66,12 @@ produced 9000 ms gaps, overriding the authored `reconnect.delay`.
 For the LLM case the answer is **two seams**: `Surface.execute` for connect-only retry, and
 the surface's `stream` hook to require the sentinel and reject in-band error frames.
 
+<Callout type="info">
+    **The first seam is now built in.** Since this audit, `retry` covers a
+    stream's first open, so `retry: { attempts: 4 }` does what the `execute`
+    loop below was written for. The `stream` hook is still yours to write.
+</Callout>
+
 ```ts
 const TRANSIENT = [429, 502, 503, 504]; // the engine's own default retry.on
 
@@ -110,17 +116,15 @@ hand-rolled file.
 
 ## What StitchAPI does not solve here
 
-1. **`retry` does not run on a streaming stitch at all.** Measured: `retry: { attempts: 4 }`
-   against an always-503 server made **4 requests on a buffered stitch and 1 on an `sse` one**,
-   with `error.attempts: 1`. The safe replay — the connect phase, before any byte — is the one
-   case `retry` cannot cover.
-2. **`retry.attempts` is inert but `retry.backoff` is live**, as the _reconnect_ curve. One
-   name, two fates: on a resumable feed that kept dropping, `retry: { attempts: 1 }` still
-   produced 4 opens — the cap that binds is `reconnect.attempts`.
-3. **Connect-phase and body-phase policy are not separately addressable.**
-   `reconnect.onlyOnDrop`, `reconnect.requireToken` and `retry.phase` are all absent
-   (machine-checked) — the engine now behaves as the first two would have configured, but the
-   phase split itself still has no config spelling.
+1. **`retry` stops at the first open.** It covers the safe replay — the connect phase, before
+   any byte — and nothing after it. A stream that drops midway is `sse.reconnect`'s to reopen,
+   and a reopen is not retried.
+2. **`retry.backoff` is also the _reconnect_ curve** when `reconnect.delay` is unset. One name,
+   two uses: on a resumable feed that kept dropping, `retry: { attempts: 1 }` still produced 4
+   opens — the cap that binds there is `reconnect.attempts`.
+3. **When to reconnect is not configurable.** `reconnect.onlyOnDrop` and
+   `reconnect.requireToken` are both absent (machine-checked) — the engine behaves as they would
+   have configured, but neither has a config spelling.
 4. **`interpret` and `verdict.flag` are dead code on streaming surfaces.** A custom surface's
    `interpret` ran **zero** times — `runStreaming` calls only `classifyStatus`. They typecheck
    and do nothing.

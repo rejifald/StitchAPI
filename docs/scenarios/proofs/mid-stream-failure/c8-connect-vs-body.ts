@@ -3,16 +3,10 @@
 // (unsafe — a replay duplicates content the consumer already has)? That is the policy every LLM
 // client actually wants, and it is the one thing this scenario is really asking for.
 //
-// The answer is that NO combination of config expresses it. `retry` does not run on a streaming
-// stitch at all (C2), and `sse.reconnect` covers only half of the connect phase: it retries a
-// TRANSPORT throw (nothing was delivered, so nothing can duplicate — engine.ts:1518 counts an
-// empty spine as recoverable), but an HTTP-status refusal is terminal before the reconnect loop
-// ever sees it. Since #647 the flag no longer drags body replay in with it (C4) — the gap that
-// remains is precisely the 503-before-any-byte.
-//
-// There is a clean seam, and it is `Surface.execute` (surface.ts:133): a transport that owns the
-// connect and nothing else. It is called at engine.ts:1400, inside the resilience chain, BEFORE the
-// body is decoded — so a retry loop inside it provably cannot re-deliver a delta.
+// Since ADR 0026 the answer is plain config: `retry` covers a stream's open and stops there. A 503
+// before any byte is retried (a); a drop after bytes have flowed is not (C2). When first measured,
+// `retry` did not run on a stream at all, and the only seam was `Surface.execute`: a transport that
+// owns the connect and nothing else. (e) still pins that it works, for a policy `retry` can't spell.
 //
 //   pnpm exec tsx docs/scenarios/proofs/mid-stream-failure/c8-connect-vs-body.ts
 import { stitch } from '../../../../packages/core/src/index';
@@ -54,9 +48,8 @@ function sseRetryingConnect(inner: Adapter, attempts = 4): Surface {
 async function main(): Promise<void> {
     heading('C8 — connect-phase retry ON, body-phase retry OFF: expressible?');
 
-    // ── (a) `retry` does not reach the connect phase of a stream ─────────────────────────────
-    // A 503 before any byte, with `retry: { attempts: 4 }`. The buffered control retries it four
-    // times (503 is in the default `retry.on`); the streaming stitch opens once and fails.
+    // ── (a) `retry` covers the connect phase of a stream ─────────────────────────────────────
+    // A 503 before any byte, with `retry: { attempts: 4 }`, from a server that heals on the third open.
     {
         const clock = manualClock();
         const api = new FakeStreamProvider({
@@ -71,18 +64,17 @@ async function main(): Promise<void> {
             retry: { attempts: 4 },
         });
         const obs = await observe(chat, {}, clock);
-        check('(a) opens', api.opens.length, 1);
-        check('(a) done.ok', obs.ok, false);
-        check('(a) error.message', obs.error, 'HTTP 503');
+        check('(a) opens', api.opens.length, 3);
+        check('(a) TEXT delivered — once', obs.text, 'ABCDE');
+        check('(a) done.ok', obs.ok, true);
         note(
-            '(a) → the ONE case where replaying is unambiguously safe, and `retry` cannot do it',
-            'nothing was delivered, so nothing could be duplicated — and it still gives up',
+            '(a) → the ONE case where replaying is unambiguously safe, and `retry` does it',
+            'nothing was delivered, so nothing could be duplicated',
         );
     }
 
-    // ── (b) `reconnect` does not reach it either, when the refusal is an HTTP STATUS ─────────
-    // `classifyStatus` at engine.ts:1420 makes a rejected status TERMINAL — `return 'fail'` — so the
-    // reconnect loop never sees it. Documented as deliberate ("the server actively refused").
+    // ── (b) with `reconnect` on too, the status refusal is still `retry`'s ───────────────────
+    // A refused status never counts as a drop, so `retry` absorbs it and no reconnect is spent.
     {
         const clock = manualClock();
         const api = new FakeStreamProvider({
@@ -101,17 +93,15 @@ async function main(): Promise<void> {
         check(
             '(b) opens with BOTH retry and reconnect on',
             api.opens.length,
-            1,
+            3,
         );
         check('(b) reconnects', obs.reconnects, 0);
-        check('(b) done.ok', obs.ok, false);
+        check('(b) done.ok', obs.ok, true);
     }
 
     // ── (c) …but a transport-level THROW is reconnected ──────────────────────────────────────
-    // An `ECONNREFUSED` (the adapter rejects) returns `'error'` from `openAndDecode`
-    // (engine.ts:1402-1408), and with zero chunks delivered the drop counts as recoverable
-    // (engine.ts:1518) — so `reconnect` does cover the THROWN half of the connect phase. The
-    // status half, the one real providers use to refuse, it never sees.
+    // An `ECONNREFUSED` (the adapter rejects) with zero chunks delivered counts as a recoverable
+    // drop, so `reconnect` covers the THROWN half of the connect phase even without `retry`.
     {
         const clock = manualClock();
         let calls = 0;
@@ -280,13 +270,13 @@ async function main(): Promise<void> {
         );
         note(
             '(f) → all three are compile errors (machine-checked by the `@ts-expect-error`s above)',
-            '#647 made the last two engine behaviour — only a drop reconnects, and never without a token once bytes flowed — so the one still missing is the phase split, and `execute` is still how you write it',
+            '#647 made the last two engine behaviour — only a drop reconnects, and never without a token once bytes flowed — and `retry` stopping at the open (ADR 0026) is the phase split',
         );
     }
 
     finish(
         'C8',
-        'NOT IN CONFIG — the phases are still not separately addressable, and the gap that remains is the HTTP-status connect refusal. `retry` never runs on a streaming stitch (measured: 1 open against a 503 with `retry: { attempts: 4 }`, versus 4 on the buffered control), so the one case where replay is unambiguously safe is the one case it cannot cover. `sse.reconnect` does not cover it either: `classifyStatus` makes a rejected status terminal (measured: 1 open with BOTH `retry` and `reconnect` on, 0 reconnects). It DOES retry a transport-level throw — measured 4 connect attempts on `ECONNREFUSED`, safe because nothing was delivered — and since #647 that no longer drags body replay in with it (C4). The config workaround is now a pure trap: `verdict.accept: [503]` no longer reconnects at all — measured 1 open against a healing server, empty text, `ok: true` (before #647: 9 opens, the answer replayed 7 times) — and a permanently-503 server still resolves SUCCESSFULLY with `data: []`. What works is unchanged, `Surface.execute` (surface.ts:133): 10 lines of transport that retry only the connect. Measured in one run — 2 × 503 absorbed, then a body that drops after 3 tokens delivered ONCE (`ABC`), `done(ok:false)`, 0 reconnects. Missing, machine-checked: `retry.phase`, `reconnect.onlyOnDrop`, `reconnect.requireToken` — the last two became engine behaviour in #647; the phase split still needs `execute`',
+        'YES, IN CONFIG — since ADR 0026 `retry` covers a stream’s open and nothing after it, which is exactly the split. Measured: 2 × 503 absorbed by `retry: { attempts: 4 }`, 3 opens, `ABCDE` once, 0 reconnects spent. (When first measured it was 1 open and a failure, and only `Surface.execute` could do it.) `sse.reconnect` alone also retries a transport-level throw — measured 4 connect attempts on `ECONNREFUSED`, safe because nothing was delivered. The old config workaround is still a trap: `verdict.accept: [503]` opens once, delivers empty text and reports `ok: true`. `Surface.execute` still works for a policy `retry` cannot spell: 2 × 503 absorbed, then a body that drops after 3 tokens delivered ONCE (`ABC`), `done(ok:false)`, 0 reconnects. Still absent, machine-checked: `retry.phase` (no longer needed), `reconnect.onlyOnDrop` and `reconnect.requireToken` (engine behaviour since #647)',
     );
 }
 

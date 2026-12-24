@@ -213,12 +213,17 @@ export const THROTTLE_STATES = Symbol('stitch.throttle.states');
  * An optional `linkSignal` (a caller's `AbortSignal`, e.g. on a `download` — ADR 0005 Decision 8)
  * is mirrored onto this attempt: aborting it cancels the call. The listener is cleaned up when `fn`
  * settles; an already-aborted `linkSignal` rejects before `fn` runs.
+ *
+ * `live` keeps that link after `fn` settles, for a response whose body is still arriving (ADR 0026):
+ * the timeout ends at the open, a cancel does not. Nothing removes the listener then, so `linkSignal`
+ * must be one that dies with the run, never the caller's own.
  */
 export function withTimeout<T>(
     fn: (signal: AbortSignal) => Promise<T>,
     ms?: number,
     linkSignal?: AbortSignal,
     clock: Clock = systemClock,
+    live?: boolean,
 ): Promise<T> {
     const controller = new AbortController();
     let unlink: (() => void) | undefined;
@@ -228,9 +233,10 @@ export function withTimeout<T>(
             controller.abort(linkSignal.reason);
         };
         linkSignal.addEventListener('abort', onAbort, { once: true });
-        unlink = () => {
-            linkSignal.removeEventListener('abort', onAbort);
-        };
+        if (!live)
+            unlink = () => {
+                linkSignal.removeEventListener('abort', onAbort);
+            };
     }
     if (ms == null) {
         const out = fn(controller.signal);

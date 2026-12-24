@@ -28,6 +28,26 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): opening an `sse` or `stream` follows the same rules as a buffered request.**
+  Streams had their own copy of the send path, and several options typechecked on them and did
+  nothing. Both now go through one module ([ADR 0026](docs/adr/0026-one-physical-request-on-every-surface.md)):
+    - `timeout.each` and `timeout.total` bound opening the stream. They never bound the live body;
+      only the caller's `signal` ends that. Each `sse.reconnect` reopen gets a fresh `total`.
+    - `retry` covers the first open, for a failed connection and for a status in `retry.on`. A
+      reopen is never retried. If retries run out on a failed connection, `sse.reconnect` still
+      gets its own attempts.
+    - `circuit` counts opens and blocks new streams and reopens while it is open.
+    - A `401` refreshes the token and resends, once per open. Auth `info` events appear on the
+      stream, and a `cookieSession` login is traced as a child of the stream's run.
+    - `throttle.delegate` leaves the internal throttle inert, as documented.
+    - An abort or an expired `timeout.total` while waiting to reconnect ends in `error` and `done`
+      instead of throwing out of `.stream()`.
+    - `hooks.onResponse` sees the parsed body of a refused stream, and `hooks.onError` fires for
+      transport failures only, no longer for an auth strategy or hook that threw.
+
+    To migrate, check streaming stitches (and seams they inherit from) that declare `retry`, `timeout`
+    or `circuit`: the options now take effect.
+
 - **`@stitchapi/fingerprint-effect` requires `effect` 4.** Its peer range is now ^4.0.0 and the walker reads Effect 4's AST; Effect 3 schemas are no longer fingerprinted. Migrate by upgrading to effect 4 and wrapping schemas with `Schema.toStandardSchemaV1`. Existing tokens are unchanged.
 - **The bindings' barrels are trimmed to the types their own signatures name, and no barrel
   uses `export *` any more — a pre-GA break.** ([#881](https://github.com/rejifald/StitchAPI/issues/881))
