@@ -72,7 +72,25 @@ chat: build.query<number[], { prompt: string }>({
 The cached data is the accumulated chunks (`mode: 'append'`, default) or the latest
 chunk — pass the mode as a scalar shorthand:
 `stitchStreamUpdater(chat, 'replace')` ≡ `stitchStreamUpdater(chat, { mode: 'replace' })`.
-Streaming stops when the cache entry is removed (the last subscriber leaves).
+When the cache entry is removed (the last subscriber leaves), the stream is aborted and
+its request severed.
+
+A cache entry has no error slot that a streaming update can fill. So when the stream
+fails, the chunks that arrived stay cached and the updater's promise **rejects**; RTK Query
+re-throws that as an unhandled rejection. Wrap the updater to handle it yourself:
+
+```ts
+const streamChat = stitchStreamUpdater<number>(chat);
+
+// inside the endpoint
+onCacheEntryAdded: async (arg, api) => {
+    try {
+        await streamChat(arg, api);
+    } catch (error) {
+        api.dispatch(chatFailed(String(error))); // an action of yours
+    }
+},
+```
 
 <Callout type="info">
     Reach for these adapters when RTK Query already owns your view state and you

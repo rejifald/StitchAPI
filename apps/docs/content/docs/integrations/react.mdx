@@ -53,8 +53,10 @@ function useUsers(q: string) {
 
 The query is re-created (and re-fetched) when a structural key of `input` changes;
 pass `options.deps` to control that explicitly. An inline stitch is safe — its
-function identity does not trigger a re-create — and the in-flight run is aborted
-on unmount.
+function identity does not trigger a re-create — and so is an inline `onSuccess` or
+`onError`: the latest one is always the one called. Unmounting aborts the in-flight
+request, and mounting again starts a new one, so StrictMode and `<Activity>` work. See
+[the query lifecycle](#the-query-lifecycle).
 
 ## `useStitchStream` — live deltas
 
@@ -80,8 +82,8 @@ function useChat(prompt: string) {
 ```
 
 Both hooks return the same shape — `data`, `error`, `status`, `chunks`, the
-`isPending` / `isError` / `isSuccess` / `isStreaming` flags, plus `refetch` and
-`cancel`.
+`isFetching` / `isPending` / `isError` / `isSuccess` / `isStreaming` flags, plus
+`refetch` and `cancel`.
 
 ## The shared store: `@stitchapi/query-core`
 
@@ -116,6 +118,47 @@ That `subscribe` / `getSnapshot` shape is exactly what `useSyncExternalStore`
 store and not the binding, those bindings are the same few lines against their own
 primitive — which is why `@stitchapi/react` is small and Vue/Svelte/Solid bindings
 are cheap follow-ons rather than rewrites.
+
+### The query lifecycle
+
+Every binding follows the same rules, because the store owns them:
+
+- **Creating a query sends nothing.** The first subscriber starts the run (unless
+  `enabled: false`). The last one leaving aborts it: the stitch gets an aborted
+  `signal`, the request is severed, and no callback fires. The next subscriber starts
+  again. An enabled query reads `pending` from the start, so the first paint shows your
+  loading state.
+- **`status` says what there is to show; `isFetching` says whether a run is in flight.**
+  `pending` means there is no data yet. A `refetch()` with data on display keeps both the
+  `data` and the `status`, with `isFetching: true`, until the new run settles. A streaming
+  refetch keeps the old data until its first new `delta`.
+- **A failure keeps the data.** `status` is `error`, and `data` is still the last value.
+- **`cancel()` aborts and settles as `error`** with an error named `AbortError`. It keeps
+  `data` and does not call `onError`. With nothing in flight it does nothing.
+- **Your own `signal` still works.** Put one in the input and either side can abort the
+  request.
+- **`onSuccess` and `onError` are always the latest ones.** Changing them never re-fetches.
+
+```tsx
+const { data, isPending, isFetching, refetch } = useStitch(listUsers, {});
+if (isPending) return <Spinner />; // no data yet
+return <Users items={data} dimmed={isFetching} onRefresh={refetch} />;
+```
+
+What makes a binding drop its query and create a new one follows each framework's own
+reactivity:
+
+| Binding                   | Creates a new query when                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| React, React Native, Expo | the stitch's name, the input's content, `mode` or `enabled` changes, or your `deps` do |
+| Vue                       | the input's content, `mode` or `enabled` changes, seen through a ref or getter         |
+| Solid                     | a signal read by the `input` accessor changes, or `mode` or `enabled` does             |
+| Angular                   | a signal read by the `input` getter gives a new value                                  |
+| Svelte                    | never on its own: create a new store, for example in a `$:` block                      |
+
+"The input's content" means that an equal-shaped literal is the same input. Solid and
+Angular do not compare content: a signal that changes is a new input. A new query starts
+without the old one's data.
 
 ## Optional: TanStack Query
 

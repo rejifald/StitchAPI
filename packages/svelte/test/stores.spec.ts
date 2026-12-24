@@ -144,12 +144,14 @@ describe('stitchStore', () => {
         await flush();
         expect(settle).toHaveBeenCalledTimes(1);
 
-        // Last unsubscribe destroys the query; a subsequent refetch must not
-        // publish (the store is torn down).
+        // The last unsubscribe is not terminal (#879): `refetch()` runs with no
+        // subscriber, and a new subscriber starts a run of its own.
         unsubscribe();
         store.refetch();
         await flush();
-        expect(settle).toHaveBeenCalledTimes(1);
+        expect(settle).toHaveBeenCalledTimes(2);
+        collect(store).unsubscribe();
+        expect(settle).toHaveBeenCalledTimes(3);
     });
 
     test('enabled:false starts idle and does not fetch on subscribe', async () => {

@@ -52,7 +52,9 @@ chat: build.query<number[], { prompt: string }>({
 }),
 ```
 
-The cached data is the accumulated chunks (`'append'`, default) or the latest chunk — pass the mode directly: `stitchStreamUpdater(chat, 'replace')` (≡ `{ mode: 'replace' }`). Streaming stops when the cache entry is removed (the last component unsubscribes).
+The cached data is the accumulated chunks (`'append'`, default) or the latest chunk — pass the mode directly: `stitchStreamUpdater(chat, 'replace')` (≡ `{ mode: 'replace' }`). When the cache entry is removed (the last component unsubscribes), the stream is aborted and its request severed.
+
+If the stream fails, the chunks that arrived stay cached and the updater's promise rejects, which RTK Query re-throws as an unhandled rejection. To handle it, call the updater from an `onCacheEntryAdded` of your own, inside a `try` / `catch`.
 
 ## License
 

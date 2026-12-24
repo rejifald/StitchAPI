@@ -25,6 +25,7 @@ interface StitchQueryResult<T> {
     data: T | undefined;
     error: unknown;
     chunks: readonly unknown[];
+    isFetching: boolean;
     isPending: boolean;
     isError: boolean;
     isSuccess: boolean;
@@ -53,7 +54,7 @@ function Profile({ id }: { id: string }) {
 }
 ```
 
-The query re-creates and re-fetches when the stitch identity or a structural key of the input changes, and the in-flight run is aborted on unmount — no `AbortController` to wire by hand.
+The query re-creates and re-fetches when the stitch's name or a structural key of the input changes, and the in-flight request is aborted on unmount — no `AbortController` to wire by hand.
 
 For a streaming surface (`sse` / `stream`), `useStitchStream` re-renders as each `delta` chunk arrives — [feed those deltas from a server route](/blog/stream-a-stitch-as-sse-in-next-app-router) and the client just maps over `chunks`. Same result shape; `chunks` is the running list, and `isStreaming` stays true until the terminal `result`:
 
@@ -78,7 +79,7 @@ function Chat({ prompt }: { prompt: string }) {
 
 ## Same state, every other primitive
 
-Swap React's hook for the next framework's idiomatic shape and nothing else moves. **Vue** exposes `useStitch` / `useStitchStream` as composables whose fields are `ComputedRef`s — destructure them, and templates unwrap `.value` for you. **Svelte** ships real stores (`stitchStore` / `stitchStreamStore`, built on `readable`, unchanged across Svelte 4 and 5), so `$user` fetches on first subscribe and tears down when the last subscriber leaves. **Solid** reconciles a `createStore` proxy, so `user.state.data` tracks fine-grained inside JSX. Each one takes a value, a `ref`/accessor, or a getter for the input, and aborts the in-flight run on scope teardown — the same lifecycle, in each framework's idiom.
+Swap React's hook for the next framework's idiomatic shape and nothing else moves. **Vue** exposes `useStitch` / `useStitchStream` as composables whose fields are `ComputedRef`s — destructure them, and templates unwrap `.value` for you. **Svelte** ships real stores (`stitchStore` / `stitchStreamStore`, built on `readable`, unchanged across Svelte 4 and 5), so `$user` fetches on first subscribe and tears down when the last subscriber leaves. **Solid** mirrors it into a `createStore` proxy, so `user.state.data` tracks fine-grained inside JSX. Each one takes a value, a `ref`/accessor, or a getter for the input, and aborts the in-flight run on scope teardown — the same lifecycle, in each framework's idiom.
 
 **Angular** is the sharpest illustration of "same state, different primitive": `injectStitch` hands the lifecycle back as _both_ fine-grained signals and an RxJS observable, from one shared execution.
 

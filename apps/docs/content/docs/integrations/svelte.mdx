@@ -31,8 +31,10 @@ is an **optional** peer, needed only for the `stitchQueryOptions` adapter below.
 
 Create the store once, then read it with `$user`. The run starts on the store's
 **first subscriber** (so `$user` fetches when the component mounts) and is aborted
-when the **last subscriber** leaves (component teardown). `refetch()` re-runs;
-`cancel()` aborts:
+when the **last subscriber** leaves (component teardown). Subscribing again starts a new
+run. `refetch()` re-runs and keeps `data` on display meanwhile, with `isFetching` set;
+`cancel()` aborts and settles as `error`. The rules are the same in every binding: see
+[the query lifecycle](/docs/integrations/react#the-query-lifecycle).
 
 ```svelte
 <script lang="ts">

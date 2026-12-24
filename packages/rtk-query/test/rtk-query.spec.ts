@@ -249,6 +249,138 @@ describe('stitchStreamUpdater', () => {
     });
 });
 
+// --- #879: abort and errors ------------------------------------------------
+
+describe('stitchStreamUpdater: abort and errors (#879)', () => {
+    /** A stream that emits one delta and then waits, recording its input. */
+    function openStream(): {
+        seen: { signal?: AbortSignal }[];
+        stitch: StreamableStitchLike<number>;
+        push: (chunk: number) => void;
+    } {
+        const seen: { signal?: AbortSignal }[] = [];
+        let push: (chunk: number) => void = () => undefined;
+        const stitch: StreamableStitchLike<number> = (input) => {
+            seen.push(input as { signal?: AbortSignal });
+            return {
+                then: (onf) => Promise.resolve(undefined as never).then(onf),
+                async *stream() {
+                    yield { type: 'delta', chunk: 1, at: 0 } as const;
+                    for (;;) {
+                        const chunk = await new Promise<number>(
+                            (r) => (push = r),
+                        );
+                        yield { type: 'delta', chunk, at: 0 } as const;
+                    }
+                },
+            };
+        };
+        return {
+            seen,
+            stitch,
+            push: (chunk) => {
+                push(chunk);
+            },
+        };
+    }
+
+    const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+    test('removing the cache entry aborts the stream and stops patching', async () => {
+        const { data, api } = mockCache<number>([]);
+        let remove!: () => void;
+        const { seen, stitch, push } = openStream();
+        const running = stitchStreamUpdater<number>(stitch)(
+            { body: { q: 1 } },
+            {
+                ...api,
+                cacheEntryRemoved: new Promise<void>((r) => (remove = r)),
+            },
+        );
+        await tick();
+        expect(seen[0]).toMatchObject({ body: { q: 1 } });
+        expect(seen[0]?.signal?.aborted).toBe(false);
+        expect(data).toEqual([1]);
+
+        remove();
+        await running;
+        expect(seen[0]?.signal?.aborted).toBe(true);
+        push(2);
+        await tick();
+        expect(data).toEqual([1]);
+    });
+
+    test("the input's own signal still aborts the stream", async () => {
+        const { api } = mockCache<number>([]);
+        const caller = new AbortController();
+        const { seen, stitch } = openStream();
+        void stitchStreamUpdater<number>(stitch)(
+            { signal: caller.signal },
+            api,
+        );
+        await tick();
+        caller.abort();
+        expect(seen[0]?.signal?.aborted).toBe(true);
+    });
+
+    test('an error event rejects the handler, keeping the chunks that arrived', async () => {
+        const { data, api } = mockCache<number>([]);
+        const failing = streamStitch<number>([
+            { type: 'delta', chunk: 1, at: 0 },
+            {
+                type: 'error',
+                name: 'chat',
+                message: 'HTTP 503',
+                errorType: 'RateLimitError',
+                status: 503,
+                attempts: 2,
+                at: 0,
+            },
+        ]);
+        await expect(
+            stitchStreamUpdater<number>(failing)(undefined, api),
+        ).rejects.toMatchObject({
+            name: 'RateLimitError',
+            message: 'HTTP 503',
+            status: 503,
+            attempts: 2,
+        });
+        expect(data).toEqual([1]);
+    });
+
+    test('an error caused by the removal itself is not reported', async () => {
+        const { api } = mockCache<number>([]);
+        let remove!: () => void;
+        // Behaves like core: an abort surfaces as an `error` event.
+        const abortable: StreamableStitchLike<number> = (input) => ({
+            then: (onf) => Promise.resolve(undefined as never).then(onf),
+            async *stream() {
+                const { signal } = input as { signal: AbortSignal };
+                await new Promise<void>((r) => {
+                    signal.addEventListener('abort', () => {
+                        r();
+                    });
+                });
+                yield {
+                    type: 'error',
+                    name: 'chat',
+                    message: 'aborted',
+                    attempts: 1,
+                    at: 0,
+                } as const;
+            },
+        });
+        const running = stitchStreamUpdater<number>(abortable)(undefined, {
+            ...api,
+            cacheEntryRemoved: new Promise<void>((r) => (remove = r)),
+        });
+        await tick();
+        remove();
+        await expect(running).resolves.toBeUndefined();
+        await tick(); // a late rejection would fail the run as unhandled
+    });
+});
+
 // --- composition with createApi -------------------------------------------
 
 describe('createApi composition', () => {

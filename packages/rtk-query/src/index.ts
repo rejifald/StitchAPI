@@ -214,7 +214,22 @@ export interface CacheLifecycleApi<Data> {
  *
  * The cached data is the accumulated chunks (`'append'`, default) or the latest
  * chunk (`'replace'`): pass the mode scalar — `stitchStreamUpdater(chat, 'replace')`
- * ≡ `{ mode: 'replace' }`. Streaming stops when the cache entry is removed.
+ * ≡ `{ mode: 'replace' }`. Removing the cache entry aborts the stream, so the
+ * request is severed.
+ *
+ * A stream that fails REJECTS the returned promise: the chunks that arrived stay
+ * cached, and RTK Query re-throws the rejection, since a cache entry has no error slot a
+ * streaming update could fill. To handle it, wrap the updater:
+ *
+ * ```ts
+ * onCacheEntryAdded: async (arg, api) => {
+ *     try {
+ *         await stream(arg, api); // const stream = stitchStreamUpdater(chat)
+ *     } catch (error) {
+ *         api.dispatch(chatFailed(String(error)));
+ *     }
+ * },
+ * ```
  */
 export function stitchStreamUpdater<Chunk, Input = unknown>(
     stitch: StreamableStitchLike<unknown, Input>,
@@ -234,9 +249,23 @@ export function stitchStreamUpdater<Chunk>(
         // Wait for the initial (seeded) cache value before patching it.
         await api.cacheDataLoaded;
 
+        // The stream's own signal, which follows one the caller put on the input. A local copy
+        // of query-core's linking, because this package takes no query-core dependency.
+        const controller = new AbortController();
+        const caller = (input as { signal?: AbortSignal } | null | undefined)
+            ?.signal;
+        const follow = (): void => {
+            controller.abort(caller?.reason);
+        };
+        if (caller?.aborted) follow();
+        else caller?.addEventListener('abort', follow);
+
         const consume = (async () => {
-            for await (const event of stitch(input).stream()) {
+            const events = stitch(withSignal(input, controller.signal));
+            for await (const event of events.stream()) {
+                if (event.type === 'error') throw streamError(event);
                 if (event.type !== 'delta') continue;
+                if (controller.signal.aborted) return;
                 const chunk = event.chunk as Chunk;
                 api.updateCachedData((draft) => {
                     if (mode === 'replace') draft.length = 0;
@@ -245,7 +274,37 @@ export function stitchStreamUpdater<Chunk>(
             }
         })();
 
-        // Stop streaming when the entry is evicted (component unmounts).
-        await Promise.race([consume, api.cacheEntryRemoved]);
+        // Stop streaming when the entry is evicted (component unmounts). The race is over by
+        // then, so whatever the abort makes `consume` do is not reported.
+        try {
+            await Promise.race([consume, api.cacheEntryRemoved]);
+        } finally {
+            caller?.removeEventListener('abort', follow);
+            // A no-op when the stream has already ended.
+            controller.abort(
+                Object.assign(new Error('The cache entry was removed.'), {
+                    name: 'AbortError',
+                }),
+            );
+        }
     };
+}
+
+/** The input with the stream's signal on it. A primitive cache arg has nowhere to carry one. */
+function withSignal(input: unknown, signal: AbortSignal): unknown {
+    if (input === null || input === undefined) return { signal };
+    return typeof input === 'object' && !Array.isArray(input)
+        ? { ...input, signal }
+        : input;
+}
+
+/** The `Error` a stream's `error` event stands for, with the CONTRACT.md P10 fields it carries. */
+function streamError(event: Extract<StitchEvent, { type: 'error' }>): Error {
+    const { message, errorType, status, attempts, retryAfter } = event;
+    return Object.assign(new Error(message), {
+        name: errorType ?? 'Error',
+        attempts,
+        ...(status !== undefined && { status }),
+        ...(retryAfter !== undefined && { retryAfter }),
+    });
 }

@@ -44,7 +44,7 @@ const { data, isPending, isError, refetch } = useStitch(getUser, () => ({
 </template>
 ```
 
-The query is re-created (and re-fetched) when the stitch's name or a structural key of `input` changes. The in-flight run is aborted when the component's scope is disposed.
+The query is re-created (and re-fetched) when a structural key of `input` changes. The in-flight request is aborted when the component's scope is disposed. `refetch()` keeps `data` on display while it runs, with `isFetching` set. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle).
 
 ## `useStitchStream` — live deltas
 
@@ -79,6 +79,7 @@ interface VueUseStitchResult<T> {
     data: ComputedRef<T | undefined>;
     error: ComputedRef<unknown>;
     chunks: ComputedRef<readonly unknown[]>;
+    isFetching: ComputedRef<boolean>;
     isPending: ComputedRef<boolean>;
     isError: ComputedRef<boolean>;
     isSuccess: ComputedRef<boolean>;

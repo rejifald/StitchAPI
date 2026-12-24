@@ -38,7 +38,7 @@ function Profile({ id }: { id: string }) {
 }
 ```
 
-The query is re-created (and re-fetched) when the stitch identity or a structural key of `input` changes; pass `options.deps` to control that explicitly. The in-flight run is aborted on unmount.
+The query is re-created (and re-fetched) when the stitch's name or a structural key of `input` changes; pass `options.deps` to control that explicitly. The in-flight request is aborted on unmount, and mounting again (StrictMode, `<Activity>`) starts a new one. `refetch()` keeps `data` on display while it runs, with `isFetching` set. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle).
 
 ## `useStitchStream` — live deltas
 
@@ -71,6 +71,7 @@ interface UseStitchResult<T> {
     data: T | undefined;
     error: unknown;
     chunks: readonly unknown[];
+    isFetching: boolean;
     isPending: boolean;
     isError: boolean;
     isSuccess: boolean;

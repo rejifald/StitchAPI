@@ -26,6 +26,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   member changes.
 - **Golden-token tests for every fingerprint package, and CONTRACT rule P28.** ([#884](https://github.com/rejifald/StitchAPI/issues/884)) `@stitchapi/fingerprint-zod`, `-arktype`, `-valibot`, `-effect` and `-typebox` each pin representative schemas to their exact tokens, so a walker change that alters a token fails until the `fpN` tag is bumped and the golden file regenerated. No token or tag changes.
 
+- **Every query result has `isFetching`, and the query handle has `setCallbacks`.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) `isFetching` is true while any run is
+  in flight, a background refetch included, in `@stitchapi/query-core` and all the bindings.
+  `StitchQuery.setCallbacks({ onSuccess, onError })` replaces the callbacks without a new handle.
+  `changeKey(input)` is exported from `@stitchapi/query-core` for binding authors; it holds raw
+  secret values, so it is never a query key.
+
 ### Changed
 
 - **`@stitchapi/fingerprint-effect` requires `effect` 4.** Its peer range is now ^4.0.0 and the walker reads Effect 4's AST; Effect 3 schemas are no longer fingerprinted. Migrate by upgrading to effect 4 and wrapping schemas with `Schema.toStandardSchemaV1`. Existing tokens are unchanged.
@@ -111,6 +118,40 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     - **A `bigint` is written as `{ $bigint: '<digits>' }`**, so the key survives
       `JSON.stringify`; a circular input throws a `TypeError` naming the path of the cycle.
 
+- **BREAKING CHANGE (pre-GA; `@stitchapi/query-core` and every UI binding): subscribers drive a
+  query, and a refetch keeps its data.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) The bindings keep their names and
+  signatures. What behaves differently:
+    - `createStitchQuery` no longer sends the request when it is created. The first `subscribe()`
+      does, the last unsubscribe aborts it, and the next `subscribe()` starts again. Migrate: call
+      `refetch()` if you used a handle without subscribing, and drop a `destroy()` that only
+      followed an unsubscribe (it still ends the handle for good).
+    - `refetch()` keeps `data`, and `status` stays `success` while it runs. Migrate: read
+      `isFetching` where you used `isPending` to show that a refetch is running; `isPending` now
+      means "no data yet".
+    - A failed run keeps the last `data`. Migrate: check `isError` before `data` if you relied on
+      `data` being `undefined` after a failure.
+    - `cancel()` aborts the request and settles as `error` with an error named `AbortError`, where
+      the query used to stay `pending`. It does not call `onError`. Migrate: treat
+      `error.name === 'AbortError'` as "cancelled" where you render errors.
+    - The stitch now receives a `signal` in its input, merged with your own `input.signal`.
+      Unmounting, `cancel()` and a superseding `refetch()` sever the request. Migrate: a hand-made
+      stitch-like that compares its whole input should ignore `signal`.
+    - A stream that ends with neither a `result` nor an `error` settles as `error` instead of
+      staying `streaming`.
+    - `@stitchapi/solid`: an `options` accessor that only brings new callbacks no longer
+      re-creates the query, and `state.data` is replaced on a refetch, not merged in place.
+    - `@stitchapi/react`: a server render no longer sends the request.
+- **BREAKING CHANGE (pre-GA; `@stitchapi/rtk-query`): `stitchStreamUpdater` aborts its stream when
+  the cache entry is removed, and rejects when the stream fails.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) An `error` event used to be dropped.
+  RTK Query re-throws the rejection as an unhandled one. Migrate: to handle it, call the updater
+  inside a `try` / `catch` in your own `onCacheEntryAdded`.
+- **`stitchQueryOptions().queryFn` passes TanStack Query's `signal` to the stitch.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) A query that TanStack cancels now
+  severs its request. In TanStack Query, using the signal also means that an unmount cancels a
+  query nobody else observes.
+
 ### Fixed
 
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
@@ -146,6 +187,17 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   every render. Each binding now keeps a private change key that holds the raw input in memory
   only — it is not returned, logged, exported or put in a query key — and serialises a `bigint`,
   a function and a cycle deterministically.
+
+- **`useStitch` reaches `success` under React StrictMode and `<Activity>`, and a re-subscribed
+  Svelte store runs again.** ([#879](https://github.com/rejifald/StitchAPI/issues/879)) Both used
+  to be stuck on a handle that the first unmount had destroyed. This covers `@stitchapi/react`,
+  `@stitchapi/react-native`, `@stitchapi/expo` and `@stitchapi/svelte`.
+- **The latest `onSuccess` / `onError` is the one called, in every binding.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) Vue kept the callbacks it saw when
+  the query was created.
+- **Two `@stitchapi/solid` stores no longer share one state object.**
+  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) Every `createStitch` call adopted the
+  same module-level seed, so one store's result showed up in the others.
 
 ### Security
 
