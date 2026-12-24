@@ -50,7 +50,7 @@
 {"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET /relative/path?…","data":{"method":"GET","url":"/relative/path?…"}}}
 {"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p?…","data":{"method":"GET","url":"https://api.example.test/p?…"}}}
 {"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET not a url?…","data":{"method":"GET","url":"not a url?…"}}}
-{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p#frag","data":{"method":"GET","url":"https://api.example.test/p#frag"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p#…","data":{"method":"GET","url":"https://api.example.test/p#…"}}}
 {"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
 {"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
 {"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}
@@ -85,7 +85,7 @@
 {"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET /relative/path?…","data":{"method":"GET","url":"/relative/path?…"}}}
 {"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p?…","data":{"method":"GET","url":"https://api.example.test/p?…"}}}
 {"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET not a url?…","data":{"method":"GET","url":"not a url?…"}}}
-{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p#frag","data":{"method":"GET","url":"https://api.example.test/p#frag"}}}
+{"breadcrumb":{"category":"stitch","level":"info","message":"→ getUser GET https://api.example.test/p#…","data":{"method":"GET","url":"https://api.example.test/p#…"}}}
 {"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":250}}}
 {"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser retry#2","data":{"phase":"retry","attempt":2,"waited":0}}}
 {"breadcrumb":{"category":"stitch","level":"warning","message":"· getUser circuit#1","data":{"phase":"circuit","attempt":1}}}

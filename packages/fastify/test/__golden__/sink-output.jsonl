@@ -5,7 +5,7 @@
 {"level":"debug","args":["→ getUser GET /relative/path?…"]}
 {"level":"debug","args":["→ getUser GET https://api.example.test/p?…"]}
 {"level":"debug","args":["→ getUser GET not a url?…"]}
-{"level":"debug","args":["→ getUser GET https://api.example.test/p#frag"]}
+{"level":"debug","args":["→ getUser GET https://api.example.test/p#…"]}
 {"level":"warn","args":["· getUser retry#2 waited 250ms"]}
 {"level":"warn","args":["· getUser retry#2 waited 0ms"]}
 {"level":"warn","args":["· getUser circuit#1"]}

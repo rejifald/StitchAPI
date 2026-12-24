@@ -335,3 +335,19 @@ test.each([
     );
     expect(entries).toEqual([{ level: 'debug', message: `ping GET ${shown}` }]);
 });
+
+test('the start line drops a query that holds a line break, to the end', () => {
+    const { logger, entries } = fakeLogger();
+    loggerSink(logger).handle(
+        {
+            type: 'start',
+            name: 'ping',
+            method: 'GET',
+            url: '/u?a=1\nSECRET_QUERY',
+            input: {},
+            at: 0,
+        },
+        { name: 'ping' },
+    );
+    expect(entries).toEqual([{ level: 'debug', message: 'ping GET /u' }]);
+});

@@ -5,7 +5,7 @@
 {"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"/relative/path?…"},"→ getUser GET /relative/path?…"]}
 {"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/p?…"},"→ getUser GET https://api.example.test/p?…"]}
 {"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"not a url?…"},"→ getUser GET not a url?…"]}
-{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/p#frag"},"→ getUser GET https://api.example.test/p#frag"]}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/p#…"},"→ getUser GET https://api.example.test/p#…"]}
 {"level":"warn","args":[{"stitch":"getUser","phase":"retry","attempt":2,"waited":250},"· getUser retry#2 waited 250ms"]}
 {"level":"warn","args":[{"stitch":"getUser","phase":"retry","attempt":2,"waited":0},"· getUser retry#2 waited 0ms"]}
 {"level":"warn","args":[{"stitch":"getUser","phase":"circuit","attempt":1},"· getUser circuit#1"]}

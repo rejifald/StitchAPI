@@ -310,7 +310,7 @@ const DEFAULT_LEVELS: Partial<Record<StitchEvent['type'], LogLevel>> = {
 function summary(name: string, event: StitchEvent): string | null {
     switch (event.type) {
         case 'start':
-            return `${name} ${event.method} ${scrubUrl(event.url).replace(/[?#].*/, '')}`;
+            return `${name} ${event.method} ${scrubUrl(event.url).replace(/[?#][^]*/, '')}`;
         case 'progress': {
             const waited =
                 event.waited != null ? ` waited ${event.waited}ms` : '';
