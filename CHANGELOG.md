@@ -120,6 +120,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   spec. `https://h.test` + `a` no longer reads `https://h.testa`, an absolute `path` is no longer
   appended to `baseUrl`, and a `baseUrl` with no `path` keeps the trailing slash the request carries.
   `llm` and `download` stitches read as `POST` and `GET` even over an inherited `method`.
+- **`stitch export --openapi` keeps the query and fragment out of `servers[].url`.** An endpoint with
+  no `/` after the host (`https://h.test?a=1`, `https://h.test{?q}`) put them in the server; now the
+  server ends at the host and the template's variables are declared as parameters.
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
   stitch's `__config` always carries its surface id: `'http'` for a plain stitch. The type is now

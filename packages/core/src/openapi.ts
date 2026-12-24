@@ -178,26 +178,28 @@ const BODY_CONTENT_TYPE: Record<BodyEncoding, string> = {
     multipart: 'multipart/form-data',
 };
 
-// Split "https://host/rest" into a server origin + path; a relative endpoint has no server.
+// The authority ends at the first `/`, `?` or `#`, or at an expression that starts the path or the
+// query (`{/x}`, `{#x}`, `{?q}`, `{&q}`), so a query never lands in `servers[].url`. A plain
+// variable (`{tenant}`) stays in it. The two alternatives cannot match the same text: linear.
+const AUTHORITY = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#{]|\{(?![/?#&]))+/i;
+
+// Split "https://host/rest" into a server origin + the rest; a relative endpoint has no server.
 function splitServer(endpoint: string): { server?: string; path: string } {
-    const m = /^([a-z][a-z0-9+.-]*:\/\/[^/]+)(\/.*)?$/i.exec(endpoint);
-    if (m) {
-        const server = m[1];
-        const path = m[2] ?? '/';
-        return server ? { server, path } : { path };
-    }
+    const server = AUTHORITY.exec(endpoint)?.[0];
+    if (server) return { server, path: endpoint.slice(server.length) };
     return { path: endpoint.startsWith('/') ? endpoint : `/${endpoint}` };
 }
 
 // Turn an endpoint path template into an OpenAPI path key + the parameters it declares. Path-
 // position vars become `{name}` placeholders; query-position vars are pulled out as query
-// parameters. A trailing literal `?a=b` (query defaults) is dropped (not yet modelled).
+// parameters. A trailing literal `?a=b` (query defaults, not yet modelled) or `#fragment` (never
+// sent) is dropped.
 function parsePath(rawPath: string): {
     path: string;
     parameters: OpenApiParameter[];
 } {
     const parameters: OpenApiParameter[] = [];
-    let path = rawPath.replace(/\{([^{}]+)\}/g, (_full, expr: string) => {
+    const path = rawPath.replace(/\{([^{}]+)\}/g, (_full, expr: string) => {
         const { names, where } = classifyExpr(expr);
         for (const name of names)
             parameters.push({
@@ -208,9 +210,9 @@ function parsePath(rawPath: string): {
             });
         return where === 'path' ? names.map((n) => `{${n}}`).join('') : '';
     });
-    const q = path.indexOf('?'); // any leftover is a literal query string (templates removed above)
-    if (q >= 0) path = path.slice(0, q);
-    return { path: path || '/', parameters };
+    // Any leftover `?`/`#` is literal (templates removed above).
+    const key = path.replace(/[?#].*/s, '');
+    return { path: key.startsWith('/') ? key : `/${key}`, parameters };
 }
 
 function buildOperation(
