@@ -113,6 +113,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **`stitch export --openapi`, the MCP listing, `stitch diagram`, `stitch init` and `stitch run` now
+  name the call a stitch really makes.** All read one read-out of `__config`, which joins `baseUrl`
+  and `path` the way the engine does. GraphQL and LLM operations are exported as `post`, not `get`,
+  so one that meets a POST on the same path now raises the duplicate warning: regenerate a committed
+  spec. `https://h.test` + `a` no longer reads `https://h.testa`, an absolute `path` is no longer
+  appended to `baseUrl`, and a `baseUrl` with no `path` keeps the trailing slash the request carries.
+  `llm` and `download` stitches read as `POST` and `GET` even over an inherited `method`.
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
   stitch's `__config` always carries its surface id: `'http'` for a plain stitch. The type is now
