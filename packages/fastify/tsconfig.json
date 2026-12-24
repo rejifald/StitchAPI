@@ -31,6 +31,7 @@
         // before it builds). The published `exports` map still points at `lib/`.
         "paths": {
             "stitchapi/testing": ["../core/src/testing.ts"],
+            "stitchapi/http-error": ["../core/src/http-error.ts"],
             "stitchapi/sse-emit": ["../core/src/sse-emit.ts"],
             "stitchapi/trace": ["../core/src/trace-view.ts"],
             "stitchapi": ["../core/src/index.ts"]

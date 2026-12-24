@@ -3,12 +3,8 @@
 // compile error. The `AtLeastOne` narrowing forced the fold's default from a `= {}` parameter
 // default to a `?? {}` after the fold, so these assert the RESOLVED value at each spelling —
 // a narrowed type is not a changed runtime, and the no-argument path is the one that moved.
-import {
-    deltaEvent,
-    deltaFrame,
-    resolveDelta,
-    resolveError,
-} from '../src/sse-emit';
+import { resolveDelta, resolveError, ssePump } from '../src/sse-emit';
+import type { SseEmitOptions, SseFrame } from '../src/sse-emit';
 
 test('no argument still resolves to the empty frame (the default moved, the behaviour did not)', () => {
     expect(resolveDelta()).toEqual({});
@@ -51,41 +47,59 @@ test('the empty bag is rejected (compile-time, P20)', () => {
 });
 
 // The two capabilities lifted out of @stitchapi/nest into the shared envelope (P16), so all six
-// hosts gained them. Asserted on core's own frame builder, because that is what the raw-writer
-// hosts (express/fastify/elysia/next) go through — and `deltaEvent` is what the structured
-// emitters (hono's writeSSE, nest's MessageEvent) call instead.
+// hosts gained them. Asserted on the pump every host drives.
 describe('delta frames: index + function-form event', () => {
-    test('data receives the zero-based frame index', () => {
-        const delta = { data: (c: unknown, i: number) => `${String(c)}#${i}` };
-        expect(deltaFrame('a', 0, delta)).toContain('data: a#0');
-        expect(deltaFrame('b', 1, delta)).toContain('data: b#1');
-    });
-
-    test('a one-argument shaper still works — widening the signature broke nothing', () => {
-        const delta = { data: (c: unknown) => String(c).toUpperCase() };
-        expect(deltaFrame('a', 7, delta)).toContain('data: A');
-    });
-
-    test('event may be a function of the chunk, naming each frame', () => {
-        const delta = {
-            event: (c: unknown) => (c as { kind: string }).kind,
-            data: (c: unknown) => (c as { text: string }).text,
-        };
-        expect(deltaFrame({ kind: 'token', text: 'a' }, 0, delta)).toContain(
-            'event: token',
+    const framesOf = async (
+        delta: SseEmitOptions['delta'],
+        ...chunks: unknown[]
+    ): Promise<SseFrame[]> => {
+        const pump = ssePump(
+            (async function* () {
+                await Promise.resolve();
+                for (const chunk of chunks)
+                    yield { type: 'delta', chunk, at: 0 } as const;
+            })(),
+            { done: false, ...(delta === undefined ? {} : { delta }) },
         );
-        expect(deltaFrame({ kind: 'usage', text: 'b' }, 1, delta)).toContain(
-            'event: usage',
+        const frames: SseFrame[] = [];
+        for (let f = await pump.next(); f; f = await pump.next())
+            frames.push(f);
+        return frames;
+    };
+
+    test('data receives the zero-based frame index', async () => {
+        expect(await framesOf((c, i) => `${String(c)}#${i}`, 'a', 'b')).toEqual(
+            [{ data: 'a#0' }, { data: 'b#1' }],
         );
     });
 
-    test('a fixed event string still labels every frame', () => {
-        expect(deltaFrame('a', 0, { event: 'tick' })).toContain('event: tick');
+    test('a one-argument shaper still works — widening the signature broke nothing', async () => {
+        expect(
+            await framesOf((c: unknown) => String(c).toUpperCase(), 'a'),
+        ).toEqual([{ data: 'A' }]);
     });
 
-    test('deltaEvent resolves both forms and passes undefined through', () => {
-        expect(deltaEvent('a', 0, {})).toBeUndefined();
-        expect(deltaEvent('a', 0, { event: 'tick' })).toBe('tick');
-        expect(deltaEvent('a', 3, { event: (_c, i) => `f${i}` })).toBe('f3');
+    test('event may be a function of the chunk and the index, naming each frame', async () => {
+        expect(
+            await framesOf(
+                {
+                    event: (c, i) => `${(c as { kind: string }).kind}-${i}`,
+                    data: (c) => (c as { text: string }).text,
+                },
+                { kind: 'token', text: 'a' },
+                { kind: 'usage', text: 'b' },
+            ),
+        ).toEqual([
+            { event: 'token-0', data: 'a' },
+            { event: 'usage-1', data: 'b' },
+        ]);
+    });
+
+    test('a fixed event string labels every frame, and none leaves them unnamed', async () => {
+        expect(await framesOf({ event: 'tick' }, 'a', 'b')).toEqual([
+            { event: 'tick', data: 'a' },
+            { event: 'tick', data: 'b' },
+        ]);
+        expect(await framesOf(undefined, 'a')).toEqual([{ data: 'a' }]);
     });
 });

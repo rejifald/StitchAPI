@@ -80,38 +80,45 @@ app.get('/chat', ({ stitch, query }) => {
 ```
 
 Each `delta` chunk becomes one SSE message (label it with `event`, add a
-last-event id with `id: (chunk, index) => string`); an `error` event ends the
-stream as a named `event: error` message; stream end closes the response; and a
+last-event id with `id: (chunk, index) => string`); a run that succeeds ends with an
+`event: done` message, and an `error` event (or a throw) ends it with an
+`event: stitch-error` message; and a
 client disconnect cancels the body and aborts the upstream stitch stream rather
-than leaving it running. Control events (`start`/`progress`/`result`/`done`/…)
-are not forwarded.
+than leaving it running. Other events (`start`/`progress`/`result`/…) are not
+forwarded.
 
-The error message's `data` is a **generic `error` token by default** — the raw
-upstream message is withheld, because it can disclose internal network topology
-(`getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's status
-(`HTTP 401`) to an untrusted client. Observe the real failure server-side with
-`onError`, and opt in to shaping the client-facing frame with `errorData`:
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass
+`error` to opt in when the upstream messages are known safe (`error: (e) => e.message`), and
+use the object form to observe the real failure server-side:
 
 ```ts
 return streamStitchSse(chat.stream(), {
-    onError: (err) => log.error(err), // the raw failure, server-side only
-    // errorData: (e) => e.message,   // opt-in: only when upstream messages are safe
+    error: { observe: (err) => log.error(err) }, // the raw failure, server-side only
 });
 ```
 
-By default the `error` frame carries a generic `data: error` token, **not** the raw
-error message — echoing it can disclose internal network topology (a transport failure
-reads like `getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's status
-(`HTTP 401`) to the client. Pass `error` to opt in when the upstream messages are
-known safe (`error: (e) => e.message`); the object form `error: { observe }` still
-receives the real failure server-side while the client gets the generic token.
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
 
 ## Error handling
 
 The plugin registers an `.onError` that maps a `StitchError` to an HTTP response
 and lets every other error fall through to Elysia's default handling. By default
 the status is `502` **and** the body is a generic, status-tied message
-(`{ error: 'Bad Gateway' }`) — the raw `err.message` is withheld, because it can
+(`{ error: { status: 502, message: 'Bad Gateway' } }`) — the raw `err.message` is withheld, because it can
 leak an internal hostname (`getaddrinfo ENOTFOUND payments.internal.corp`) or the
 upstream's status (`HTTP 401`) to an untrusted client:
 
@@ -126,6 +133,9 @@ new Elysia().use(
     }),
 );
 ```
+
+A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts
+the raw message in the same body, and `body` replaces the body.
 
 Set `onError: false` to register none and wire your own with
 `stitchError.handler(options)` or `stitchError.map(err, options)`;

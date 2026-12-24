@@ -11,7 +11,7 @@
 // Why core's own `check:exports` passes `--ignore-rules no-resolution` (2026-09 audit, verified
 // rather than inherited): legacy `moduleResolution: "node"` — attw's **node10** column — does not
 // read the `exports` map at all, so a SUBPATH's types resolve there only via `typesVersions`. Core
-// publishes 18 entry points, and without the flag all 16 non-root subpaths report `NoResolution` on
+// publishes 19 entry points, and without the flag every subpath reports `NoResolution` on
 // node10 alone. Re-run `pnpm exec attw --pack .` in packages/core with the flag removed and the
 // table shows exactly that shape: `"stitchapi"` green everywhere including node10, every subpath
 // green under node16-CJS, node16-ESM and bundler, and 💀 only under node10. So the flag suppresses

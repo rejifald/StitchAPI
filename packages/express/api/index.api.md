@@ -34,18 +34,13 @@ type ExpressStreamStitchSseOptions = SseEmitOptions & {
 ### `StitchErrorLike`
 
 ```ts
-type StitchErrorLike = Error & {
-    status?: number;
-};
+export type { StitchErrorLike } from 'stitchapi/http-error';
 ```
 
 ### `StitchErrorOptions`
 
 ```ts
-interface StitchErrorOptions {
-    status?: number | ((err: StitchErrorLike) => number);
-    body?: (err: StitchErrorLike, status: number) => unknown;
-}
+export type { StitchErrorOptions } from 'stitchapi/http-error';
 ```
 
 ### `StitchEventSource`
@@ -76,7 +71,7 @@ declare function stitch(options: ExpressStitchMiddlewareOptions): RequestHandler
 
 ```ts
 declare const stitchError: {
-    readonly is: typeof isStitchError;
+    readonly is: typeof isStitchFailure;
     readonly handler: typeof stitchErrorHandler;
 };
 ```
@@ -90,12 +85,6 @@ declare function streamStitchSse<T>(res: Response, source: StitchEventSource<T>,
 ## Referenced, not exported
 
 Declarations the exports above reach without exporting them. A consumer still depends on their shape.
-
-### `isStitchError`
-
-```ts
-declare function isStitchError(err: unknown): err is StitchErrorLike;
-```
 
 ### `stitchErrorHandler`
 

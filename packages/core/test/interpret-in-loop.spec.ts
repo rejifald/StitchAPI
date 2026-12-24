@@ -355,6 +355,28 @@ describe('verdict.flag — three states, one verdict (Decision 3)', () => {
         expect(err.message).toContain('meta.ok');
     });
 
+    // JSON has no BigInt, but an adapter may parse one into the body.
+    test.each([
+        ['false', false],
+        ['0', 0],
+        ['""', ''],
+        ['0', 0n],
+    ])('the message names the value: %s', async (shown, value) => {
+        const err = await rejectionOf(
+            stitch({
+                url: 'https://api.example.test/flag',
+                adapter: () =>
+                    Promise.resolve({
+                        status: 200,
+                        headers: {},
+                        body: { ok: value },
+                    }),
+                verdict: { flag: 'ok' },
+            })(),
+        );
+        expect(err.message).toContain(`\`ok\` is ${shown}`);
+    });
+
     // The two silence cases. A server sends what it sends: the same endpoint returns the envelope on
     // Tuesday and a bare body on Wednesday. This library exists to survive that, so it must not be
     // the thing that breaks on it.

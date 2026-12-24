@@ -83,10 +83,12 @@ describe('createServeHandler routing', () => {
         }
     });
 
-    test('an unmatched path is a generic not_found 404', async () => {
+    test('an unmatched path is a generic 404', async () => {
         const res = await call(reg(), { method: 'GET', url: '/nope' });
         expect(res.statusCode).toBe(404);
-        expect(JSON.parse(res.body)).toEqual({ error: 'not_found' });
+        expect(JSON.parse(res.body)).toEqual({
+            error: { status: 404, message: 'Not Found' },
+        });
     });
 });
 
@@ -120,7 +122,9 @@ describe('createServeHandler SSE + JSON outcomes', () => {
         });
         expect(res.statusCode).toBe(502);
         // The reason phrase for the status, not the failure's own message (#867).
-        expect(JSON.parse(res.body)).toEqual({ error: 'Bad Gateway' });
+        expect(JSON.parse(res.body)).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('a run with no result event returns null', async () => {
@@ -173,22 +177,25 @@ describe('createServeHandler withholds a failure message unless `disclose` is on
     test('JSON: the body carries the reason phrase for the response status', async () => {
         const down = await call(leaky(), post('down'));
         expect(down.statusCode).toBe(502);
-        expect(JSON.parse(down.body)).toEqual({ error: 'Bad Gateway' });
+        expect(JSON.parse(down.body)).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(down.body).not.toContain('ENOTFOUND');
 
         // The status mapping is unchanged (#707): a 401 still passes through, with its phrase.
         const unauthorized = await call(leaky(), post('unauthorized'));
         expect(unauthorized.statusCode).toBe(401);
         expect(JSON.parse(unauthorized.body)).toEqual({
-            error: 'Unauthorized',
-            status: 401,
+            error: { status: 401, message: 'Unauthorized' },
         });
     });
 
     test('JSON: `disclose: true` sends the raw message', async () => {
         const res = await call(leaky(), post('down'), { disclose: true });
         expect(res.statusCode).toBe(502);
-        expect(JSON.parse(res.body)).toEqual({ error: LEAK });
+        expect(JSON.parse(res.body)).toEqual({
+            error: { status: 502, message: LEAK },
+        });
     });
 
     test('SSE: the `error` frame carries the reason phrase, not the message', async () => {
@@ -205,9 +212,16 @@ describe('createServeHandler withholds a failure message unless `disclose` is on
 
     test('SSE: the catch frame for a thrown stream is generic too', async () => {
         const res = await call(leaky(), post('throws', true));
-        expect(res.body).toBe(
-            'event: error\ndata: {"message":"Internal Server Error"}\n\n',
-        );
+        // A whole `error` event, like one the engine sends, under the name the caller used.
+        const data = /^event: error\ndata: (.+)\n\n$/.exec(res.body)?.[1] ?? '';
+        expect(JSON.parse(data)).toEqual({
+            type: 'error',
+            name: 'throws',
+            message: 'Internal Server Error',
+            status: 500,
+            attempts: 0,
+            at: expect.any(Number),
+        });
 
         const disclosed = await call(leaky(), post('throws', true), {
             disclose: true,
@@ -234,8 +248,7 @@ describe('createServeHandler sends Retry-After for a delegate-backoff RateLimitE
         expect(res.statusCode).toBe(429);
         expect(res.headers['retry-after']).toBe('2');
         expect(JSON.parse(res.body)).toEqual({
-            error: 'Too Many Requests',
-            status: 429,
+            error: { status: 429, message: 'Too Many Requests' },
         });
     });
 

@@ -60,18 +60,13 @@ type FastifyStitchPluginOptions = FastifyStitchPluginBorrowOptions | FastifyStit
 ### `StitchErrorLike`
 
 ```ts
-type StitchErrorLike = Error & {
-    status?: number;
-};
+export type { StitchErrorLike } from 'stitchapi/http-error';
 ```
 
 ### `StitchErrorOptions`
 
 ```ts
-interface StitchErrorOptions {
-    status?: number | ((err: StitchErrorLike) => number);
-    body?: (err: StitchErrorLike, status: number) => unknown;
-}
+export type { StitchErrorOptions } from 'stitchapi/http-error';
 ```
 
 ### `StitchEventSource`
@@ -102,7 +97,7 @@ declare function fastifyLoggerSink(logger: FastifyLoggerLike, options?: FastifyL
 
 ```ts
 declare const stitchError: {
-    readonly is: typeof isStitchError;
+    readonly is: typeof isStitchFailure;
     readonly handler: typeof stitchErrorHandler;
 };
 ```
@@ -131,12 +126,6 @@ interface FastifyStitchPluginCommon {
     errorHandler?: boolean | AtLeastOne<StitchErrorOptions>;
     closeSeam?: boolean;
 }
-```
-
-### `isStitchError`
-
-```ts
-declare function isStitchError(err: unknown): err is StitchErrorLike;
 ```
 
 ### `stitchErrorHandler`
