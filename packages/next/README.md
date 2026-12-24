@@ -44,13 +44,13 @@ export async function GET(
 }
 ```
 
-`stitchError.map` maps a `StitchError`, or any subclass such as `RateLimitError` (it checks with core's `isStitchError`), to `502` by default (never leaking the upstream's status) and returns `undefined` for any other error, so the map-or-rethrow composition stays one branch; pass `{ status: (e) => e.status ?? 502 }` to propagate the upstream status. The body is a generic, status-tied message (`{ error: 'Bad Gateway' }`) — the raw `err.message` is withheld, since it can leak an internal hostname (`getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's status (`HTTP 401`). Opt in with `{ body: (e) => ({ error: e.message }) }` when the upstream messages are safe to expose.
+`stitchError.map` maps a `StitchError`, or any subclass such as `RateLimitError` (it checks with core's `isStitchError`), to `502` by default (never leaking the upstream's status) and returns `undefined` for any other error, so the map-or-rethrow composition stays one branch; pass `{ status: (e) => e.status ?? 502 }` to propagate the upstream status. The body is a generic, status-tied message (`{ error: { status: 502, message: 'Bad Gateway' } }`) — the raw `err.message` is withheld, since it can leak an internal hostname (`getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's status (`HTTP 401`). Opt in with `{ body: (e) => ({ error: e.message }) }` when the upstream messages are safe to expose. A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts the raw message in the same body, and `body` replaces the body.
 
 `stitchError` is the same namespace every `@stitchapi` host adapter exports for this one concept. There is no `.handler` here: a route handler is its own `Request` → `Response` function, so Next has no central error hook to register one on — you map in the handler's own `catch`, as above.
 
 ## Streaming with SSE
 
-`streamStitchSse` streams a stitch's events as `text/event-stream`. Each `delta` becomes one frame; an `error` event ends with a named `event: error` frame (a generic `data: error` by default — see below):
+`streamStitchSse` streams a stitch's events as `text/event-stream`. Each `delta` becomes one frame; a run that succeeds ends with an `event: done` frame, and an `error` event (or a throw) ends it with an `event: stitch-error` frame:
 
 ```ts
 // app/api/chat/route.ts
@@ -69,7 +69,23 @@ export async function POST(request: Request) {
 
 Pass `request.signal` so a client disconnect tears the stitch down rather than leaving it running.
 
-By default the `error` frame carries a generic `data: error` token, **not** the raw error message — echoing it can disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream messages are known safe to expose:
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
+
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream messages are known safe to expose:
 
 ```ts
 return streamStitchSse(chat({ body: { prompt } }).stream(), {
@@ -77,7 +93,7 @@ return streamStitchSse(chat({ body: { prompt } }).stream(), {
 });
 ```
 
-Both `delta` and `error` also take the full object form — `delta: { data, event, id }` and `error: { data, event, observe }` — e.g. `error.observe` logs the real failure server-side while the client still gets the generic token.
+Both `delta` and `error` also take the full object form — `delta: { data, event, id }` and `error: { data, event, observe }` — e.g. `error.observe` logs the real failure server-side while the client still gets the generic frame.
 
 ## License
 

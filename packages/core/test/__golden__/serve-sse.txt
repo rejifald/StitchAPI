@@ -1,0 +1,22 @@
+event: start
+data: {"type":"start","name":"run","method":"POST","input":{},"at":0}
+
+event: progress
+data: {"type":"progress","phase":"request","attempt":1,"at":1}
+
+event: delta
+data: {"type":"delta","chunk":"two\nlines","at":2}
+
+event: result
+data: {"type":"result","data":{"id":"1"},"status":200,"attempts":1,"at":0}
+
+event: done
+data: {"type":"done","ok":true,"elapsed":3,"attempts":1,"at":3}
+
+--- broken ---
+event: delta
+data: {"type":"delta","chunk":"two\nlines","at":2}
+
+event: error
+data: {"type":"error","name":"broken","message":"Internal Server Error","attempts":0,"at":0,"status":500}
+

@@ -5,6 +5,6 @@ data: {"text":"wor","n":1}
 data: two
 data: lines
 
-event: error
-data: error
+event: stitch-error
+data: {"status":502,"message":"Bad Gateway"}
 

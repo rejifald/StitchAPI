@@ -34,7 +34,8 @@ Two routes serve the registry of named stitches:
 
 - `GET /` lists the available stitch names.
 - `POST /stitch/:name` runs that stitch; the JSON request body is its input.
-  Any other method returns `405`, and an unknown name returns `404`.
+  Any other method returns `405`, an unknown name returns `404`, and a name that
+  cannot be decoded returns `400`.
 
 `:name` is one of the names `GET /` lists: a registry key, which for
 `stitch serve` is the export name. A stitch's configured `name` labels its
@@ -64,17 +65,21 @@ the line falls and what the library still owns on the far side of it.
 ## Failures
 
 A failed run answers with a non-2xx status and a JSON body of
-`{ error, status }`. An upstream error status passes through (`401`, `429`,
+`{ error: { status, message } }`, the same shape the `@stitchapi/*` host adapters
+use. The server's own refusals (an unknown name, a wrong method, a body that is
+too large or not JSON) use it too. An upstream error status passes through (`401`, `429`,
 `503`); a failure with no status, such as a timeout or a transport error,
-answers `502`. `status` in the body is the upstream's own status, when there
-was one.
+answers `502`. `status` in the body is the response status.
 
-`error` is the standard reason phrase for the response status, not the
+`message` is the standard reason phrase for the response status, not the
 failure's own message:
 
 ```json
-{ "error": "Bad Gateway" }
+{ "error": { "status": 502, "message": "Bad Gateway" } }
 ```
+
+A result is turned into JSON before the response starts, so one that cannot be
+serialised answers `500`. A `BigInt` in a result is sent as its decimal string.
 
 The raw message can name an internal host (`getaddrinfo ENOTFOUND
 payments.internal.corp`) or repeat an upstream's wording to whoever called the
@@ -111,6 +116,14 @@ A delegate-backoff rate limit (a `RateLimitError` from
 [`throttle.delegate`](/docs/guides/resilience/delegate-backoff)) also sends a
 `Retry-After` header, in whole seconds, when the upstream gave one. The value
 is capped at one day. A caller can then wait as long as the upstream asked.
+
+## SSE frames
+
+In SSE mode the server writes one frame per event of the run: `event:` is the
+event's `type` and `data:` is the event as JSON. This is not the format the
+`@stitchapi/*` host adapters send, which forwards only the deltas. A run ends with
+a `done` or an `error` frame. New event types can be added in a minor release, so
+ignore the ones you do not know.
 
 ## Programmatic API
 

@@ -8,6 +8,10 @@ export default defineConfig({
     resolve: {
         alias: [
             { find: /^stitchapi\/testing$/, replacement: core('testing.ts') },
+            {
+                find: /^stitchapi\/(http-error|sse-emit)$/,
+                replacement: core('$1.ts'),
+            },
             { find: /^stitchapi$/, replacement: core('index.ts') },
         ],
     },
