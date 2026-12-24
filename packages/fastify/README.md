@@ -106,15 +106,29 @@ app.get('/chat', (req, reply) =>
 );
 ```
 
-Each `delta` chunk becomes one SSE frame; an `error` event — or a throw
-mid-stream — ends the stream as a named `error` frame; stream end closes the
-response; and a client disconnect aborts the upstream stitch generator rather
-than leaving it running.
+Each `delta` chunk becomes one SSE frame; a run that succeeds ends with an
+`event: done` frame; an `error` event — or a throw mid-stream — ends it with an
+`event: stitch-error` frame; and a client disconnect aborts the upstream stitch run
+rather than leaving it running. Headers a plugin already set on the reply, such as CORS
+headers, are sent with the stream.
 
-By default the `error` frame carries a generic `data: error` token, **not** the raw
-error message — echoing it can disclose internal network topology (a transport
-failure reads like `getaddrinfo ENOTFOUND payments.internal.corp`) or the upstream's
-status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
+
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream
 messages are known safe to expose:
 
 ```ts
@@ -125,14 +139,14 @@ streamStitchSse(reply, chat.stream({ query: { q: String(req.query.q) } }), {
 
 Both `delta` and `error` also take the full object form — `delta: { data, event, id }`
 and `error: { data, event, observe }` — e.g. `error.observe` logs the real failure
-server-side while the client still gets the generic token.
+server-side while the client still gets the generic frame.
 
 ## Error handling
 
 The plugin registers a `setErrorHandler` that maps a `StitchError` to an HTTP
 response and rethrows everything else (so Fastify's default handler stays in
 charge). By default the status is `502` **and** the body is a generic,
-status-tied message (`{ error: 'Bad Gateway' }`) — the raw `error.message` is
+status-tied message (`{ error: { status: 502, message: 'Bad Gateway' } }`) — the raw `error.message` is
 withheld, because it can leak an internal hostname (`getaddrinfo ENOTFOUND
 payments.internal.corp`) or the upstream's status (`HTTP 401`) to an untrusted
 client:
@@ -146,6 +160,9 @@ await app.register(stitchPlugin, {
     // errorHandler: { body: (e) => ({ error: e.message }) },
 });
 ```
+
+A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts
+the raw message in the same body, and `body` replaces the body.
 
 Set `errorHandler: false` to register none and wire your own with
 `stitchError.handler(options)`; `stitchError.is(err)` is the guard on its own. It runs core's

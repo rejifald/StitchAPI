@@ -11,7 +11,7 @@
 // silently did nothing.
 //
 // These tests pin the wire, not the internals: what the transport actually received.
-import { graphql, stitch } from '../src';
+import { graphql, memoryStore, stitch } from '../src';
 import { startMockServer } from './support/mock-server';
 import type { MockServer } from './support/mock-server';
 
@@ -185,6 +185,72 @@ describe('a declared input schema shapes the request (issue #648)', () => {
         await s.invalidate({ query: arg });
         await s({ query: arg }); // evicted → refetch
         expect(calls).toBe(2);
+    });
+
+    // The third copy of that derivation: `cache.keyOf(input)` must name the entry a run stored.
+    test.each([
+        ['stripping', z.object({ id: z.string() })],
+        [
+            'transforming',
+            z
+                .object({ id: z.string() })
+                .transform((q) => ({ user_id: `u-${q.id}` })),
+        ],
+    ])(
+        'cache: run, `invalidate` and `cache.keyOf` agree under a %s schema',
+        async (_kind, query) => {
+            const store = memoryStore();
+            const written: string[] = [];
+            let calls = 0;
+            const s = stitch({
+                url: 'https://api.test/resource',
+                trace: false,
+                store: {
+                    ...store,
+                    set: (key, value, ttl) => {
+                        if (value !== undefined) written.push(key);
+                        return store.set(key, value, ttl);
+                    },
+                },
+                cache: { ttl: '60s', tenancy: 'app' },
+                input: { query },
+                adapter: () => {
+                    calls += 1;
+                    return Promise.resolve({
+                        status: 200,
+                        headers: {},
+                        body: { n: calls },
+                    });
+                },
+            });
+
+            const arg = { id: '1', noise: 'stripped' };
+            await s({ query: arg });
+
+            const key = await s.cache.keyOf({ query: arg });
+            expect(key).toBeDefined();
+            expect(written).toHaveLength(1);
+            expect(written[0]!.endsWith(key!)).toBe(true);
+
+            await s.invalidate({ query: arg });
+            await s({ query: arg }); // evicted → refetch
+            expect(calls).toBe(2);
+        },
+    );
+
+    test('cache: `cache.keyOf` is `undefined` for input the schema rejects', async () => {
+        const s = stitch({
+            url: 'https://api.test/resource',
+            trace: false,
+            cache: { ttl: '60s', tenancy: 'app' },
+            input: { query: z.object({ id: z.number() }) },
+        });
+
+        await expect(
+            s.cache.keyOf({
+                query: { id: 'one' } as unknown as { id: number },
+            }),
+        ).resolves.toBeUndefined();
     });
 });
 

@@ -61,6 +61,7 @@ interface MockRes extends EventEmitter {
     write(chunk: string): boolean;
     end(): void;
     status(code: number): MockRes;
+    set(headers: Record<string, string>): MockRes;
     json(body: unknown): MockRes;
     body(): string;
 }
@@ -93,6 +94,10 @@ function mockRes(): MockRes {
     };
     res.status = (code: number) => {
         res.statusCode = code;
+        return res;
+    };
+    res.set = (headers) => {
+        res.headers = { ...res.headers, ...headers };
         return res;
     };
     res.json = (b: unknown) => {
@@ -156,7 +161,7 @@ describe('stitch() middleware puts a seam on req', () => {
 });
 
 describe('streamStitchSse writes SSE frames to res', () => {
-    test('only delta events become data: frames; control events are not forwarded', async () => {
+    test('only delta events become data: frames; the other events are not forwarded', async () => {
         async function* events(): AsyncGenerator<StitchEvent> {
             yield {
                 type: 'start',
@@ -175,11 +180,13 @@ describe('streamStitchSse writes SSE frames to res', () => {
 
         expect(res.statusCode).toBe(200);
         expect(res.headers['content-type']).toBe('text/event-stream');
-        expect(res.body()).toBe('data: hello\n\ndata: world\n\n');
+        expect(res.body()).toBe(
+            'data: hello\n\ndata: world\n\nevent: done\ndata: {}\n\n',
+        );
         expect(res.ended).toBe(true);
     });
 
-    test('by default an error event yields a named event: error frame with a generic token, never the raw message', async () => {
+    test('by default an error event yields a stitch-error frame with a generic body, never the raw message', async () => {
         async function* events(): AsyncGenerator<StitchEvent> {
             yield { type: 'delta', chunk: 'partial', at: 1 };
             yield {
@@ -199,9 +206,9 @@ describe('streamStitchSse writes SSE frames to res', () => {
         const res = mockRes();
         await streamStitchSse(res as unknown as Response, events());
 
-        // The stream still ends with a named `error` frame, but the data is a generic token.
+        // The stream still ends with a named `stitch-error` frame, but its data is generic.
         expect(res.body()).toBe(
-            'data: partial\n\nevent: error\ndata: error\n\n',
+            'data: partial\n\nevent: stitch-error\ndata: {"status":502,"message":"Bad Gateway"}\n\n',
         );
         expect(res.body()).not.toContain('payments.internal.corp');
         expect(res.body()).not.toContain('ENOTFOUND');
@@ -224,7 +231,7 @@ describe('streamStitchSse writes SSE frames to res', () => {
         });
 
         expect(res.body()).toBe(
-            'data: partial\n\nevent: error\ndata: upstream blew up\n\n',
+            'data: partial\n\nevent: stitch-error\ndata: upstream blew up\n\n',
         );
     });
 
@@ -278,7 +285,7 @@ describe('streamStitchSse writes SSE frames to res', () => {
 
         // Client still gets the generic token — the raw message is withheld.
         expect(res.body()).toBe(
-            'data: partial\n\nevent: error\ndata: error\n\n',
+            'data: partial\n\nevent: stitch-error\ndata: {"status":502,"message":"Bad Gateway"}\n\n',
         );
         expect(res.body()).not.toContain('payments.internal.corp');
         // … but observe got the real failure server-side.
@@ -298,7 +305,7 @@ describe('streamStitchSse writes SSE frames to res', () => {
             },
         });
         expect(res.body()).toBe(
-            'event: token\ndata: a\n\nevent: token\ndata: b\n\n',
+            'event: token\ndata: a\n\nevent: token\ndata: b\n\nevent: done\ndata: {}\n\n',
         );
     });
 
@@ -310,7 +317,9 @@ describe('streamStitchSse writes SSE frames to res', () => {
         await streamStitchSse(res as unknown as Response, {
             stream: () => events(),
         });
-        expect(res.body()).toBe('data: via-stream\n\n');
+        expect(res.body()).toBe(
+            'data: via-stream\n\nevent: done\ndata: {}\n\n',
+        );
         expect(res.ended).toBe(true);
     });
 
@@ -322,7 +331,9 @@ describe('streamStitchSse writes SSE frames to res', () => {
         const res = mockRes();
         await streamStitchSse(res as unknown as Response, events());
 
-        expect(res.body()).toBe('data: plain\n\ndata: {"a":1}\n\n');
+        expect(res.body()).toBe(
+            'data: plain\n\ndata: {"a":1}\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
     test('delta as a function is shorthand for { data }', async () => {
@@ -334,7 +345,9 @@ describe('streamStitchSse writes SSE frames to res', () => {
         await streamStitchSse(res as unknown as Response, events(), {
             delta: (c) => (c as { text: string }).text,
         });
-        expect(res.body()).toBe('data: a\n\ndata: b\n\n');
+        expect(res.body()).toBe(
+            'data: a\n\ndata: b\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
     test('the delta.id option emits an id: line per frame with the zero-based index', async () => {
@@ -347,7 +360,9 @@ describe('streamStitchSse writes SSE frames to res', () => {
             delta: { id: (chunk, index) => `${String(chunk)}-${index}` },
         });
 
-        expect(res.body()).toBe('id: a-0\ndata: a\n\nid: b-1\ndata: b\n\n');
+        expect(res.body()).toBe(
+            'id: a-0\ndata: a\n\nid: b-1\ndata: b\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
     test('a multi-line chunk gets one data: prefix per line (SSE spec)', async () => {
@@ -357,7 +372,9 @@ describe('streamStitchSse writes SSE frames to res', () => {
         const res = mockRes();
         await streamStitchSse(res as unknown as Response, events());
 
-        expect(res.body()).toBe('data: line1\ndata: line2\n\n');
+        expect(res.body()).toBe(
+            'data: line1\ndata: line2\n\nevent: done\ndata: {}\n\n',
+        );
     });
 
     test('a client disconnect aborts the upstream iterator (iterator.return is called)', async () => {
@@ -414,9 +431,9 @@ describe('streamStitchSse writes SSE frames to res', () => {
 
     // The throw path (not a surfaced `error` event): the upstream generator itself blows up —
     // an adapter/transport failure, a schema-drift throw, a `JSON.parse` in a `delta` mapper.
-    // Without the catch arm the helper rejected out of the handler: no `event: error` frame, no
+    // Without the catch arm the helper rejected out of the handler: no error frame, no
     // `error.observe` call, and the response left hanging. Peers (hono/elysia/nest/next) catch it.
-    test('a throw mid-stream is caught: observe fires, a final generic event: error frame is written, and the response ends', async () => {
+    test('a throw mid-stream is caught: observe fires, a final generic stitch-error frame is written, and the response ends', async () => {
         const observed: unknown[] = [];
         async function* boom(): AsyncGenerator<StitchEvent> {
             yield { type: 'delta', chunk: 'partial', at: 1 };
@@ -430,7 +447,7 @@ describe('streamStitchSse writes SSE frames to res', () => {
         });
 
         expect(res.body()).toBe(
-            'data: partial\n\nevent: error\ndata: error\n\n',
+            'data: partial\n\nevent: stitch-error\ndata: {"status":500,"message":"Internal Server Error"}\n\n',
         );
         // The thrown message is withheld by default, exactly like the `error`-event path.
         expect(res.body()).not.toContain('payments.internal.corp');
@@ -471,7 +488,7 @@ describe('streamStitchSse writes SSE frames to res', () => {
         });
 
         expect(res.body()).toBe(
-            'data: partial\n\nevent: error\ndata: error\n\n',
+            'data: partial\n\nevent: stitch-error\ndata: {"status":500,"message":"Internal Server Error"}\n\n',
         );
         // observe gets the raw thrown value, unwrapped — it is the server-side hook.
         expect(observed).toEqual(['plain string failure']);
@@ -494,7 +511,9 @@ describe('stitchError.handler maps a StitchError to HTTP', () => {
 
         expect(res.statusCode).toBe(502); // gateway default — upstream 503 is not leaked
         // The default body is the generic, status-tied phrase — NOT the raw upstream message.
-        expect(res.jsonBody).toEqual({ error: 'Bad Gateway' });
+        expect(res.jsonBody).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(nextedWith).toBe('untouched'); // mapped, so next() was not called
     });
 
@@ -515,7 +534,9 @@ describe('stitchError.handler maps a StitchError to HTTP', () => {
         const serialized = JSON.stringify(res.jsonBody);
         expect(serialized).not.toContain('payments.internal.corp');
         expect(serialized).not.toContain('ENOTFOUND');
-        expect(res.jsonBody).toEqual({ error: 'Bad Gateway' });
+        expect(res.jsonBody).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('does not leak the upstream status message (`HTTP 401`) by default', () => {
@@ -531,7 +552,9 @@ describe('stitchError.handler maps a StitchError to HTTP', () => {
 
         expect(res.statusCode).toBe(502);
         expect(JSON.stringify(res.jsonBody)).not.toContain('HTTP 401');
-        expect(res.jsonBody).toEqual({ error: 'Bad Gateway' });
+        expect(res.jsonBody).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     test('the `body` opt-in still includes the raw message', () => {
@@ -628,7 +651,9 @@ describe('stitchError.handler maps a StitchError to HTTP', () => {
 
         expect(nextedWith).toBe('untouched'); // mapped here, not passed on
         expect(res.statusCode).toBe(502);
-        expect(res.jsonBody).toEqual({ error: 'Bad Gateway' });
+        expect(res.jsonBody).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(JSON.stringify(res.jsonBody)).not.toContain('payments.internal');
     });
 });

@@ -198,7 +198,7 @@ export const verdictOf = (
         if (value !== undefined && value !== null && isFalsy(value))
             return {
                 ok: false,
-                message: `verdict.flag \`${path}\` is ${JSON.stringify(value)}`,
+                message: `verdict.flag \`${path}\` is ${String(value) || '""'}`,
                 status: res.status,
             };
     }
@@ -209,7 +209,10 @@ export const verdictOf = (
 // !== null` TypeScript narrows `unknown` to `{}`, whose type-level truthiness is always true — so an
 // inline `!value` is reported as dead code even though `false` / `0` / `''` / `NaN` all reach it at
 // runtime. Taking the value back as `unknown` here keeps the check honest and the intent legible.
-const isFalsy = (value: unknown): boolean => !value;
+const isFalsy = (value: unknown): value is Falsy => !value;
+
+// What is left of a falsy value that is neither `undefined` nor `null`: always a primitive.
+type Falsy = boolean | number | bigint | string;
 
 /**
  * The `info` drift finding for a `verdict.flag` that resolved to nothing (ADR 0022 Decision 3).

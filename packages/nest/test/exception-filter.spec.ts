@@ -57,7 +57,9 @@ describe('a RateLimitError', () => {
         );
         expect(ex).toBeInstanceOf(HttpException);
         expect(ex!.getStatus()).toBe(502);
-        expect(ex!.message).toBe('Upstream request failed');
+        expect(ex!.getResponse()).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         expect(JSON.stringify(ex!.getResponse())).not.toContain(
             'payments.internal',
         );
@@ -70,7 +72,9 @@ describe('stitchError.map', () => {
         expect(ex).toBeInstanceOf(HttpException);
         expect(ex!.getStatus()).toBe(502);
         // the raw message is withheld by default (see the leak-regression block below)
-        expect(ex!.message).toBe('Upstream request failed');
+        expect(ex!.getResponse()).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
         // a network error / timeout (no upstream status) → 502 too
         expect(
             stitchError.map(makeStitchError('ECONNRESET'))!.getStatus(),
@@ -205,9 +209,9 @@ describe('StitchExceptionFilter', () => {
         );
         expect(delegated).toBeInstanceOf(HttpException);
         expect((delegated as HttpException).getStatus()).toBe(502);
-        expect((delegated as HttpException).message).toBe(
-            'Upstream request failed',
-        );
+        expect((delegated as HttpException).getResponse()).toEqual({
+            error: { status: 502, message: 'Bad Gateway' },
+        });
     });
 
     it('forwards status options to the mapper', () => {

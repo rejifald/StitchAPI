@@ -121,18 +121,13 @@ interface StitchDef<TOut = unknown, TIn = StitchInput> {
 ### `StitchErrorLike`
 
 ```ts
-type StitchErrorLike = Error & {
-    status?: number;
-};
+export type { StitchErrorLike } from 'stitchapi/http-error';
 ```
 
 ### `StitchErrorOptions`
 
 ```ts
-interface StitchErrorOptions {
-    status?: number | ((err: StitchErrorLike) => number);
-    body?: (err: StitchErrorLike, status: number) => unknown;
-}
+export type { StitchErrorOptions } from 'stitchapi/http-error';
 ```
 
 ### `StitchEventSource`
@@ -148,6 +143,7 @@ declare class StitchExceptionFilter extends BaseExceptionFilter {
     private readonly options;
     constructor(applicationRef?: HttpServer, options?: StitchErrorOptions);
     catch(exception: unknown, host: ArgumentsHost): void;
+    private setHeaders;
 }
 ```
 
@@ -234,7 +230,7 @@ declare function nestLoggerSink(logger?: NestLoggerLike, options?: NestLoggerSin
 
 ```ts
 declare const stitchError: {
-    readonly is: typeof isStitchError;
+    readonly is: typeof isStitchFailure;
     readonly map: typeof toHttpException;
 };
 ```
@@ -248,12 +244,6 @@ declare function streamStitchSse<T>(source: StitchEventSource<T>, options?: Stre
 ## Referenced, not exported
 
 Declarations the exports above reach without exporting them. A consumer still depends on their shape.
-
-### `isStitchError`
-
-```ts
-declare function isStitchError(err: unknown): err is StitchErrorLike;
-```
 
 ### `toHttpException`
 

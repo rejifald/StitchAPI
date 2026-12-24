@@ -1,7 +1,8 @@
-// Shared, pure read-outs of a stitch's redacted `__config` — the "what does this stitch do" shape
-// used by both `stitch diagram` (./diagram) and the MCP server's stitch listing (./mcp). Kept in one
-// leaf so the two stay in lockstep instead of drifting as near-duplicate copies. Auth is redacted
-// from `__config` (ADR 0002), so it never appears here.
+// Shared, pure read-outs of a stitch's redacted `__config` — the "what does this stitch do" shape.
+// This is the ONE place that answers what a stitch calls (method, endpoint, template variables):
+// `stitch diagram`, `stitch init`, the MCP listing, the OpenAPI export and the CLI all read it, so
+// they cannot drift from each other or from the engine. Auth is redacted from `__config` (ADR 0002),
+// so it never appears here.
 import type {
     Assert,
     Covers,
@@ -10,13 +11,15 @@ import type {
     StagedSlot,
 } from './config-anatomy';
 import type { RedactedStitchConfig } from './types';
+import { joinUrl, topLevelQueryIndex } from './util';
 
-// The HTTP method the stitch's surface actually sends. A bare `cfg.method ?? 'GET'` is wrong for the
-// surfaces whose request builder defaults to POST (`graphql`, `llm`): the read-out would say `GET`
-// for a call that goes out as `POST`. Other surfaces use the engine default.
+// The HTTP method the stitch's surface actually sends. A bare `cfg.method ?? 'GET'` is wrong where
+// the surface's request builder has its own rule: `graphql` defaults to POST, while `llm` and
+// `download` overwrite even a configured (or inherited) method.
 export function wireMethod(cfg: RedactedStitchConfig): string {
-    const fallback =
-        cfg.kind === 'graphql' || cfg.kind === 'llm' ? 'POST' : 'GET';
+    if (cfg.kind === 'llm') return 'POST';
+    if (cfg.kind === 'download') return 'GET';
+    const fallback = cfg.kind === 'graphql' ? 'POST' : 'GET';
     return (cfg.method ?? fallback).toUpperCase();
 }
 
@@ -26,8 +29,9 @@ export function endpointLabel(cfg: RedactedStitchConfig): string {
     return `${wireMethod(cfg)} ${endpointTarget(cfg) || '(no endpoint)'}`;
 }
 
-// The target half of the label: the configured url, or baseUrl + path; a placeholder for a dynamic
-// one, `''` for none. Not scrubbed — a caller crossing a trust boundary scrubs it (`scrubUrl`).
+// The target half of the label: the configured url, or baseUrl + path joined as the engine joins
+// them; a placeholder for a dynamic one, `''` for none. Not scrubbed — a caller crossing a trust
+// boundary scrubs it (`scrubUrl`).
 export function endpointTarget(cfg: RedactedStitchConfig): string {
     if (typeof cfg.url === 'string') return cfg.url;
     if (typeof cfg.url === 'function') return '(dynamic url)';
@@ -37,7 +41,42 @@ export function endpointTarget(cfg: RedactedStitchConfig): string {
             : cfg.baseUrl
               ? '(dynamic)'
               : '';
-    return base + (cfg.path ?? '');
+    return joinUrl(base, cfg.path ?? '');
+}
+
+export interface TemplateVariable {
+    name: string;
+    in: 'path' | 'query';
+}
+
+// Classify one RFC 6570 expression ({+x}, {?q,sort}, {id:3}, {list*}) into its bare variable names
+// and where it sits: operators `?`/`&` are query parameters, everything else is in the path.
+export function classifyExpr(expr: string): {
+    names: string[];
+    where: TemplateVariable['in'];
+} {
+    const op = expr.charAt(0);
+    const where = op === '?' || op === '&' ? 'query' : 'path';
+    const body = '+#./;?&'.includes(op) ? expr.slice(1) : expr;
+    const names = body
+        .split(',')
+        .map((s) => s.replace(/[:*].*$/, '').trim())
+        .filter(Boolean);
+    return { names, where };
+}
+
+// The variables of the template the stitch calls: `url` when set, else `path` (`baseUrl` is never
+// expanded). Anything after a literal `?` sits in the query, whatever its operator.
+export function templateVariables(
+    cfg: RedactedStitchConfig,
+): TemplateVariable[] {
+    const tpl = typeof cfg.url === 'string' ? cfg.url : (cfg.path ?? '');
+    const q = topLevelQueryIndex(tpl);
+    return [...tpl.matchAll(/\{([^{}]+)\}/g)].flatMap((m) => {
+        const { names, where } = classifyExpr(m[1] ?? '');
+        const sits = q >= 0 && m.index > q ? 'query' : where;
+        return names.map((name) => ({ name, in: sits }));
+    });
 }
 
 // How each staged slot renders, keyed off the config anatomy. `at` must equal the anatomy's declared

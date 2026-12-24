@@ -1,0 +1,52 @@
+{"variant":"default"}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/users/1"},"→ getUser GET https://api.example.test/users/1"]}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/users?…"},"→ getUser GET https://api.example.test/users?…"]}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/"},"→ getUser GET https://api.example.test/"]}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"/relative/path?…"},"→ getUser GET /relative/path?…"]}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/p?…"},"→ getUser GET https://api.example.test/p?…"]}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"not a url?…"},"→ getUser GET not a url?…"]}
+{"level":"debug","args":[{"stitch":"getUser","method":"GET","url":"https://api.example.test/p#…"},"→ getUser GET https://api.example.test/p#…"]}
+{"level":"warn","args":[{"stitch":"getUser","phase":"retry","attempt":2,"waited":250},"· getUser retry#2 waited 250ms"]}
+{"level":"warn","args":[{"stitch":"getUser","phase":"retry","attempt":2,"waited":0},"· getUser retry#2 waited 0ms"]}
+{"level":"warn","args":[{"stitch":"getUser","phase":"circuit","attempt":1},"· getUser circuit#1"]}
+{"level":"debug","args":[{"stitch":"getUser","phase":"throttled","attempt":1},"· getUser throttled#1"]}
+{"level":"debug","args":[{"stitch":"getUser","phase":"paginate","attempt":3},"· getUser paginate#3"]}
+{"level":"debug","args":[{"stitch":"getUser","phase":"request","attempt":1},"· getUser request#1"]}
+{"level":"error","args":[{"stitch":"getUser","path":"items[].id","level":"error","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"error","args":[{"stitch":"getUser","path":"data.id","level":"error","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"error","args":[{"stitch":"getUser","path":"x","level":"error","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"warn","args":[{"stitch":"getUser","path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"warn","args":[{"stitch":"getUser","path":"data.id","level":"warn","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"warn","args":[{"stitch":"getUser","path":"x","level":"warn","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"items[].id","level":"info","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"data.id","level":"info","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"x","level":"info","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"data.id","level":"verbose","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"x","level":"verbose","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"info","args":[{"stitch":"getUser","status":200,"attempts":1},"← getUser 200 (1 attempt(s))"]}
+{"level":"error","args":[{"stitch":"getUser","message":"HTTP 503","status":503,"attempts":3},"✗ getUser HTTP 503 503 (3 attempt(s))"]}
+{"level":"error","args":[{"stitch":"getUser","message":"fetch failed","attempts":1},"✗ getUser fetch failed (1 attempt(s))"]}
+{"level":"debug","args":[{"stitch":"getUser","ok":true,"elapsed":12,"attempts":1},"getUser done ok in 12ms (1 attempt(s))"]}
+{"level":"debug","args":[{"stitch":"getUser","ok":false,"elapsed":99,"attempts":3},"getUser done failed in 99ms (3 attempt(s))"]}
+{"variant":"lifecycle off"}
+{"level":"warn","args":[{"stitch":"getUser","phase":"retry","attempt":2,"waited":250},"· getUser retry#2 waited 250ms"]}
+{"level":"warn","args":[{"stitch":"getUser","phase":"retry","attempt":2,"waited":0},"· getUser retry#2 waited 0ms"]}
+{"level":"warn","args":[{"stitch":"getUser","phase":"circuit","attempt":1},"· getUser circuit#1"]}
+{"level":"debug","args":[{"stitch":"getUser","phase":"throttled","attempt":1},"· getUser throttled#1"]}
+{"level":"debug","args":[{"stitch":"getUser","phase":"paginate","attempt":3},"· getUser paginate#3"]}
+{"level":"debug","args":[{"stitch":"getUser","phase":"request","attempt":1},"· getUser request#1"]}
+{"level":"error","args":[{"stitch":"getUser","path":"items[].id","level":"error","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"error","args":[{"stitch":"getUser","path":"data.id","level":"error","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"error","args":[{"stitch":"getUser","path":"x","level":"error","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"warn","args":[{"stitch":"getUser","path":"items[].id","level":"warn","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"warn","args":[{"stitch":"getUser","path":"data.id","level":"warn","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"warn","args":[{"stitch":"getUser","path":"x","level":"warn","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"items[].id","level":"info","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"data.id","level":"info","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"x","level":"info","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"items[].id","level":"verbose","change":"coerced","detail":"string -> number"},"drift getUser items[].id coerced (string -> number)"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"data.id","level":"verbose","change":"invalid"},"drift getUser data.id invalid"]}
+{"level":"debug","args":[{"stitch":"getUser","path":"x","level":"verbose","change":"undeclared","detail":""},"drift getUser x undeclared"]}
+{"level":"error","args":[{"stitch":"getUser","message":"HTTP 503","status":503,"attempts":3},"✗ getUser HTTP 503 503 (3 attempt(s))"]}
+{"level":"error","args":[{"stitch":"getUser","message":"fetch failed","attempts":1},"✗ getUser fetch failed (1 attempt(s))"]}

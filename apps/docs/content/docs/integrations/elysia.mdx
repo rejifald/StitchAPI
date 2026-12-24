@@ -64,12 +64,9 @@ shutdown.
 Stream a streaming/SSE stitch's `.stream()` to the client by returning the
 `text/event-stream` `Response` `streamStitchSse` builds. Each `delta` becomes a
 `data:` message (shape it with `data`, name it with `event`, make the stream
-resumable with `id`); a terminal `error` (or a throw) becomes a final
-`event: error` message whose `data` is a **generic `error` token by default** —
-the raw upstream message (an internal hostname, an `HTTP 401`) never reaches the
-client. Opt in to a client-facing message with `error`, and observe the real
-failure server-side with `error.observe`. Control events are consumed but not
-forwarded, and a client disconnect cancels the body and aborts the upstream
+resumable with `id`). A run that succeeds ends with an `event: done` frame; a
+terminal `error` (or a throw) ends it with an `event: stitch-error` frame instead.
+Other events are consumed but not forwarded, and a client disconnect cancels the body and aborts the upstream
 stitch stream.
 
 ```ts
@@ -90,13 +87,26 @@ const app = new Elysia()
     });
 ```
 
-By default the terminal `error` frame carries a generic `data: error` token — the raw
-`event.message` is **not** echoed, since it can disclose internal network topology (a
-transport failure reads like `getaddrinfo ENOTFOUND payments.internal.corp`) or the
-upstream's status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass `error` to opt in when the upstream
 messages are known safe (`error: (e) => e.message`); the object form `error: { observe }`
 still receives the real failure server-side for logging. Both `delta` and `error` also take
 a full object (`delta: { data, event, id }`, `error: { data, event, observe }`).
+
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
 
 <Callout type="warn">
     **Anti-pattern:** return the `streamStitchSse` `Response` as the handler's
@@ -111,7 +121,9 @@ a full object (`delta: { data, event, id }`, `error: { data, event, observe }`).
 A failed stitch throws a `StitchError` carrying the upstream `status`. The plugin
 registers an `.onError` that maps it to an HTTP response (`502` by default, so an
 upstream's status is never leaked) and lets every other error fall through to
-Elysia's default handling — so handlers need no try/catch:
+Elysia's default handling — so handlers need no try/catch. The body is
+`{ error: { status: 502, message: 'Bad Gateway' } }`. A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts
+the raw message in the same body, and `body` replaces the body.
 
 ```ts
 import { stitch } from '@stitchapi/elysia';
