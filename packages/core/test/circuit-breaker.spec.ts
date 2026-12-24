@@ -426,3 +426,72 @@ describe('the open → half-open boundary is `cooldown`, and only `cooldown`', (
         }
     });
 });
+
+// A caller's abort is not a host failure (#705): an unmounting UI or a superseded search request
+// must not open the breaker for a healthy host.
+describe("a caller's abort does not count against the breaker", () => {
+    /** A transport that holds every request until it is aborted, unless `answer` is set. */
+    function heldBreaker() {
+        const transport = {
+            hits: 0,
+            answer: undefined as number | undefined,
+        };
+        const call = stitch({
+            url: 'https://api.example.test/svc',
+            trace: false,
+            circuit: { failures: 3, cooldown: '1m' },
+            adapter: ({ signal }) => {
+                transport.hits++;
+                const status = transport.answer;
+                if (status !== undefined)
+                    return Promise.resolve({ status, headers: {}, body: {} });
+                return new Promise((_resolve, reject) => {
+                    signal?.addEventListener('abort', () => {
+                        reject(signal.reason as Error);
+                    });
+                });
+            },
+        });
+        return { transport, call };
+    }
+
+    test('aborted mid-flight: the breaker stays closed', async () => {
+        const { transport, call } = heldBreaker();
+        for (let i = 0; i < 3; i++) {
+            const controller = new AbortController();
+            const run = Promise.resolve(call({ signal: controller.signal }));
+            await vi.waitFor(() => {
+                expect(transport.hits).toBe(i + 1);
+            });
+            controller.abort();
+            await expect(run).rejects.toBeDefined();
+        }
+
+        transport.answer = 200;
+        await expect(call()).resolves.toBeDefined();
+        expect(transport.hits).toBe(4);
+    });
+
+    test('aborted before dispatch: the breaker stays closed', async () => {
+        const { transport, call } = heldBreaker();
+        for (let i = 0; i < 3; i++)
+            await expect(
+                call({ signal: AbortSignal.abort() }),
+            ).rejects.toBeDefined();
+        expect(transport.hits).toBe(0);
+
+        transport.answer = 200;
+        await expect(call()).resolves.toBeDefined();
+        expect(transport.hits).toBe(1);
+    });
+
+    test('genuine 503s still open it', async () => {
+        const { transport, call } = heldBreaker();
+        transport.answer = 503;
+        for (let i = 0; i < 3; i++)
+            await expect(call()).rejects.toBeDefined();
+
+        await expect(call()).rejects.toThrow('circuit open');
+        expect(transport.hits).toBe(3);
+    });
+});

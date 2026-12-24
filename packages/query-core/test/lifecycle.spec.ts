@@ -7,9 +7,11 @@ import {
     describeLifecycle,
     heldStitch,
     heldStream,
+    heldTransport,
 } from './support/lifecycle-suite';
 import type { Thing } from './support/lifecycle-suite';
 
+import { stitch as createStitch } from 'stitchapi';
 import { describe, expect, test, vi } from 'vitest';
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
@@ -184,6 +186,35 @@ describe('subscribers start and stop the run', () => {
         q.refetch();
         off();
         expect(q.getSnapshot()).toBe(settled);
+    });
+});
+
+describe('detaching and a stitch with `circuit` (#705)', () => {
+    test('aborted runs never open the breaker', async () => {
+        const { requests, adapter } = heldTransport();
+        const stitch = createStitch<Thing>({
+            url: 'https://api.example.test/circuit',
+            adapter,
+            trace: false,
+            circuit: { failures: 3, cooldown: '1m' },
+        });
+        const q = createStitchQuery(stitch, {});
+        for (let i = 0; i < 4; i++) {
+            const off = q.subscribe(noop);
+            await flush();
+            off();
+            await flush();
+        }
+        expect(requests).toHaveLength(4);
+
+        q.subscribe(noop);
+        await flush();
+        requests.at(-1)?.respond({ name: 'v1' });
+        await flush();
+        expect(q.getSnapshot()).toMatchObject({
+            status: 'success',
+            data: { name: 'v1' },
+        });
     });
 });
 

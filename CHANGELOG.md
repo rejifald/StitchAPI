@@ -159,6 +159,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **An aborted call no longer counts as a circuit failure.** A run ended by its caller's own
+  signal now records neither a failure nor a success, so unmounting a component, changing its
+  input, `cancel()` or a superseding `refetch()` cannot open the breaker on a healthy host. This
+  is the circuit part of [#705](https://github.com/rejifald/StitchAPI/issues/705); its coalescer
+  part is still open.
+
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
   stitch's `__config` always carries its surface id: `'http'` for a plain stitch. The type is now
