@@ -27,7 +27,13 @@ import { processWide } from './process-wide';
 import { createThrottle } from './resilience';
 import { createStoreThrottle, memoryStore } from './store';
 import { graphqlSurface, httpSurface } from './surface';
-import { consoleSink, createTrace, exportsFromEnv, multiplex } from './trace';
+import {
+    consoleSink,
+    createTrace,
+    exportsFromEnv,
+    multiplex,
+    observe,
+} from './trace';
 import {
     type AtLeastOne,
     type CacheOptions,
@@ -496,8 +502,8 @@ function maxBodyFromEnv(value: string | undefined): number | false | undefined {
 // a lazy `import('./otlp')` (the way the engine reaches `cache`): a process that never sets it
 // pays for none of it. Sink construction is synchronous and the import is not, so events that
 // arrive first are held, then forwarded IN ORDER once the module resolves, and straight through
-// after. One load per process: the memoised promise warns once if it fails (a missing chunk must
-// not take the run down) and resolves to nothing, and a sink whose load failed drops its events.
+// after. Sinks share one load. If it fails it warns once (a missing chunk must not take the run down)
+// and resolves to nothing: a sink waiting on it drops its events, and the next sink built tries again.
 //
 // Nothing here may fail a call, and nothing here may fail silently: every way the export can be lost
 // (the chunk does not load, `otlp.sink()` throws, the replay throws, the hold overflows) warns once
@@ -522,6 +528,7 @@ function lazyOtlpSink(): TraceSink {
     let sink: TraceSink | undefined;
     let held: [StitchEvent, TraceContext][] | undefined = [];
     otlpModule ??= import('./otlp').catch((error: unknown) => {
+        otlpModule = undefined;
         warnOtlp(
             `could not load \`stitchapi/otlp\`, so spans are not exported (${String(error)})`,
         );
@@ -613,7 +620,7 @@ function tee<T>(
     });
     async function* wrapped() {
         for await (const ev of gen) {
-            trace.handle(ev, ctx);
+            observe(trace, ev, ctx);
             yield ev;
         }
     }

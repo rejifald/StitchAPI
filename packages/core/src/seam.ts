@@ -215,13 +215,18 @@ function rootHandle(shared: SharedSeam): Seam {
             await shared.trace.flush?.();
         },
         async close() {
-            await shared.trace.flush?.();
-            await shared.store.close?.();
-            // A separate vault backend is a second connection the seam opened, so it closes too;
-            // the default vault is a lens over `store`, already closed above.
-            const backend = shared.fragment.vault;
-            if (backend && backend !== shared.store) await backend.close?.();
-            shared.stitches.length = 0;
+            try {
+                await shared.trace.flush?.();
+            } finally {
+                // A trace sink that cannot flush must not leave the connections open.
+                await shared.store.close?.();
+                // A separate vault backend is a second connection the seam opened, so it closes
+                // too; the default vault is a lens over `store`, already closed above.
+                const backend = shared.fragment.vault;
+                if (backend && backend !== shared.store)
+                    await backend.close?.();
+                shared.stitches.length = 0;
+            }
         },
         get __config() {
             return sharedConfig(shared);

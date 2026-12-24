@@ -170,6 +170,16 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
+  escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
+  rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the
+  kind of error but not its message, which can quote the unredacted event. In `multiplex`, one failing
+  sink no longer keeps an event or a `flush` from the others (`flush` still rejects, once all have had
+  their turn), and `seam.close()` closes the store even when the sink fails to flush.
+- **A failed load of the cache engine is tried again.** One failed `import('stitchapi/cache')` (a
+  dropped chunk request, say) made every later call of that stitch fail. The next call now loads it
+  again. The `STITCH_EXPORT=otlp` exporter likewise loads again for the next stitch built.
+
 - **An error from another copy of `stitchapi` is passed on unchanged.** A `StitchError` from a second
   copy of the package that reached a stitch from outside (thrown by its `transform`, say) was wrapped
   in a new one. It is now recognised by `isStitchError`, as everywhere else.

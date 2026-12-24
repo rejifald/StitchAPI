@@ -1,6 +1,7 @@
 // Zero-infra observability sink: append every StitchEvent as a JSONL record and,
 // optionally, print a compact colored one-line-per-event summary to stderr. No deps.
 import { compact } from './compact';
+import { processWide } from './process-wide';
 import type {
     AtLeastOne,
     DriftLevel,
@@ -500,14 +501,61 @@ export function fileSink(
     );
 }
 
-/** Fan every event out to several sinks (e.g. console/JSONL + OTLP) — one event stream, many consumers. */
+// The sinks already reported for failing. Weak: a sink built per request must not be kept alive by it.
+const sinkWarned = (): WeakSet<object> =>
+    processWide('stitchapi.trace.sinkWarned/1', WeakSet<object>);
+
+/**
+ * Hand one event to a sink on a run's behalf. A sink observes a run and must never change it, so a
+ * throw from `handle`, or a rejection from an async one, stops here and is warned about once per
+ * sink. The warning names the error's kind and not its message, which can quote the event, and the
+ * event is not redacted yet at this point.
+ */
+export function observe(
+    // `handle` is typed `void`, but an `async` one is assignable to that and returns a promise.
+    sink: { handle(event: StitchEvent, ctx: TraceContext): unknown },
+    event: StitchEvent,
+    ctx: TraceContext,
+): void {
+    const failed = (error: unknown): void => {
+        if (sinkWarned().has(sink)) return;
+        sinkWarned().add(sink);
+        const e = error as
+            { code?: string | symbol; name?: string } | null | undefined;
+        console.warn(
+            `stitchapi: a trace sink failed (${String(e?.code ?? e?.name ?? typeof error)}), so its ` +
+                `events may be lost. The run is not affected; later failures are not reported.`,
+        );
+    };
+    try {
+        const pending = sink.handle(event, ctx) as
+            Partial<PromiseLike<unknown>> | null | undefined;
+        pending?.then?.(undefined, failed);
+    } catch (error) {
+        failed(error);
+    }
+}
+
+/**
+ * Fan every event out to several sinks (e.g. console/JSONL + OTLP) — one event stream, many consumers.
+ * They are independent: one that throws keeps neither an event nor a `flush` from the others. `flush`
+ * takes them in turn and rejects with the first failure at the end.
+ */
 export function multiplex(...sinks: TraceSink[]): TraceSink {
     return {
         handle(event, ctx): void {
-            for (const sink of sinks) sink.handle(event, ctx);
+            for (const sink of sinks) observe(sink, event, ctx);
         },
         async flush(): Promise<void> {
-            for (const sink of sinks) await sink.flush?.();
+            const errors: unknown[] = [];
+            for (const sink of sinks) {
+                try {
+                    await sink.flush?.();
+                } catch (error) {
+                    errors.push(error);
+                }
+            }
+            if (errors.length) throw errors[0];
         },
     };
 }

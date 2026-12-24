@@ -2446,7 +2446,8 @@ export interface TraceContext {
     parentSpanId?: string;
 }
 
-// A trace sink consumes every event a stitch emits.
+// A trace sink consumes every event a stitch emits. It only observes: a throw from `handle` never
+// reaches the run (`observe` in trace.ts).
 export interface TraceSink {
     handle(event: StitchEvent, ctx: TraceContext): void;
     flush?(): void | Promise<void>;

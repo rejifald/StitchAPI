@@ -288,7 +288,9 @@ shape backs the console, JSONL, and OTLP sinks, which is why all three come from
 one source without the call site knowing. See
 [Reference → Helpers](/docs/reference/helpers) for the exported building blocks
 and [Reference → Event types](/docs/reference/events) for the `StitchEvent`
-union a sink receives.
+union a sink receives. A sink only observes: if its `handle` throws or rejects, the
+call goes on unaffected and a warning is printed once for that sink, naming the
+kind of error but never the event.
 
 <Callout type="warn">
     **Anti-pattern:** don't assume a custom `TraceSink` inherits the built-in

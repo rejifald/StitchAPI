@@ -22,6 +22,7 @@ import {
 import { vaultView } from './store';
 import { classifyStatus, flagFinding, interpretOf } from './surface';
 import type { Surface, SurfaceOutcome } from './surface';
+import { observe } from './trace';
 import type {
     AcquireOptions,
     Adapter,
@@ -87,7 +88,7 @@ export interface Runtime {
     authCtx: AuthContext;
     /** Lazily-initialised cache controller (ADR 0003). Memoised so all calls of one stitch share
      *  a single coalescer + LRU; the `import('./cache')` fires once, only for a cached stitch. */
-    cacheInit?: Promise<CacheController>;
+    cacheInit?: Promise<CacheController> | undefined;
 }
 
 export function makeRuntime(
@@ -1317,21 +1318,28 @@ async function ensureCache(rt: Runtime): Promise<CacheController | null> {
     const { cfg } = rt;
     const config = cfg.cache;
     if (!config || cfg.sensitive) return null;
-    rt.cacheInit ??= import('./cache').then((m) =>
-        m.createCache(
-            compact({
-                config,
-                store: rt.store,
-                stitchId: m.cacheStitchId(cfg),
-                // The RAW output schema (not the Validator wrapper) so the fingerprinter can read its
-                // `~standard.vendor`; transform/pick are already raw on the config (ADR 0004 fold).
-                output: outputSchemaSource(cfg),
-                transform: cfg.transform,
-                pick: cfg.pick,
-                principal: rt.authCtx.principal,
-            }),
-        ),
-    );
+    rt.cacheInit ??= import('./cache')
+        .then((m) =>
+            m.createCache(
+                compact({
+                    config,
+                    store: rt.store,
+                    stitchId: m.cacheStitchId(cfg),
+                    // The RAW output schema (not the Validator wrapper) so the fingerprinter can read
+                    // its `~standard.vendor`; transform/pick are already raw on the config (ADR 0004
+                    // fold).
+                    output: outputSchemaSource(cfg),
+                    transform: cfg.transform,
+                    pick: cfg.pick,
+                    principal: rt.authCtx.principal,
+                }),
+            ),
+        )
+        .catch((error: unknown) => {
+            // Forget a failed load, so the next call tries again instead of failing for good.
+            rt.cacheInit = undefined;
+            throw error;
+        });
     return rt.cacheInit;
 }
 
@@ -1960,15 +1968,15 @@ export async function executeRawTraced(
         parentSpanId: id.parentSpanId,
     });
     const finish = (end: RunOutcome): void => {
-        for (const ev of terminal(run, end)) sink.handle(ev, ctx);
+        for (const ev of terminal(run, end)) observe(sink, ev, ctx);
     };
     const baseReq = buildRequest(rt.cfg, input);
-    sink.handle(startEvt(run, baseReq, input), ctx);
+    observe(sink, startEvt(run, baseReq, input), ctx);
     try {
         const gen = attemptLoop(run, baseReq);
         let step = await gen.next();
         while (!step.done) {
-            sink.handle(step.value, ctx);
+            observe(sink, step.value, ctx);
             step = await gen.next();
         }
         // The RAW response is the point here (a login's Set-Cookie headers), so the surface's verdict
