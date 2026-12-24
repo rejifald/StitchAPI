@@ -48,6 +48,11 @@ window ends is the instant the trial is admitted. There is no separate probe
 timer, because a call is either rejected or let through — a phase between the
 two would have to behave exactly like one of them.
 
+On a streaming surface ([`sse` and `stream`](/docs/reference/surfaces)) the
+breaker counts **opens**: a stream that fails to open is a failure, one that opens
+is a success, and an open breaker blocks new streams and reconnects. A stream that
+drops midway is not counted.
+
 `key` is a store namespace: give two stitches the same `key` plus a shared
 [`store`](/docs/guides/state/pluggable-store) to share one breaker, so a failing
 host opens the circuit for every stitch that talks to it. The default key is the

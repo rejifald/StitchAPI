@@ -873,6 +873,9 @@ export interface ReconnectOptions {
      * Total reconnect attempts after the first connection drops, before the stream gives up and
      * ends/errors exactly as today. Default 3. A ceiling, not a quota: a stream that finishes
      * cleanly, or that has no `id:` to resume from, spends none of it.
+     *
+     * Counted apart from `retry.attempts`, which covers the first open: the two add up, and a
+     * reconnect is never itself retried (ADR 0026).
      */
     attempts?: number;
     /**
@@ -1083,7 +1086,8 @@ export interface BackoffOptions {
 export interface RetryOptions {
     /**
      * **Total** attempts including the first call, so `attempts: 3` means up to two retries.
-     * Default `1`, which disables retry.
+     * Default `1`, which disables retry. On a streaming surface it covers the first open only; from
+     * there `sse.reconnect` decides (ADR 0026).
      */
     attempts?: number;
     /**
@@ -1201,6 +1205,9 @@ export interface TimeoutOptions {
      * Bounds the **entire call** across every retry, including the backoff waits between them —
      * `10_000`, `'10s'`. The dominant field: a bare number or duration string is the P12 shorthand
      * for `{ total }` (`timeout: '5s'` ≡ `timeout: { total: '5s' }`).
+     *
+     * On a streaming surface (`sse`/`stream`) it bounds OPENING the stream, never the live body, and
+     * each `sse.reconnect` reopen gets a fresh budget that also covers the wait before it (ADR 0026).
      */
     total?: number | string;
     /**
@@ -1211,6 +1218,8 @@ export interface TimeoutOptions {
      * Named for the scope it bounds, not the thing it counts: `timeout` already names the subject,
      * so the member carries only the scope (P24/P25), and P4 reserves `attempt`/`attempts` for the
      * current index and the running count.
+     *
+     * On a streaming surface an attempt ends when the response headers arrive (ADR 0026).
      */
     each?: number | string;
 }
@@ -1223,6 +1232,8 @@ export interface CircuitOptions {
      * not the invisible one CONTRACT.md P15 rules out (the same reading that leaves
      * `retry.backoff.base` at 100ms). The positional `[failures, cooldown]` shorthand supplies both
      * at once; `circuit: { cooldown: '1m' }` sets one and takes the default for the other.
+     *
+     * On a streaming surface each open counts; a stream that drops midway does not (ADR 0026).
      */
     failures?: number;
     /**

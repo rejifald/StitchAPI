@@ -29,7 +29,8 @@ silently stalled.
 
 `rate` is a string like `"5/s"` — a minimum spacing between successive calls,
 not a token bucket. `concurrency` caps simultaneous in-flight calls; either may
-be set on its own.
+be set on its own. A [streaming](/docs/reference/surfaces) call is paced by `rate`
+at every open but never takes a `concurrency` slot.
 
 ### The rate grammar
 

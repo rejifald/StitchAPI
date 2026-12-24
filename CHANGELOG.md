@@ -44,6 +44,26 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): opening an `sse` or `stream` follows the same rules as a buffered request.**
+  Streams had their own copy of the send path, and several options typechecked on them and did
+  nothing. Both now go through one module ([ADR 0026](docs/adr/0026-one-physical-request-on-every-surface.md)):
+    - `timeout.each` and `timeout.total` bound opening the stream. They never bound the live body;
+      only the caller's `signal` ends that. Each `sse.reconnect` reopen gets a fresh `total`.
+    - `retry` covers the first open, for a failed connection and for a status in `retry.on`. A
+      reopen is never retried. If retries run out on a failed connection, `sse.reconnect` still
+      gets its own attempts.
+    - `circuit` counts opens and blocks new streams and reopens while it is open.
+    - A `401` refreshes the token and resends, once per open. Auth `info` events appear on the
+      stream, and a `cookieSession` login is traced as a child of the stream's run.
+    - `throttle.delegate` leaves the internal throttle inert, as documented.
+    - An abort or an expired `timeout.total` while waiting to reconnect ends in `error` and `done`
+      instead of throwing out of `.stream()`.
+    - `hooks.onResponse` sees the parsed body of a refused stream, and `hooks.onError` fires for
+      transport failures only, no longer for an auth strategy or hook that threw.
+
+    To migrate, check streaming stitches (and seams they inherit from) that declare `retry`, `timeout`
+    or `circuit`: the options now take effect.
+
 - **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
   `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
   It was `{ error: 'Bad Gateway' }` on the hosts, `{ error, status }` on `serve` and Nest's own shape

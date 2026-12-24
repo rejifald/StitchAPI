@@ -41,6 +41,12 @@ scope spans separate calls, so a submit-then-poll job needs its deadline built a
 level up — [submit, poll, download](/docs/scenarios/async-job-polling) works
 through the three-call version and what each choice costs.
 
+On a streaming surface ([`sse` and `stream`](/docs/reference/surfaces)) both
+fields bound **opening** the stream: the wait until the response headers arrive.
+Once it is open, the body may run for as long as it runs, and only the caller's
+`signal` ends it. With `sse.reconnect`, every reopen gets a fresh `total`, which
+also covers the wait before it.
+
 <Callout type="warn">
     **Anti-pattern:** with retry enabled, don't rely on `each` alone to bound
     how long the caller waits — it bounds one try, not the call, so several

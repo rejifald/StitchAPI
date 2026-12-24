@@ -68,6 +68,13 @@ timeout rather than parking the call; the wait also ends early if the caller's
 `AbortSignal` fires. A stitch with `retry` and **no** `timeout.total` will wait
 as long as the server asks.
 
+On a streaming surface ([`sse` and `stream`](/docs/reference/surfaces)) `retry`
+covers the **first open** only, while nothing has been delivered yet. After that,
+[`sse.reconnect`](/docs/reference/surfaces) decides whether a dropped stream is
+opened again, and a reopen is never retried. If the first open runs out of
+retries because the connection failed, `sse.reconnect` still gets its own
+attempts; the two limits add up, they don't multiply.
+
 Each retry surfaces as a `progress` event (phase `retry`) on the
 [event stream](/docs/concepts/event-stream), so a trace sees every wait and
 re-attempt. For the exhaustive field list and defaults, see

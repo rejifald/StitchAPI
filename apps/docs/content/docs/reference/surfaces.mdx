@@ -162,7 +162,8 @@ Two things must hold before a body is reopened, and both are properties of the s
 rather than of the flag:
 
 - **It has to have dropped.** A body that ran out is a stream that _finished_ — it is
-  never reopened. Only a transport failure mid-flight counts.
+  never reopened. Only a transport failure counts. A server that answers with an error
+  status, and an open [circuit](/docs/guides/resilience/circuit-breaker), end the stream.
 - **It has to be resumable.** The reconnect replays the last `id:` as `Last-Event-ID`, so
   a feed that never sends `id:` has no resume point. Reopening it could only re-request
   the whole body, so it is not reopened either.
@@ -171,6 +172,10 @@ That second point rules out OpenAI-shaped completions — `data: {…}` frames w
 terminated by a `[DONE]` sentinel. Turning `reconnect` on for one of those does nothing;
 it will not replay the completion. Use it for feeds that emit `id:` and honour
 `Last-Event-ID` — ticks, change feeds, event logs.
+
+A connection that fails before anything was delivered is the exception: there is nothing
+to duplicate, so it is reopened with or without an `id:`, after
+[`retry`](/docs/guides/resilience/retry) has used up its own attempts.
 
 ## stream
 
@@ -210,10 +215,15 @@ field: `buffer: 4_000_000` ≡ `buffer: { chars: 4_000_000 }`.
 The cap counts characters of the **decoded text**, not bytes off the socket, so it is not
 meaningful for `decode: 'bytes'` (raw and unbuffered).
 
-Streaming members open on the same auth/retry/throttle spine, with one twist:
-opening a stream **charges the rate limiter once** but **never holds a
-concurrency slot**, so a long-lived connection can't pin a [seam](/docs/concepts/the-seam)'s
-concurrency budget.
+Opening a stream works like any other request: [auth](/docs/guides/auth/oauth2) (including
+a token refresh on `401`), [`retry`](/docs/guides/resilience/retry),
+[`timeout`](/docs/guides/resilience/timeout),
+[`circuit`](/docs/guides/resilience/circuit-breaker) and
+[`throttle`](/docs/guides/resilience/throttle) all apply until the response headers
+arrive. None of them applies to the live body, which only the caller's `signal`
+ends. One difference: opening a stream **charges the rate limiter** but **never
+holds a concurrency slot**, so a long-lived connection can't pin a
+[seam](/docs/concepts/the-seam)'s concurrency budget.
 
 ## Validating streamed values
 
