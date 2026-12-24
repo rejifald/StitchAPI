@@ -135,6 +135,20 @@
                 "default": "./lib/graphql.js"
             }
         },
+        "./http-error": {
+            "browser": {
+                "types": "./lib/http-error.d.mts",
+                "default": "./lib/http-error.mjs"
+            },
+            "import": {
+                "types": "./lib/http-error.d.mts",
+                "default": "./lib/http-error.mjs"
+            },
+            "require": {
+                "types": "./lib/http-error.d.ts",
+                "default": "./lib/http-error.js"
+            }
+        },
         "./sse": {
             "browser": {
                 "types": "./lib/sse.d.mts",

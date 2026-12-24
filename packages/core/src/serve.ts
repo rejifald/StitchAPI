@@ -7,15 +7,27 @@
 // With `Accept: text/event-stream` (or `?stream=1`) the response is the live event
 // stream as SSE; otherwise the final validated result is returned as JSON. Reuses the
 // engine through `stitch.stream()` — no framework, no new dependencies.
+//
+// Every failure, a refused request included, answers `{ error: { status, message } }`, the reply the
+// `@stitchapi/*` hosts send (`stitchapi/http-error`).
+import { openStream } from './abort';
 import { compact } from './compact';
+import {
+    type FailureReply,
+    JSON_HEADERS,
+    genericReply,
+    reasonPhrase,
+    toErrorEvent,
+} from './failure';
 import { type StitchRegistry, selectStitch } from './registry';
+import { SSE_HEADERS, sseFrame } from './sse-emit';
 import { redactEventForTransport } from './trace';
 import type { AtLeastOne, StitchEvent, StitchInput } from './types';
 import { parseBytes } from './util';
+import { toJson } from './wire-json';
 
 import {
     type IncomingMessage,
-    STATUS_CODES,
     type Server,
     type ServerResponse,
     createServer,
@@ -33,8 +45,8 @@ export interface ServeOptions {
     body?: number | string | AtLeastOne<ServeBodyOptions>;
     /**
      * Disclose a failed run's raw detail to the caller. **Default `false`**: the JSON error body
-     * carries the reason phrase for the response status (`{ error: 'Bad Gateway', status }`), and
-     * in SSE mode:
+     * carries the reason phrase for the response status
+     * (`{ error: { status: 502, message: 'Bad Gateway' } }`), and in SSE mode:
      *
      * - an `error` frame's `message` is that same phrase;
      * - a `start` frame omits the upstream `url` and its path `template`;
@@ -95,48 +107,25 @@ class PayloadTooLargeError extends Error {
     }
 }
 
+// Serialises BEFORE the header goes out: a value JSON cannot carry then throws with the status still
+// open, and the caller gets a clean 500 instead of a 200 with no body.
 function sendJson(
     res: ServerResponse,
-    status: number,
-    body: unknown,
-    headers?: Record<string, string>,
+    { status, headers, body }: FailureReply,
 ): void {
-    res.writeHead(status, { 'content-type': 'application/json', ...headers });
-    res.end(JSON.stringify(body));
+    const text = toJson(body);
+    res.writeHead(status, headers);
+    res.end(text);
 }
 
-// The HTTP status a failed run answers with. Unchanged by the disclosure default: a failure that
-// carries an error status passes through and everything else is a 502 (the mapping itself is
-// #707's open decision).
+const sendOk = (res: ServerResponse, body: unknown): void => {
+    sendJson(res, { status: 200, headers: JSON_HEADERS, body });
+};
+
+// The HTTP status a failed run answers with: a failure that carries an error status passes through
+// and everything else is a 502 (the mapping itself is #707's open decision).
 const failureStatus = (status: number | undefined): number =>
     status && status >= 400 ? status : 502;
-
-// What the caller is told about a failure: the raw message only when `disclose` is on, otherwise
-// the standard reason phrase for the status it is answered with — `Bad Gateway`, `Too Many
-// Requests` — so an internal hostname or an upstream's own wording never leaves the process.
-const failureText = (
-    message: string,
-    status: number,
-    disclose: boolean | undefined,
-): string => (disclose ? message : (STATUS_CODES[status] ?? 'Error'));
-
-// A `Retry-After` header for a delegate-backoff failure's `retryAfter` (ms), in whole seconds.
-// Dropped when the value is not finite and clamped to a day otherwise, so the header is always a
-// valid delta-seconds (a 22-digit upstream value would stringify as `1e+21`).
-const MAX_RETRY_AFTER_SECONDS = 86_400;
-const retryAfterHeader = (
-    ms: number | undefined,
-): Record<string, string> | undefined =>
-    ms === undefined || !Number.isFinite(ms)
-        ? undefined
-        : {
-              'retry-after': String(
-                  Math.min(
-                      MAX_RETRY_AFTER_SECONDS,
-                      Math.max(0, Math.ceil(ms / 1000)),
-                  ),
-              ),
-          };
 
 // The wire body of one SSE frame. `serve` is unauthenticated (loopback by default; DESIGN.md §10)
 // and the SSE consumer is remote, so scrub credential-bearing metadata a `start` frame would
@@ -162,11 +151,11 @@ function frameBody(
 ): object {
     const safe = redactEventForTransport(ev);
     if (disclose) return safe;
-    const body = withheld(safe, disclose);
+    const body = withheld(safe);
     return 'name' in body ? { ...body, name } : body;
 }
 
-function withheld(safe: StitchEvent, disclose: boolean | undefined): object {
+function withheld(safe: StitchEvent): object {
     switch (safe.type) {
         case 'start':
             return compact({ ...safe, url: undefined, template: undefined });
@@ -181,11 +170,7 @@ function withheld(safe: StitchEvent, disclose: boolean | undefined): object {
         case 'error':
             return {
                 ...safe,
-                message: failureText(
-                    safe.message,
-                    failureStatus(safe.status),
-                    disclose,
-                ),
+                message: reasonPhrase(failureStatus(safe.status)),
             };
         default:
             return safe;
@@ -233,66 +218,68 @@ function readBody(
     });
 }
 
-function parseInput(raw: string): StitchInput {
-    if (!raw.trim()) return {};
-    return JSON.parse(raw) as StitchInput; // throws → caller responds 400
+// The run's input from the request body: an empty body and `null` are no input. `undefined` for any other
+// JSON that is not an object; text that is not JSON throws.
+function parseInput(raw: string): StitchInput | undefined {
+    const value: unknown = raw.trim() ? JSON.parse(raw) : null;
+    if (value === null) return {};
+    return typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : undefined;
 }
 
 const wantsSse = (req: IncomingMessage, url: URL): boolean =>
     (req.headers.accept ?? '').includes('text/event-stream') ||
     url.searchParams.get('stream') === '1';
 
-// Stream every event as SSE: `event: <type>` + a JSON `data:` line per event.
+// Stream every event as SSE. This is `serve`'s own dialect, not the frames of the `@stitchapi/*` hosts:
+// one frame per engine event, `event:` its type and `data:` the event as JSON, so a remote caller sees
+// what a local `.stream()` consumer sees. It is additive-open (CONTRACT.md P27): new event types and
+// new fields may appear, so a client ignores what it does not know. The run ends with its own `done`
+// event; one that breaks off (an unexpected throw, a value JSON cannot carry) ends with an `error`
+// event of status 500.
 //
-// Tears down on client disconnect. `res.write` on a dead socket returns `false` but never throws,
-// so a `for await` loop alone would spin forever on an infinite stream after the client leaves,
-// keeping the upstream open and accumulating chunks. Two things break that: the handler aborts the
-// run's signal on `req`/`res` 'close' (so the engine cancels the in-flight call and the generator
-// completes), and we iterate manually here — checking `writableEnded`/`destroyed` before each write
-// and calling `iterator.return()` in `finally` to run the generator's cleanup, releasing the
-// upstream. This mirrors the elysia/hono/fastify SSE bridges' `iterator.return()`-on-abort teardown.
+// `res.write` on a dead socket returns `false` but never throws, so the loop would go on for ever once
+// the client has left. `openStream` ends it: releasing it on 'close' aborts the run, a silent one
+// included, and settles the pending read.
 //
 // Frame bodies come from {@link frameBody}, which withholds a failure's raw message and the
-// upstream-naming trace fields unless `disclose` is on; the catch frame for an unexpected throw
-// follows the same rule (`Internal Server Error`).
+// upstream-naming trace fields unless `disclose` is on.
 async function streamSse(
     res: ServerResponse,
     stream: AsyncIterable<StitchEvent>,
     disclose: boolean | undefined,
     name: string,
 ): Promise<void> {
-    res.writeHead(200, {
-        'content-type': 'text/event-stream',
-        'cache-control': 'no-cache',
-        connection: 'keep-alive',
-    });
-    const iterator = stream[Symbol.asyncIterator]();
+    const events = openStream(stream);
+    const onClose = (): void => {
+        void events.release();
+    };
+    res.on('close', onClose);
+    const write = (ev: StitchEvent): void => {
+        const data = toJson(frameBody(ev, disclose, name));
+        res.write(sseFrame({ event: ev.type, data }));
+    };
+    res.writeHead(200, SSE_HEADERS);
     try {
         while (!res.writableEnded && !res.destroyed) {
-            const result = await iterator.next();
-            if (result.done) break;
-            const ev = result.value;
-            res.write(
-                `event: ${ev.type}\ndata: ${JSON.stringify(frameBody(ev, disclose, name))}\n\n`,
-            );
+            const ev = await events.next();
+            if (ev === undefined) break;
+            write(ev);
         }
     } catch (e) {
         if (!res.writableEnded && !res.destroyed)
-            res.write(
-                `event: error\ndata: ${JSON.stringify({ message: failureText((e as Error).message, 500, disclose) })}\n\n`,
-            );
-    } finally {
-        // Release the upstream: runs the generator's `finally` (which aborts the in-flight call and
-        // stops it reconnecting). Safe to call whether we finished, threw, or the client left.
-        await iterator.return?.(undefined);
-        res.end();
+            write({ ...toErrorEvent(e), status: 500 });
     }
+    res.off('close', onClose);
+    res.end();
+    await events.release();
 }
 
-// Consume the stream and return the final result as JSON (or a leveled error). A failure's body is
-// `{ error, status }`: `error` is the reason phrase for the response status unless `disclose` is on,
-// and a delegate-backoff `RateLimitError` (its `error` event carries `retryAfter`, in ms) also
-// answers with a `Retry-After` header, so a caller backs off for as long as the upstream asked.
+// Consume the stream and return the final result as JSON, or the failure as the shared reply: its
+// `message` is the reason phrase for the response status unless `disclose` is on, and a
+// delegate-backoff `RateLimitError` (its `error` event carries `retryAfter`, in ms) also answers with
+// a `Retry-After` header, so a caller backs off for as long as the upstream asked.
 async function runJson(
     res: ServerResponse,
     stream: AsyncIterable<StitchEvent>,
@@ -304,26 +291,38 @@ async function runJson(
         if (ev.type === 'result') value = ev.data;
         else if (ev.type === 'error') failure = ev;
     }
-    if (failure) {
-        const status = failureStatus(failure.status);
+    if (failure)
         sendJson(
             res,
-            status,
-            {
-                error: failureText(failure.message, status, disclose),
-                status: failure.status,
-            },
-            retryAfterHeader(failure.retryAfter),
+            genericReply(
+                failureStatus(failure.status),
+                disclose ? failure.message : undefined,
+                failure.retryAfter,
+            ),
         );
-        return;
+    else sendOk(res, value);
+}
+
+// The path of a request and the stitch name in it, or `undefined` when either cannot be decoded.
+function readTarget(
+    target: string,
+): { url: URL; name: string | undefined } | undefined {
+    try {
+        const url = new URL(target, 'http://localhost');
+        const match = /^\/stitch\/([^/]+)\/?$/.exec(url.pathname);
+        return { url, name: match?.[1] && decodeURIComponent(match[1]) };
+    } catch {
+        return undefined;
     }
-    sendJson(res, 200, value ?? null);
 }
 
 // A framework-free request handler. Exposed so it can be mounted in an existing
 // server or driven directly in tests. `body` caps the request body (413 past it) — the
 // scalar or the `{ max }` envelope; defaults to {@link MAX_REQUEST_BODY_BYTES}. `disclose`
 // sends a failure's raw message instead of the status's reason phrase (default off).
+//
+// The returned handler never rejects: a request it cannot serve, or a failure it did not expect, is an
+// error reply. A mounting server that forgets a `.catch` stays up.
 export function createServeHandler(
     registry: StitchRegistry,
     { body, disclose }: Pick<ServeOptions, 'body' | 'disclose'> = {},
@@ -333,46 +332,57 @@ export function createServeHandler(
     // "unbounded".
     const max = typeof body === 'object' ? body.max : body;
     const limit = parseBytes(max) ?? MAX_REQUEST_BODY_BYTES;
-    return async (req, res) => {
-        const url = new URL(req.url ?? '/', 'http://localhost');
-        const path = url.pathname;
 
-        if (
-            req.method === 'GET' &&
-            (path === '/' || path === '/stitch' || path === '/stitch/')
-        ) {
-            sendJson(res, 200, { stitches: Object.keys(registry).sort() });
+    const answer = async (
+        req: IncomingMessage,
+        res: ServerResponse,
+    ): Promise<void> => {
+        const target = readTarget(req.url ?? '/');
+        if (!target) {
+            sendJson(res, genericReply(400, 'malformed request path'));
             return;
         }
+        const { url, name } = target;
 
-        const match = /^\/stitch\/([^/]+)\/?$/.exec(path);
-        if (!match) {
-            sendJson(res, 404, { error: 'not_found' });
+        if (req.method === 'GET' && /^\/(stitch\/?)?$/.test(url.pathname)) {
+            sendOk(res, { stitches: Object.keys(registry).sort() });
+            return;
+        }
+        if (name === undefined) {
+            sendJson(res, genericReply(404));
             return;
         }
         if (req.method !== 'POST') {
-            sendJson(res, 405, { error: 'method_not_allowed' });
+            sendJson(res, genericReply(405));
             return;
         }
 
-        const name = decodeURIComponent(match[1] ?? '');
         let stitch;
         try {
             stitch = selectStitch(registry, name);
         } catch (e) {
-            sendJson(res, 404, { error: (e as Error).message });
+            sendJson(res, genericReply(404, (e as Error).message));
             return;
         }
 
-        let input: StitchInput;
+        let input: StitchInput | undefined;
         try {
             input = parseInput(await readBody(req, limit));
         } catch (e) {
-            if (e instanceof PayloadTooLargeError) {
-                sendJson(res, 413, { error: e.message });
-                return;
-            }
-            sendJson(res, 400, { error: 'invalid JSON body' });
+            sendJson(
+                res,
+                e instanceof PayloadTooLargeError
+                    ? genericReply(413, e.message)
+                    : genericReply(400, 'invalid JSON body'),
+            );
+            return;
+        }
+
+        if (!input) {
+            sendJson(
+                res,
+                genericReply(400, 'request body must be a JSON object'),
+            );
             return;
         }
 
@@ -398,6 +408,23 @@ export function createServeHandler(
             res.off('close', onClose);
         }
     };
+
+    return async (req, res) => {
+        try {
+            await answer(req, res);
+        } catch (e) {
+            // Only a reply that has not started can still say 500.
+            if (res.headersSent) res.end();
+            else
+                sendJson(
+                    res,
+                    genericReply(
+                        500,
+                        disclose ? toErrorEvent(e).message : undefined,
+                    ),
+                );
+        }
+    };
 }
 
 // Start a local server exposing the registry. `port: 0` (or the default 8787 taken)
@@ -412,19 +439,7 @@ export function serve(
         compact({ body: opts.body, disclose: opts.disclose }),
     );
     const server = createServer((req, res) => {
-        handle(req, res).catch((e: unknown) => {
-            if (!res.headersSent)
-                res.writeHead(500, { 'content-type': 'application/json' });
-            res.end(
-                JSON.stringify({
-                    error: failureText(
-                        (e as Error).message,
-                        500,
-                        opts.disclose,
-                    ),
-                }),
-            );
-        });
+        void handle(req, res);
     });
 
     return new Promise((resolve) => {

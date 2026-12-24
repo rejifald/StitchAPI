@@ -263,9 +263,11 @@ async function main(): Promise<void> {
             },
             body: 'payload=%7B%22type%22%3A%22url_verification%22%7D',
         });
-        const formBody = (await form.json()) as { error?: string };
+        const formBody = (await form.json()) as {
+            error?: { message: string };
+        };
         check('(f) form-encoded delivery → status', form.status, 400);
-        check('(f) → error', formBody.error, 'invalid JSON body');
+        check('(f) → error', formBody.error?.message, 'invalid JSON body');
         note(
             '(f) → the body contract is JSON-only',
             'a form-encoded or protobuf provider cannot be received at all, signature or not',

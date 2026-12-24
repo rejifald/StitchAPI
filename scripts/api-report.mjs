@@ -7,7 +7,7 @@
 //   pnpm api:check    build what is stale, then fail on a missing, orphaned or stale report, and on
 //                     an undeclared break against the merge-base with the default branch
 //
-// WHAT A REPORT IS. For every key of every publishable package's `exports` map (core's 18 entry
+// WHAT A REPORT IS. For every key of every publishable package's `exports` map (core's 19 entry
 // points and every `@stitchapi/*` package that is not `private`), the script loads the built
 // `.d.mts` the `import` condition points at into a TypeScript program and writes
 // `packages/<dir>/api/<entry>.api.md`:

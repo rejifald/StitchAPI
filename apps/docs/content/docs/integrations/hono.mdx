@@ -58,10 +58,10 @@ never name another identity. **Borrow, don't own:** the middleware never calls
 ## Streaming — `streamStitchSse`
 
 Stream a streaming/SSE stitch's `.stream()` to the client as Server-Sent Events,
-via Hono's `streamSSE`. Each `delta` becomes a `data:` message; a terminal `error`
-(or a throw) becomes a final `event: error` message carrying a generic `error`
-token by default (opt in to a client-facing message with `error`); control
-events are consumed but not forwarded; and a client disconnect aborts the upstream
+via Hono's `streamSSE`. Each `delta` becomes a `data:` message; a run that
+succeeds ends with an `event: done` message, and a terminal `error` (or a throw)
+ends it with an `event: stitch-error` message; other events are consumed but not
+forwarded; and a client disconnect aborts the upstream
 stitch stream.
 
 ```ts twoslash
@@ -87,12 +87,34 @@ app.get('/chat', (c) => {
 });
 ```
 
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass
+`error` to opt in when the upstream messages are known safe (`error: (e) => e.message`).
+
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
+
 ## Errors — `stitchError`
 
 A failed stitch rejects with a `StitchError` carrying the upstream `status`.
 Register `stitchError.handler()` as your app's `onError` so handlers need no per-route
-try/catch — it maps a `StitchError` to a Hono `HTTPException` (`502` by default,
-so an upstream's status is never leaked) and rethrows everything else:
+try/catch — it answers a `StitchError` with `502` by default, so an upstream's
+status is never leaked, and an `HTTPException` with its own response. Any other
+error is logged with `console.error` and answered with a generic `500`. The body is
+`{ error: { status: 502, message: 'Bad Gateway' } }`. A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts
+the raw message in the same body, and `body` replaces the body.
 
 ```ts twoslash
 import { stitchError } from '@stitchapi/hono';

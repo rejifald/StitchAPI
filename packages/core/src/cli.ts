@@ -34,6 +34,7 @@ import { serve } from './serve';
 import { redactEventForTransport } from './trace';
 import type { Stitch, StitchEvent, StitchInput } from './types';
 import { parseDuration } from './util';
+import { bigintAsString } from './wire-json';
 
 import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -170,7 +171,7 @@ async function streamToJsonl(
 ): Promise<number> {
     let exit = 0;
     for await (const ev of stitch.stream(input) as AsyncIterable<StitchEvent>) {
-        writeLine(JSON.stringify(redactEventForTransport(ev)));
+        writeLine(JSON.stringify(redactEventForTransport(ev), bigintAsString));
         if (ev.type === 'error') exit = 1;
     }
     return exit;

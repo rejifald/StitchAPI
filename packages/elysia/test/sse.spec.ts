@@ -136,13 +136,13 @@ describe('streamStitchSse — control events', () => {
         );
 
         const body = await res.text();
-        expect(dataLines(body)).toEqual(['data: only-this']);
+        expect(dataLines(body)).toEqual(['data: only-this', 'data: {}']);
         expect(body).not.toContain('SHOULD-NOT-APPEAR');
     });
 });
 
 describe('streamStitchSse — error paths', () => {
-    test('an error event writes an event: error frame, invokes error.observe, and stops forwarding', async () => {
+    test('an error event writes a stitch-error frame, invokes error.observe, and stops forwarding', async () => {
         let captured: unknown;
         const res = streamStitchSse(
             gen([
@@ -167,16 +167,16 @@ describe('streamStitchSse — error paths', () => {
 
         const body = await res.text();
         expect(body).toContain('data: a');
-        expect(body).toContain('event: error');
+        expect(body).toContain('event: stitch-error');
         // the raw upstream message is withheld from the client by default (leak-regression below)
         expect(body).not.toContain('upstream failed');
-        expect(body).toContain('data: error');
+        expect(body).toContain('data: {"status":502,"message":"Bad Gateway"}');
         expect(body).not.toContain('never');
         // error.observe still sees the real failure server-side
         expect((captured as Error).message).toBe('upstream failed');
     });
 
-    test('a throw mid-stream is caught: error.observe fires and a final event: error frame is written', async () => {
+    test('a throw mid-stream is caught: error.observe fires and a final stitch-error frame is written', async () => {
         let captured: unknown;
         async function* boom(): AsyncGenerator<StitchEvent, void> {
             yield { type: 'delta', chunk: 'a', at: 0 };
@@ -193,10 +193,12 @@ describe('streamStitchSse — error paths', () => {
 
         const body = await res.text();
         expect(body).toContain('data: a');
-        expect(body).toContain('event: error');
+        expect(body).toContain('event: stitch-error');
         // the raw throw message is withheld from the client by default
         expect(body).not.toContain('stream blew up');
-        expect(body).toContain('data: error');
+        expect(body).toContain(
+            'data: {"status":500,"message":"Internal Server Error"}',
+        );
         // error.observe still sees the real failure server-side
         expect((captured as Error).message).toBe('stream blew up');
     });
@@ -221,8 +223,8 @@ describe('streamStitchSse — the error frame does not leak the raw message', ()
             ]),
         );
         const body = await res.text();
-        expect(body).toContain('event: error');
-        expect(body).toContain('data: error');
+        expect(body).toContain('event: stitch-error');
+        expect(body).toContain('data: {"status":502,"message":"Bad Gateway"}');
         expect(body).not.toContain('payments.internal.corp');
         expect(body).not.toContain('ENOTFOUND');
     });
@@ -241,7 +243,7 @@ describe('streamStitchSse — the error frame does not leak the raw message', ()
             { error: (e) => e.message },
         );
         const body = await res.text();
-        expect(body).toContain('event: error');
+        expect(body).toContain('event: stitch-error');
         expect(body).toContain('data: upstream blew up');
     });
 
@@ -254,7 +256,7 @@ describe('streamStitchSse — the error frame does not leak the raw message', ()
             error: (e) => JSON.stringify({ error: e.message }),
         });
         const body = await res.text();
-        expect(body).toContain('event: error');
+        expect(body).toContain('event: stitch-error');
         expect(body).toContain('data: {"error":"stream blew up"}');
     });
 });

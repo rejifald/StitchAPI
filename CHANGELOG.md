@@ -13,6 +13,15 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`stitchapi/http-error`: the reply an HTTP server gives for a failed stitch.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
+  `failureReply(err, options)` returns `{ status, headers, body }`, or `undefined` for an error that
+  is not a stitch failure. `genericReply(status)` builds the same shape for a server's own refusals,
+  and `isStitchFailure(err)` is the check on its own. `serve` and the six host adapters all use it.
+  The hosts gain its `disclose` option, which puts the raw message in the body.
+- **`stitchapi/sse-emit` gains `ssePump` and `SSE_HEADERS`, and `streamStitchSse` gains `done` and
+  `retry`.** ([#868](https://github.com/rejifald/StitchAPI/issues/868)) `done: false` leaves out the
+  final `done` frame. `retry` (`3000` or `'3s'`) sets how long a browser waits before it reconnects.
+  `delta.data` and `error.data` may return any value: a string is sent as it is, anything else as JSON.
 - **`pnpm check:release` fails a peer floor raised since the last release tag**, unless a `type!:`
   commit names the peer. Dependabot's npm entry now uses `versioning-strategy:
 increase-if-necessary`, so it leaves a range that already admits the new release alone.
@@ -28,6 +37,39 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
+  `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
+  It was `{ error: 'Bad Gateway' }` on the hosts, `{ error, status }` on `serve` and Nest's own shape
+  on `@stitchapi/nest`. Read `body.error.message` where you read `body.error`, or pass `body` to keep
+  the old shape: `body: () => ({ error: 'Bad Gateway' })`. Also:
+    - `message` is the reason phrase of the status sent, for every standard 4xx and 5xx. A mapped 404
+      used to say `Error`.
+    - A failure that carries `retryAfter` sends `Retry-After` on every host, not only on `serve`. An
+      exception you throw yourself from Nest's `stitchError.map` cannot carry it; the filter can.
+    - The hosts' `status` option answers `502` for anything but an integer from 400 to 599, so
+      `(e) => e.status ?? 502` no longer sends a failed stitch as a `200`.
+    - `serve` answers `400` to a JSON body that is not an object (an array, a string, a number, a
+      boolean). An empty body and `null` still run the stitch with no input.
+    - `serve`'s own refusals use the same body, and an unmatched path says `Not Found`, not `not_found`.
+    - `@stitchapi/hono`'s `stitchError.handler()` answers an error that is not a stitch failure with a
+      generic `500` and logs it with `console.error`. It used to rethrow. To handle such errors
+      yourself, check `stitchError.is(err)` first in your own `onError`.
+    - The `HttpException` from `@stitchapi/nest` has the message `Http Exception`; the original error
+      is still its `cause`.
+- **BREAKING CHANGE (pre-GA): `streamStitchSse` writes the same frames on every host, and says how a run
+  ended.** ([#868](https://github.com/rejifald/StitchAPI/issues/868))
+    - A run that succeeds ends with `event: done`, `data: {}`. A bare close made `EventSource`
+      reconnect and run the stitch again: call `close()` on `done`, or pass `done: false`.
+    - A run that fails ends with `event: stitch-error` and `data: {"status":502,"message":"Bad Gateway"}`.
+      It was `event: error`, `data: error`, and `EventSource` uses `error` for a lost connection too.
+      Listen for `stitch-error`, or pass `error: { event: 'error' }`.
+    - `@stitchapi/nest`'s observable completes after that message; it used to error. Read the raw
+      failure with `error.observe`.
+    - A line break in `event` or `id` ends the stream with an error, on every host.
+    - Every host sends `Cache-Control: no-cache, no-transform`, except Nest, which writes its own.
+    - `stitchapi/sse-emit` no longer exports `deltaFrame`, `deltaEvent`, `toErrorEvent`, `toIterable`,
+      `defaultData` or `DEFAULT_ERROR_DATA`, and `sseFrame` takes one `{ event, id, data, retry }`
+      object. A server of your own reads frames from `ssePump(source, options)`.
 - **`@stitchapi/fingerprint-effect` requires `effect` 4.** Its peer range is now ^4.0.0 and the walker reads Effect 4's AST; Effect 3 schemas are no longer fingerprinted. Migrate by upgrading to effect 4 and wrapping schemas with `Schema.toStandardSchemaV1`. Existing tokens are unchanged.
 - **The bindings' barrels are trimmed to the types their own signatures name, and no barrel
   uses `export *` any more — a pre-GA break.** ([#881](https://github.com/rejifald/StitchAPI/issues/881))
@@ -123,6 +165,29 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **`stitch export --openapi` keeps the query and fragment out of `servers[].url`.** An endpoint with
   no `/` after the host (`https://h.test?a=1`, `https://h.test{?q}`) put them in the server; now the
   server ends at the host and the template's variables are declared as parameters.
+- **A client that leaves stops the stitch, even while the upstream is silent.** ([#868](https://github.com/rejifald/StitchAPI/issues/868))
+  `streamStitchSse` and `serve` used to notice only at the next event, and `@stitchapi/next` not at
+  all without `signal`. A client that left before `streamStitchSse` was called never starts the stitch,
+  where the host can tell. `@stitchapi/next` now also reads the upstream no faster than the client does.
+- **A run that fails, or whose client leaves, sends its closing `done` to the trace.** The SSE hosts
+  and `serve` stopped reading such a run too early, so `otlp.sink` exported no span for it.
+- **`@stitchapi/fastify`'s `streamStitchSse` keeps headers already set on the reply**, such as CORS
+  headers from a plugin. ([#886](https://github.com/rejifald/StitchAPI/issues/886))
+- **`@stitchapi/express`'s `streamStitchSse` works with `req` on a `POST` whose body was already
+  read.** The request's `close` event ended the stream before its first frame.
+- **`stitch run` prints a `BigInt` in an event as its decimal string**, where it used to stop with an
+  error, and a `verdict.flag` that is `0n` fails the call with its own message.
+- **A `delta.data` shaper may return an object.** It used to throw; the object is now sent as JSON.
+  A lone carriage return in the data starts a new `data:` line, as the SSE format requires.
+- **`serve` turns a result into JSON before it sends a header.** A value that cannot be serialised
+  answers `500` instead of an empty `200`, and a `BigInt` is written as its decimal string, in JSON
+  and SSE alike. A name or path it cannot decode answers `400`.
+- **`cache.keyOf(input)` returns the key a run stores under when the stitch has an `input`
+  schema.** It keyed the input as passed, while a run and `invalidate(input)` key the parsed value,
+  so a schema that strips, coerces or transforms made it name an entry that did not exist. Input the
+  schema rejects now gives `undefined`. A custom `cache.keyOf` function receives the parsed input
+  here too.
+
 - **`__config.kind` is typed as always present.** ([#854](https://github.com/rejifald/StitchAPI/issues/854))
   `RedactedStitchConfig.kind` was optional and documented "absent for the default `http`", but a
   stitch's `__config` always carries its surface id: `'http'` for a plain stitch. The type is now
