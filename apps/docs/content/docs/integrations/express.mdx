@@ -64,10 +64,9 @@ crashing.
 ## Streaming — `streamStitchSse`
 
 Stream a streaming/SSE stitch's `.stream()` to the client as Server-Sent Events.
-Each `delta` becomes a `data:` frame; a terminal `error` (or a throw) becomes a
-final `event: error` frame carrying a generic `error` token by default (opt in
-to a client-facing message with `error`); control events are consumed but
-not forwarded; and a client disconnect aborts the upstream stitch stream.
+Each `delta` becomes a `data:` frame; a run that succeeds ends with an `event: done`
+frame, and a terminal `error` (or a throw) ends it with an `event: stitch-error`
+frame; other events are consumed but not forwarded; and a client disconnect aborts the upstream stitch stream.
 
 ```ts
 import { stitch, streamStitchSse } from '@stitchapi/express';
@@ -96,6 +95,25 @@ app.get('/chat', async (req, res) => {
 });
 ```
 
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass
+`error` to opt in when the upstream messages are known safe (`error: (e) => e.message`).
+
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
+
 <Callout type="warn">
     **Anti-pattern:** don't also `res.json()` / `res.send()` from a handler that
     calls `streamStitchSse` — the helper owns the response (it writes the
@@ -110,7 +128,9 @@ A failed stitch throws a `StitchError` carrying the upstream `status`. Register
 `stitchError.handler()` **after your routes** (an Express error middleware is
 matched by its 4-arg arity) so handlers need no per-route try/catch — it maps a
 `StitchError` to a JSON response (`502` by default, so an upstream's status is
-never leaked) and `next(err)`s everything else:
+never leaked) and `next(err)`s everything else. The body is
+`{ error: { status: 502, message: 'Bad Gateway' } }`. A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts
+the raw message in the same body, and `body` replaces the body.
 
 ```ts
 import { stitchError } from '@stitchapi/express';

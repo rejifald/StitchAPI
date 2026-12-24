@@ -49,7 +49,10 @@ export async function GET(
 ```
 
 `stitchError.map` returns a `Response` for a `StitchError` and `undefined` for
-anything else — map the stitch failure, rethrow the rest, no `instanceof` dance.
+anything else — map the stitch failure, rethrow the rest, no `instanceof` dance. The body
+is `{ error: { status: 502, message: 'Bad Gateway' } }`. A rate limit that carries the upstream's wait also sends `Retry-After`. `disclose: true` puts
+the raw message in the same body, and `body` replaces the body.
+
 It maps to `502` by default — the safe choice that never leaks the
 upstream's `401`/`404` semantics. Pass `{ status: (e) => e.status ?? 502 }` to
 propagate the upstream status instead. `stitchError.is(err)` is the guard on its own.
@@ -64,9 +67,8 @@ one concept. There is no `.handler` here: a route handler is its own
 ## Streaming with SSE
 
 `streamStitchSse` streams a stitch's events as `text/event-stream`. Each `delta`
-becomes one frame; an `error` event ends the stream with a named `event: error`
-frame whose `data` is a generic `error` token by default (opt in to a client-facing
-message with `error`); the terminal `result` closes it:
+becomes one frame; a run that succeeds ends with an `event: done` frame, and an
+`error` event (or a throw) ends it with an `event: stitch-error` frame:
 
 ```ts
 // app/api/chat/route.ts
@@ -83,8 +85,27 @@ export async function POST(request: Request) {
 }
 ```
 
-Pass `request.signal` so a client disconnect aborts the upstream iterator rather than
+Pass `request.signal` so a client disconnect aborts the upstream call rather than
 leaving it running.
+
+By default the `stitch-error` frame's data is `{"status":502,"message":"Bad Gateway"}`: the
+same generic values the error reply gives, **not** the raw error message. That message can
+disclose internal network topology (a transport failure reads like `getaddrinfo ENOTFOUND
+payments.internal.corp`) or the upstream's status (`HTTP 401`) to the client. Pass
+`error` to opt in when the upstream messages are known safe (`error: (e) => e.message`).
+
+A browser `EventSource` reconnects when a stream ends, which runs the stitch again. Close
+it on either final frame:
+
+```js
+const events = new EventSource('/chat');
+events.onmessage = (e) => append(e.data);
+events.addEventListener('done', () => events.close());
+events.addEventListener('stitch-error', () => events.close());
+```
+
+`done: false` leaves the `done` frame out, and `retry` (`3000` or `'3s'`) sets how long the
+browser waits before it reconnects.
 
 <Callout type="info">
     On the client, pair a streaming route with

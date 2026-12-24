@@ -2,7 +2,7 @@
 
 > **Status:** Living normative document. Adopted 2026-06-29.
 > **Scope:** every consumer-facing contract in the published surface — `stitchapi`
-> core + its subpaths (`/serve`, `/mcp`, `/registry`, `/testing`, `/fingerprint`)
+> core + its subpaths (`/serve`, `/mcp`, `/registry`, `/testing`, `/fingerprint`, `/http-error`)
 > and every `@stitchapi/*` package.
 > **Relationship to ADRs:** this governs **field- and shape-level** conventions
 > (naming, typing, shorthand, envelopes). It **complements** and does not supersede
@@ -288,7 +288,8 @@ derive it from core's one `SseEmitOptions` (five `extends` it, nest aliases it),
 than each declaring a shape that merely happens to match. Nest was the exception until it
 was folded in; its two extras (a frame `index` on `delta.data`, a function form of
 `delta.event`) were lifted INTO the shared envelope so every host gained them;
-`StitchEventSource` is core-owned and re-exported verbatim.
+`StitchEventSource` is core-owned and re-exported verbatim, and so are `StitchErrorOptions`
+and `StitchErrorLike` (`stitchapi/http-error`).
 
 ### P10 · Error-class taxonomy parity
 
@@ -489,7 +490,10 @@ host (`express` / `fastify` / `hono` / `next` / `elysia`) — symmetric envelope
 `{ data, event, … }` config that also accepts a **bare shaper function as shorthand for
 `{ data }`** (`delta: (c) => c.text`, `error: (e) => e.message`). `delta` carries
 `{ data, event, id }`; `error` carries `{ data, event, observe }` (`observe` sees the
-real server-side failure while the client still gets the generic `data: error` token).
+real server-side failure while the client still gets the generic frame). A run ends with
+`event: done` (opt out with `done: false`) or `event: stitch-error`, whose data is the
+`{ status, message }` the failure reply gives; `retry` sets the reconnect delay (#868). The
+name is not `error`, because an `EventSource` fires its own `error` on a lost connection.
 Do **not** reintroduce the flat `data` / `event` / `id` / `errorData` / `onError`
 spellings (nor the interim `payload` name).
 
@@ -2135,8 +2139,7 @@ DownloadIdleTimeoutError` and `.idle` read directly off the settled item. `toSti
   surface whose `execute` replaces it.
 - **P16 (SSE consume loop must survive a throw)** express's `streamStitchSse` gained the peers'
   `catch` arm before the `finally`: `error.observe?.(err)` fires, a named `event: error` frame is
-  written while the connection is live (generic token by default, `error.data(toErrorEvent(err))`
-  on opt-in), and the response is **ended** instead of the promise rejecting out of the Express
+  written while the connection is live (generic token by default, `error.data` on opt-in; both later settled by #868, see P16), and the response is **ended** instead of the promise rejecting out of the Express
   handler.
 - **P9 / P16 (one capability, one name; the divergent side is qualified)** three moves that read
   as one rule. `@stitchapi/next` renames `SseResponseOptions` → **`StreamStitchSseOptions`**, the
@@ -2359,7 +2362,7 @@ first two classes could accumulate unseen. All are fixed; the gate still reports
 
 - **R5 read one file per package.** It scanned `src/index.ts` only, which is the whole
   published surface for 33 of the 34 published packages — and a fraction of core's, which
-  publishes **17** entry points — the root barrel plus sixteen subpaths (`stitchapi/serve`, `/mcp`, `/registry`, `/testing`,
+  then published **17** entry points — the root barrel plus sixteen subpaths (`stitchapi/serve`, `/mcp`, `/registry`, `/testing`,
   `/fingerprint`, `/cache`, `/auth`, `/graphql`, `/sse`, `/sse-emit`, `/stream`, `/download`,
   `/postmessage`, `/llm`, `/pipe`, `/xhr`). The entire serve/mcp/auth/llm/pipe vocabulary was
   outside the uniqueness map. It now resolves every entry point from the package's `exports`
@@ -2525,7 +2528,7 @@ and the second rule keeps its table honest.
   other envelope-consuming surface in the repo takes its bag as a _direct annotation_, which
   keeps ordinary excess-property checking at every depth. Verified by probe with a valid
   sibling present (so each rejection is attributable to EPC, not to weak-type detection) on
-  `seam`, `serve`, `createTrace`, `mockAdapter`, `oauth2`, `serveStdio`, `deltaFrame`, and —
+  `seam`, `serve`, `createTrace`, `mockAdapter`, `oauth2`, `serveStdio`, `ssePump`, and —
   outside core — `@stitchapi/shell`'s nested `buffer` envelope. All reject.
 - **Measured cost**, on `packages/core`'s 625-call-site typecheck project: +7% types
   (73.5k→78.6k), +12% instantiations (241k→270k), and **no measurable check-time change**

@@ -229,6 +229,25 @@ describe('runStitch (arg → input → JSONL)', () => {
         expect(result.data).toEqual([{ id: 1, name: 'Cog' }]);
     });
 
+    test('prints a BigInt in a result as its decimal string', async () => {
+        const big = stitch({
+            url: 'https://api.example.test/big',
+            adapter: () =>
+                Promise.resolve({
+                    status: 200,
+                    headers: {},
+                    body: { id: 9007199254740993n },
+                }),
+        });
+        const lines: string[] = [];
+        expect(await runStitch({ big }, 'big', [], (l) => lines.push(l))).toBe(
+            0,
+        );
+        expect(parseLines(lines).find((e) => e.type === 'result').data).toEqual(
+            { id: '9007199254740993' },
+        );
+    });
+
     test('routes a bare path-param flag into the URL', async () => {
         server.route('GET', '/widgets/7', { body: { id: 7 } });
         const getWidget = stitch({

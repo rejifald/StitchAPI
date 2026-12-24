@@ -1,6 +1,7 @@
 // The authoring surface: stitch() + the extends composition facade +
 // `.with()` partial application, all resolving to one canonical config. For a shared surface —
 // shared runtime + a trusted principal boundary — reach for `seam` (see seam.ts).
+import { RUN_INPUT } from './abort';
 import { compact } from './compact';
 import type {
     Assert,
@@ -1181,8 +1182,15 @@ export function makeStitch<T = unknown>(
         run: RunContext,
         flags?: RunFlags,
     ) => tee<T>(execute(rt, input, run, flags) as never, rt.trace, name, run);
-    const streamFn = (input?: StitchInput) =>
-        streamWith(input ?? {}, newRunContext());
+    const streamFn = (input?: StitchInput) => {
+        // A copy, so a driver that sets a signal on it (see RUN_INPUT) never writes to the caller's.
+        const call = { ...input };
+        return Object.defineProperty(
+            streamWith(call, newRunContext()),
+            RUN_INPUT,
+            { value: call },
+        );
+    };
     // `.inspect()` (ADR 0016 / ADR 0018): one fresh root run with the raw body retained and the
     // cache bypassed by default (`true` / `{ cache: true }` opts caching back in). Consumed by the
     // never-throwing `consumeInspect`, which also applies opt-in redaction (ADR 0018).
@@ -1249,28 +1257,14 @@ export function makeStitch<T = unknown>(
         } as StitchResult<T>;
     };
 
-    const stitchFn = result as unknown as Stitch<T> & {
-        __raw: (input?: StitchInput) => Promise<unknown>;
-        __rawTraced: (
-            input: StitchInput | undefined,
-            parent: RunContext,
-        ) => Promise<unknown>;
-        __runWith: (
-            input: StitchInput | undefined,
-            run: RunContext,
-        ) => Promise<unknown>;
-    };
-    stitchFn.stream = streamFn;
-    stitchFn.safe = (input?: StitchInput) => consumeSafe<T>(streamFn(input));
-    stitchFn.unwrap = (input?: StitchInput) => consume<T>(streamFn(input));
-    stitchFn.inspect = (input?: StitchInput, opts?: boolean | InspectOptions) =>
-        inspectFn(input ?? {}, opts);
-    stitchFn.report = (input?: StitchInput, opts?: boolean | InspectOptions) =>
-        reportFn(input ?? {}, opts);
-    stitchFn.with = (partial: StitchInput) => {
-        // bind partial input; the bound stitch reuses the same runtime (cookies/throttle persist)
-        const bound = ((input?: StitchInput) =>
-            result(mergeInput(partial, input))) as unknown as Stitch<T> & {
+    // The full callable surface over one way of resolving a call's input: the root passes the input
+    // through, and `.with(partial)` builds the same surface again over the merged partial, so a
+    // bound stitch reuses this runtime (cookies/throttle persist) and cannot lack a member.
+    const callable = (
+        resolve: (input?: StitchInput) => StitchInput,
+    ): Stitch<T> => {
+        const fn = ((input?: StitchInput) =>
+            result(resolve(input))) as unknown as Stitch<T> & {
             __raw: (input?: StitchInput) => Promise<unknown>;
             __rawTraced: (
                 input: StitchInput | undefined,
@@ -1281,46 +1275,39 @@ export function makeStitch<T = unknown>(
                 run: RunContext,
             ) => Promise<unknown>;
         };
-        bound.stream = (input?: StitchInput) =>
-            streamFn(mergeInput(partial, input));
-        bound.safe = (input?: StitchInput) =>
-            consumeSafe<T>(streamFn(mergeInput(partial, input)));
-        bound.unwrap = (input?: StitchInput) =>
-            consume<T>(streamFn(mergeInput(partial, input)));
-        bound.inspect = (
-            input?: StitchInput,
-            opts?: boolean | InspectOptions,
-        ) => inspectFn(mergeInput(partial, input), opts);
-        bound.report = (input?: StitchInput, opts?: boolean | InspectOptions) =>
-            reportFn(mergeInput(partial, input), opts);
-        bound.with = (more: StitchInput) =>
-            stitchFn.with(mergeInput(partial, more));
-        bound.__raw = (input?: StitchInput) =>
-            executeRaw(rt, mergeInput(partial, input));
-        bound.__rawTraced = (input, parent) =>
+        fn.stream = (input?: StitchInput) => streamFn(resolve(input));
+        fn.safe = (input?: StitchInput) =>
+            consumeSafe<T>(streamFn(resolve(input)));
+        fn.unwrap = (input?: StitchInput) =>
+            consume<T>(streamFn(resolve(input)));
+        fn.inspect = (input?: StitchInput, opts?: boolean | InspectOptions) =>
+            inspectFn(resolve(input), opts);
+        fn.report = (input?: StitchInput, opts?: boolean | InspectOptions) =>
+            reportFn(resolve(input), opts);
+        fn.with = (more: StitchInput) => {
+            const partial = resolve(more);
+            return callable((input) => mergeInput(partial, input));
+        };
+        fn.__raw = (input?: StitchInput) => executeRaw(rt, resolve(input));
+        // Traced login child-run (ADR 0007): cookieSession reaches this to run its login under the
+        // caller's run. `newRunContext(parent)` inherits the parent's traceId + sets parentSpanId.
+        fn.__rawTraced = (input, parent) =>
             executeRawTraced(
                 rt,
-                mergeInput(partial, input),
+                resolve(input),
                 rt.trace,
                 newRunContext(parent),
             );
-        bound.__runWith = (input, run) =>
-            consume<T>(streamWith(mergeInput(partial, input), run));
-        attachMeta(bound, cfg);
-        attachCacheSurface(bound, rt, (input) => mergeInput(partial, input));
-        return bound;
+        // Run this stitch under a supplied run identity (ADR 0007) and resolve to its value —
+        // `linked` mints a chain of run contexts and threads each step's here, so a step is a child
+        // of the prior.
+        fn.__runWith = (input, run) =>
+            consume<T>(streamWith(resolve(input), run));
+        attachMeta(fn, cfg);
+        attachCacheSurface(fn, rt, resolve);
+        return fn;
     };
-    stitchFn.__raw = (input?: StitchInput) => executeRaw(rt, input ?? {});
-    // Traced login child-run (ADR 0007): cookieSession reaches this to run its login under the
-    // caller's run. `newRunContext(parent)` inherits the parent's traceId + sets parentSpanId.
-    stitchFn.__rawTraced = (input, parent) =>
-        executeRawTraced(rt, input ?? {}, rt.trace, newRunContext(parent));
-    // Run this stitch under a supplied run identity (ADR 0007) and resolve to its value — `linked`
-    // mints a chain of run contexts and threads each step's here, so a step is a child of the prior.
-    stitchFn.__runWith = (input, run) =>
-        consume<T>(streamWith(input ?? {}, run));
-    attachMeta(stitchFn, cfg);
-    attachCacheSurface(stitchFn, rt, (input) => input ?? {});
+    const stitchFn = callable((input) => input ?? {});
     // A seam records the stitches it created (registry/lifecycle); standalone stitches don't register.
     shared?.register?.(stitchFn);
     return stitchFn;
