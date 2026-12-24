@@ -7,7 +7,7 @@
 # NOTE: a package's FIRST version cannot be published over OIDC — npm needs the package to
 # exist before a publisher can be attached. Bootstrap a brand-new package once with a local
 # interactive publish (see docs/RELEASING.md), then it rides this workflow for every release.
-# See ~/Development/handbook conventions/global/ci-canonical.md §13.
+# Once the publisher is attached, every release publishes through this workflow.
 name: Publish
 
 on:

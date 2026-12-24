@@ -32,6 +32,7 @@
         "paths": {
             "stitchapi/testing": ["../core/src/testing.ts"],
             "stitchapi/sse": ["../core/src/sse.ts"],
+            "stitchapi/http-error": ["../core/src/http-error.ts"],
             "stitchapi/sse-emit": ["../core/src/sse-emit.ts"],
             "stitchapi": ["../core/src/index.ts"]
         }

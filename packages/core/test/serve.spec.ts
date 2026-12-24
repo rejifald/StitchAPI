@@ -181,7 +181,10 @@ test('an unknown stitch is a 404 with a listing message', async () => {
     });
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toMatchObject({
-        error: expect.stringContaining('unknown stitch "nope"'),
+        error: {
+            status: 404,
+            message: expect.stringContaining('unknown stitch "nope"'),
+        },
     });
 });
 
@@ -195,7 +198,9 @@ test.each(['constructor', 'toString', '__proto__'])(
         });
         expect(res.status).toBe(404);
         await expect(res.json()).resolves.toMatchObject({
-            error: `unknown stitch "${name}". Available: getWidget, ping`,
+            error: {
+                message: `unknown stitch "${name}". Available: getWidget, ping`,
+            },
         });
     },
 );
@@ -223,8 +228,8 @@ test('an upstream failure surfaces as a non-2xx JSON error', async () => {
     await expect(res.json()).resolves.toHaveProperty('error');
 });
 
-// #867: an unexpected throw in JSON mode escapes the handler to `serve`'s own last-resort 500,
-// which echoed `e.message` — the same disclosure the failure body withholds. It follows `disclose`.
+// #867: an unexpected throw in JSON mode reaches the handler's last-resort 500, which once
+// echoed `e.message` — the same disclosure the failure body withholds. It follows `disclose`.
 describe('serve withholds the message of an unexpected throw unless `disclose` is on', () => {
     const LEAK = 'getaddrinfo ENOTFOUND payments.internal.corp';
     const throws = stubStitch('ignored', {
@@ -251,14 +256,16 @@ describe('serve withholds the message of an unexpected throw unless `disclose` i
         const res = await run();
         expect(res.status).toBe(500);
         await expect(res.json()).resolves.toEqual({
-            error: 'Internal Server Error',
+            error: { status: 500, message: 'Internal Server Error' },
         });
     });
 
     test('`disclose: true` sends the raw message', async () => {
         const res = await run(true);
         expect(res.status).toBe(500);
-        await expect(res.json()).resolves.toEqual({ error: LEAK });
+        await expect(res.json()).resolves.toEqual({
+            error: { status: 500, message: LEAK },
+        });
     });
 });
 
@@ -435,8 +442,7 @@ describe('serve SSE withholds the trace fields that name the upstream unless `di
             });
             expect(res.status).toBe(503);
             await expect(res.json()).resolves.toEqual({
-                error: 'Service Unavailable',
-                status: 503,
+                error: { status: 503, message: 'Service Unavailable' },
             });
         } finally {
             await h.close();
@@ -610,7 +616,7 @@ describe('serve caps the request body (413), so an unauthenticated server cannot
         });
         expect(res.status).toBe(413);
         await expect(res.json()).resolves.toMatchObject({
-            error: expect.stringContaining('exceeds'),
+            error: { message: expect.stringContaining('exceeds') },
         });
     });
 
@@ -648,7 +654,7 @@ describe('the body cap also accepts a size token (`size.parse`)', () => {
         });
         expect(res.status).toBe(413);
         await expect(res.json()).resolves.toMatchObject({
-            error: expect.stringContaining('1024'), // the parsed cap, in bytes
+            error: { message: expect.stringContaining('1024') }, // the parsed cap, in bytes
         });
     });
 
