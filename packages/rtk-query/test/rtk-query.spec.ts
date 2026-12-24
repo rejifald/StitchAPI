@@ -8,10 +8,11 @@ import type {
     StreamableStitchLike,
 } from '../src';
 
+import { configureStore } from '@reduxjs/toolkit';
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query';
 import { StitchError } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 // --- fakes -----------------------------------------------------------------
 
@@ -181,6 +182,110 @@ describe('stitchQueryFn', () => {
     });
 });
 
+describe("stitchQueryFn follows RTK Query's signal (#879)", () => {
+    /** A stitch that rejects when its signal aborts, recording its inputs. */
+    function abortableStitch(): {
+        seen: unknown[];
+        stitch: StitchLike<string>;
+    } {
+        const seen: unknown[] = [];
+        const stitch = unaryStitch<string>((input) => {
+            seen.push(input);
+            const { signal } = input as { signal: AbortSignal };
+            return new Promise((_resolve, reject) => {
+                signal.addEventListener('abort', () => {
+                    reject(signal.reason as Error);
+                });
+            });
+        });
+        return { seen, stitch };
+    }
+
+    /** A controller whose signal counts the listeners still on it. */
+    function counted(): {
+        controller: AbortController;
+        listeners: () => number;
+    } {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const add = vi.spyOn(signal, 'addEventListener');
+        const remove = vi.spyOn(signal, 'removeEventListener');
+        return {
+            controller,
+            listeners: () => add.mock.calls.length - remove.mock.calls.length,
+        };
+    }
+
+    test.each(['rtk', 'caller'] as const)(
+        'either signal aborts the call, and both are released: %s',
+        async (who) => {
+            const { seen, stitch } = abortableStitch();
+            const rtk = counted();
+            const caller = counted();
+            const running = stitchQueryFn(stitch)(
+                { params: { id: 1 }, signal: caller.controller.signal },
+                { signal: rtk.controller.signal },
+            );
+            await Promise.resolve(); // `await` calls the stitch's `then` a microtask later
+            expect(seen[0]).toMatchObject({ params: { id: 1 } });
+            expect(rtk.listeners() + caller.listeners()).toBe(2);
+            (who === 'rtk' ? rtk : caller).controller.abort(
+                new Error(`${who} left`),
+            );
+            await expect(running).resolves.toEqual({
+                error: { name: 'Error', message: `${who} left` },
+            });
+            expect(rtk.listeners() + caller.listeners()).toBe(0);
+        },
+    );
+
+    test('the listeners come off after a success too', async () => {
+        const rtk = counted();
+        const qfn = stitchQueryFn(unaryStitch(async () => 'ok'));
+        await expect(
+            qfn(undefined, { signal: rtk.controller.signal }),
+        ).resolves.toEqual({ data: 'ok' });
+        expect(rtk.listeners()).toBe(0);
+    });
+
+    test.each([
+        ['a primitive', 'id-1'],
+        ['an array', [1, 2]],
+    ] as const)('%s arg goes through as it is', async (_label, arg) => {
+        const settle = vi.fn(async (_input: unknown) => 'ok');
+        await stitchQueryFn(unaryStitch(settle))(arg, {
+            signal: new AbortController().signal,
+        });
+        expect(settle.mock.calls[0]?.[0]).toBe(arg);
+    });
+
+    test('aborting a dispatched query severs its request', async () => {
+        const { seen, stitch } = abortableStitch();
+        const api = createApi({
+            baseQuery: fakeBaseQuery(),
+            endpoints: (build) => ({
+                getUser: build.query<string, { params: { id: string } }>({
+                    queryFn: stitchQueryFn(stitch),
+                }),
+            }),
+        });
+        const store = configureStore({
+            reducer: { [api.reducerPath]: api.reducer },
+            middleware: (defaults) => defaults().concat(api.middleware),
+        });
+        const query = store.dispatch(
+            api.endpoints.getUser.initiate({ params: { id: '1' } }),
+        );
+        await vi.waitFor(() => {
+            expect(seen).toHaveLength(1);
+        });
+        query.abort();
+        expect((seen[0] as { signal: AbortSignal }).signal.aborted).toBe(true);
+        await query;
+        store.dispatch(api.util.resetApiState());
+    });
+});
+
 // --- stitchStreamUpdater ---------------------------------------------------
 
 describe('stitchStreamUpdater', () => {
@@ -323,29 +428,72 @@ describe('stitchStreamUpdater: abort and errors (#879)', () => {
         expect(seen[0]?.signal?.aborted).toBe(true);
     });
 
-    test('an error event rejects the handler, keeping the chunks that arrived', async () => {
+    const failing = streamStitch<number>([
+        { type: 'delta', chunk: 1, at: 0 },
+        {
+            type: 'error',
+            name: 'chat',
+            message: 'HTTP 503',
+            errorType: 'RateLimitError',
+            status: 503,
+            attempts: 2,
+            at: 0,
+        },
+        { type: 'done', ok: false, elapsed: 1, attempts: 2, at: 0 },
+    ]);
+
+    test('an error event goes to onError once, keeping the chunks that arrived', async () => {
         const { data, api } = mockCache<number>([]);
-        const failing = streamStitch<number>([
-            { type: 'delta', chunk: 1, at: 0 },
-            {
-                type: 'error',
-                name: 'chat',
-                message: 'HTTP 503',
-                errorType: 'RateLimitError',
-                status: 503,
-                attempts: 2,
-                at: 0,
-            },
-        ]);
+        const onError = vi.fn();
         await expect(
-            stitchStreamUpdater<number>(failing)(undefined, api),
-        ).rejects.toMatchObject({
+            stitchStreamUpdater<number>(failing, { onError })(undefined, api),
+        ).resolves.toBeUndefined();
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+        expect(onError.mock.calls[0]?.[0]).toMatchObject({
             name: 'RateLimitError',
             message: 'HTTP 503',
             status: 503,
             attempts: 2,
         });
         expect(data).toEqual([1]);
+    });
+
+    test('without onError, an error event ends the stream and does not reject', async () => {
+        const { data, api } = mockCache<number>([]);
+        await expect(
+            stitchStreamUpdater<number>(failing)(undefined, api),
+        ).resolves.toBeUndefined();
+        expect(data).toEqual([1]);
+    });
+
+    test('a THROWN reason goes to onError when given, and rejects otherwise', async () => {
+        const { api } = mockCache<number>([]);
+        const boom = new Error('boom');
+        const throwing: StreamableStitchLike<number> = () => {
+            throw boom;
+        };
+        const onError = vi.fn();
+        await expect(
+            stitchStreamUpdater<number>(throwing, { onError })(undefined, api),
+        ).resolves.toBeUndefined();
+        expect(onError.mock.calls).toEqual([[boom]]);
+        await expect(
+            stitchStreamUpdater<number>(throwing)(undefined, api),
+        ).rejects.toBe(boom);
+    });
+
+    test('a rejected cacheDataLoaded still rejects, and is not an onError', async () => {
+        const { api } = mockCache<number>([]);
+        const gone = new Error('removed before it loaded');
+        const onError = vi.fn();
+        await expect(
+            stitchStreamUpdater<number>(failing, { onError })(undefined, {
+                ...api,
+                cacheDataLoaded: Promise.reject(gone),
+            }),
+        ).rejects.toBe(gone);
+        expect(onError).not.toHaveBeenCalled();
     });
 
     test('an error caused by the removal itself is not reported', async () => {
@@ -370,14 +518,19 @@ describe('stitchStreamUpdater: abort and errors (#879)', () => {
                 } as const;
             },
         });
-        const running = stitchStreamUpdater<number>(abortable)(undefined, {
-            ...api,
-            cacheEntryRemoved: new Promise<void>((r) => (remove = r)),
-        });
+        const onError = vi.fn();
+        const running = stitchStreamUpdater<number>(abortable, { onError })(
+            undefined,
+            {
+                ...api,
+                cacheEntryRemoved: new Promise<void>((r) => (remove = r)),
+            },
+        );
         await tick();
         remove();
         await expect(running).resolves.toBeUndefined();
         await tick(); // a late rejection would fail the run as unhandled
+        expect(onError).not.toHaveBeenCalled();
     });
 });
 

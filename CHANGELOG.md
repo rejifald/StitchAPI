@@ -33,6 +33,11 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `changeKey(input)` is exported from `@stitchapi/query-core` for binding authors; it holds raw
   secret values, so it is never a query key.
 
+- **`stitchStreamUpdater` takes `onError`.** (`@stitchapi/rtk-query`,
+  [#879](https://github.com/rejifald/StitchAPI/issues/879)) It is called with the `Error` when the
+  stream fails; an `error` event used to be dropped in silence. The chunks that arrived stay
+  cached. Without it, nothing changes.
+
 ### Changed
 
 - **`@stitchapi/fingerprint-effect` requires `effect` 4.** Its peer range is now ^4.0.0 and the walker reads Effect 4's AST; Effect 3 schemas are no longer fingerprinted. Migrate by upgrading to effect 4 and wrapping schemas with `Schema.toStandardSchemaV1`. Existing tokens are unchanged.
@@ -143,10 +148,10 @@ increase-if-necessary`, so it leaves a range that already admits the new release
       re-creates the query, and `state.data` is replaced on a refetch, not merged in place.
     - `@stitchapi/react`: a server render no longer sends the request.
 - **BREAKING CHANGE (pre-GA; `@stitchapi/rtk-query`): `stitchStreamUpdater` aborts its stream when
-  the cache entry is removed, and rejects when the stream fails.**
-  ([#879](https://github.com/rejifald/StitchAPI/issues/879)) An `error` event used to be dropped.
-  RTK Query re-throws the rejection as an unhandled one. Migrate: to handle it, call the updater
-  inside a `try` / `catch` in your own `onCacheEntryAdded`.
+  the cache entry is removed.** ([#879](https://github.com/rejifald/StitchAPI/issues/879)) It used
+  to stop reading and leave the request open. The stitch now receives a `signal` in its input,
+  merged with your own `input.signal`. Migrate: nothing to do, unless the request has to outlive
+  the cache entry; then call the stitch outside the updater.
 - **`stitchQueryOptions().queryFn` passes TanStack Query's `signal` to the stitch.**
   ([#879](https://github.com/rejifald/StitchAPI/issues/879)) A query that TanStack cancels now
   severs its request. In TanStack Query, using the signal also means that an unmount cancels a
@@ -198,6 +203,10 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **Two `@stitchapi/solid` stores no longer share one state object.**
   ([#879](https://github.com/rejifald/StitchAPI/issues/879)) Every `createStitch` call adopted the
   same module-level seed, so one store's result showed up in the others.
+
+- **`stitchQueryFn` passes RTK Query's `signal` to the stitch.** (`@stitchapi/rtk-query`,
+  [#879](https://github.com/rejifald/StitchAPI/issues/879)) Aborting a query used to leave its
+  request running. Your own `input.signal` still works; either one aborts.
 
 ### Security
 

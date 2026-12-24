@@ -155,21 +155,33 @@ function serializeError(reason: unknown): StitchQueryFnError {
  * });
  * // → api.useGetUserQuery({ params: { id } })
  * ```
+ *
+ * RTK Query's own `signal` reaches the stitch, so aborting the query severs its request. A
+ * `signal` of yours on the input still works: either one aborts.
  */
 export function stitchQueryFn<S extends StitchLike<unknown, never>>(
     stitch: S,
-): (input: QueryInput<S>) => Promise<QueryFnResult<QueryOutput<S>>>;
+): (
+    input: QueryInput<S>,
+    api?: { signal?: AbortSignal },
+) => Promise<QueryFnResult<QueryOutput<S>>>;
 export function stitchQueryFn<T, Input = unknown>(
     stitch: StitchLike<T, Input>,
-): (input: Input) => Promise<QueryFnResult<T>>;
+): (input: Input, api?: { signal?: AbortSignal }) => Promise<QueryFnResult<T>>;
 export function stitchQueryFn<T>(
     stitch: StitchLike<T>,
-): (input: unknown) => Promise<QueryFnResult<T>> {
-    return async (input: unknown): Promise<QueryFnResult<T>> => {
+): (
+    input: unknown,
+    api?: { signal?: AbortSignal },
+) => Promise<QueryFnResult<T>> {
+    return async (input, api): Promise<QueryFnResult<T>> => {
+        const linked = api?.signal && linkSignal(input, api.signal);
         try {
-            return { data: (await stitch(input)) as T };
+            return { data: await stitch(linked ? linked.input : input) };
         } catch (reason) {
             return { error: serializeError(reason) };
+        } finally {
+            linked?.release();
         }
     };
 }
@@ -190,6 +202,12 @@ export type StreamUpdaterMode = 'append' | 'replace';
 export interface StreamUpdaterOptions {
     /** `'append'` (default) pushes every chunk; `'replace'` keeps only the latest. */
     readonly mode?: StreamUpdaterMode;
+    /** Called once with the reason when the stream fails: an `Error` built from the stream's
+     * `error` event, or whatever was thrown. The updater then resolves, and the chunks that
+     * arrived stay cached. Not called when the stream is aborted because its cache entry was
+     * removed. Without it, an `error` event only ends the stream, and a thrown reason rejects
+     * the updater, which RTK Query re-throws as an unhandled rejection. */
+    readonly onError?: (error: unknown) => void;
 }
 
 /** The slice of RTK Query's cache-lifecycle API that {@link stitchStreamUpdater}
@@ -217,18 +235,13 @@ export interface CacheLifecycleApi<Data> {
  * ≡ `{ mode: 'replace' }`. Removing the cache entry aborts the stream, so the
  * request is severed.
  *
- * A stream that fails REJECTS the returned promise: the chunks that arrived stay
- * cached, and RTK Query re-throws the rejection, since a cache entry has no error slot a
- * streaming update could fill. To handle it, wrap the updater:
+ * A cache entry has no error slot that a streaming update could fill, so pass `onError` to
+ * hear about a failed stream. The chunks that arrived stay cached:
  *
  * ```ts
- * onCacheEntryAdded: async (arg, api) => {
- *     try {
- *         await stream(arg, api); // const stream = stitchStreamUpdater(chat)
- *     } catch (error) {
- *         api.dispatch(chatFailed(String(error)));
- *     }
- * },
+ * onCacheEntryAdded: stitchStreamUpdater(chat, {
+ *     onError: (error) => reportError(error),
+ * }),
  * ```
  */
 export function stitchStreamUpdater<Chunk, Input = unknown>(
@@ -240,8 +253,8 @@ export function stitchStreamUpdater<Chunk>(
     options?: StreamUpdaterMode | AtLeastOne<StreamUpdaterOptions>,
 ): (input: unknown, api: CacheLifecycleApi<Chunk[]>) => Promise<void> {
     // The scalar shorthand normalises to the canonical `mode` field (CONTRACT.md P0/P12).
-    const mode: StreamUpdaterMode =
-        typeof options === 'string' ? options : (options?.mode ?? 'append');
+    const { mode = 'append', onError }: StreamUpdaterOptions =
+        typeof options === 'string' ? { mode: options } : (options ?? {});
     return async (
         input: unknown,
         api: CacheLifecycleApi<Chunk[]>,
@@ -249,53 +262,105 @@ export function stitchStreamUpdater<Chunk>(
         // Wait for the initial (seeded) cache value before patching it.
         await api.cacheDataLoaded;
 
-        // The stream's own signal, which follows one the caller put on the input. A local copy
-        // of query-core's linking, because this package takes no query-core dependency.
-        const controller = new AbortController();
-        const caller = (input as { signal?: AbortSignal } | null | undefined)
-            ?.signal;
-        const follow = (): void => {
-            controller.abort(caller?.reason);
-        };
-        if (caller?.aborted) follow();
-        else caller?.addEventListener('abort', follow);
+        const linked = linkSignal(input);
 
-        const consume = (async () => {
-            const events = stitch(withSignal(input, controller.signal));
-            for await (const event of events.stream()) {
-                if (event.type === 'error') throw streamError(event);
-                if (event.type !== 'delta') continue;
-                if (controller.signal.aborted) return;
-                const chunk = event.chunk as Chunk;
-                api.updateCachedData((draft) => {
-                    if (mode === 'replace') draft.length = 0;
-                    draft.push(chunk);
-                });
+        /** Folds the stream into the cache. Resolves to the failure to report, if any. */
+        const consume = async (): Promise<{ error: unknown } | undefined> => {
+            let failed: { error: unknown } | undefined;
+            try {
+                // Read past an `error` event, so the engine can finish (its `done`).
+                for await (const event of stitch(linked.input).stream()) {
+                    if (failed) continue;
+                    if (event.type === 'error')
+                        failed = { error: streamError(event) };
+                    if (event.type !== 'delta') continue;
+                    if (linked.signal.aborted) return undefined;
+                    const chunk = event.chunk as Chunk;
+                    api.updateCachedData((draft) => {
+                        if (mode === 'replace') draft.length = 0;
+                        draft.push(chunk);
+                    });
+                }
+            } catch (error) {
+                if (!onError) throw error;
+                failed ??= { error };
             }
-        })();
+            return failed;
+        };
 
         // Stop streaming when the entry is evicted (component unmounts). The race is over by
         // then, so whatever the abort makes `consume` do is not reported.
+        let failed: { error: unknown } | undefined;
         try {
-            await Promise.race([consume, api.cacheEntryRemoved]);
+            failed = await Promise.race([
+                consume(),
+                api.cacheEntryRemoved.then(() => undefined),
+            ]);
         } finally {
-            caller?.removeEventListener('abort', follow);
-            // A no-op when the stream has already ended.
-            controller.abort(
+            // The abort is a no-op when the stream has already ended.
+            linked.release();
+            linked.abort(
                 Object.assign(new Error('The cache entry was removed.'), {
                     name: 'AbortError',
                 }),
             );
         }
+        if (failed) onError?.(failed.error);
     };
 }
 
-/** The input with the stream's signal on it. A primitive cache arg has nowhere to carry one. */
-function withSignal(input: unknown, signal: AbortSignal): unknown {
-    if (input === null || input === undefined) return { signal };
-    return typeof input === 'object' && !Array.isArray(input)
-        ? { ...input, signal }
-        : input;
+// ---------------------------------------------------------------------------
+// Shared
+// ---------------------------------------------------------------------------
+
+/** The call input carrying a signal of our own. */
+interface LinkedSignal {
+    /** The input with {@link signal} on it. A primitive or an array has nowhere to carry one and
+     * goes through as it is. */
+    readonly input: unknown;
+    readonly signal: AbortSignal;
+    abort: (reason: unknown) => void;
+    /** Take our listeners off the followed signals. */
+    release: () => void;
+}
+
+/** Give a call a signal that follows the caller's own `input.signal` and `outer`. By hand rather
+ * than `AbortSignal.any`, which React Native lacks; a local copy of query-core's linking, because
+ * this package takes no query-core dependency (CONTRACT.md P9). */
+function linkSignal(input: unknown, outer?: AbortSignal): LinkedSignal {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const abort = (reason: unknown): void => {
+        controller.abort(reason);
+    };
+    const links: (() => void)[] = [];
+    const caller = (input as { signal?: AbortSignal } | null | undefined)
+        ?.signal;
+    for (const source of [caller, outer]) {
+        if (!source) continue;
+        const follow = (): void => {
+            abort(source.reason);
+        };
+        if (source.aborted) follow();
+        else {
+            source.addEventListener('abort', follow);
+            links.push(() => {
+                source.removeEventListener('abort', follow);
+            });
+        }
+    }
+    const carries =
+        input === null ||
+        input === undefined ||
+        (typeof input === 'object' && !Array.isArray(input));
+    return {
+        input: carries ? { ...input, signal } : input,
+        signal,
+        abort,
+        release: () => {
+            for (const unlink of links) unlink();
+        },
+    };
 }
 
 /** The `Error` a stream's `error` event stands for, with the CONTRACT.md P10 fields it carries. */
