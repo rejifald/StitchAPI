@@ -104,13 +104,13 @@ function assemble<TOut, TIn>(
     const noop = () => Promise.resolve();
 
     const handle = makeHandle<TOut>({
-        config: {
+        config: () => ({
             name,
             method: 'GET',
             // A real stitch's `__config.kind` is always its surface id; a stub is an http stitch.
             kind: 'http',
             ...opts.config,
-        },
+        }),
         called: (input) => void calls.push(input),
         async *events(input, _run, flags) {
             let value: TOut | undefined;

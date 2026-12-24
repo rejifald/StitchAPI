@@ -102,7 +102,7 @@ async function main(): Promise<void> {
             },
         );
         const cfgKeys = Object.keys(stub.__config).sort();
-        checkSeq('`__config` on a stub', cfgKeys, ['method', 'name']);
+        checkSeq('`__config` on a stub', cfgKeys, ['kind', 'method', 'name']);
         check(
             'is there an `input` slot on StubStitchOptions?',
             'input' in

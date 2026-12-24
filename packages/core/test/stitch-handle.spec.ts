@@ -3,7 +3,7 @@
 // tests, so whatever a caller can observe through the handle must be the same on both.
 //
 // Skipped for the stub, because it cannot have one: a cache (the "a real cache" block below).
-import { StitchError, isStitch, stitch } from '../src';
+import { StitchError, isStitch, secrets, stitch } from '../src';
 import type { Stitch, StitchEvent, StitchInput } from '../src';
 import { all } from '../src/pipe';
 import { RateLimitError } from '../src/resilience';
@@ -376,6 +376,21 @@ describe.each([
             expect(seen.data).toEqual({ password: 'hunter2', n: 1 });
         });
     });
+});
+
+// Real stitch only: a stub is handed its redacted config, it does not redact one.
+test('a handle bound after secrets.register redacts by the names known then', async () => {
+    const s = stitch({
+        url: 'https://api.test/x?lateBoundName=hunter2',
+        adapter: async () => ({ status: 200, headers: {}, body: null }),
+        trace: false,
+    });
+    secrets.register('lateBoundName');
+    const bound = s.with({ query: { a: 1 } });
+    expect(bound.__config.url).not.toContain('hunter2');
+    const { config } = await bound.report();
+    expect(config.url).not.toContain('hunter2');
+    expect(config).toEqual(bound.__config);
 });
 
 // Not run against the stub: it has no cache, only the no-op operations checked above.

@@ -25,8 +25,11 @@ import { newRunContext, redactSecretsDeep, scrubUrl } from './util';
 
 /** What a handle is built over: something that turns one input into one run's events. */
 export interface StitchSource<T> {
-    /** The redacted `__config`. */
-    config: RedactedStitchConfig;
+    /**
+     * The redacted `__config`, asked for once per handle: a name passed to `secrets.register` since
+     * the last one was built is redacted on a handle `.with()` makes now.
+     */
+    config(): RedactedStitchConfig;
     /** The full config, for fragment composition. A stub has none. */
     fullConfig?: ResolvedStitchConfig;
     /** One run of `input` under the identity `run`. Nothing may happen before the first `next()`. */
@@ -295,6 +298,7 @@ export function makeHandle<T>(
     source: StitchSource<T>,
     bound?: StitchInput,
 ): Stitch<T> {
+    const config = source.config();
     // An unbound call's input passes through untouched: the `start` event echoes what was given.
     const resolve = (input?: StitchInput): StitchInput =>
         bound ? mergeInput(bound, input ?? {}) : (input ?? {});
@@ -357,11 +361,8 @@ export function makeHandle<T>(
                 // `waited` is absent when nothing waited, so its absence reads as "no wait".
                 timing: waited > 0 ? { elapsed, waited } : { elapsed },
                 // The ALREADY-redacted config, never the raw one.
-                config: source.config,
-                cache: cacheOutcome(
-                    cacheDetail,
-                    source.config.cache !== undefined,
-                ),
+                config,
+                cache: cacheOutcome(cacheDetail, config.cache !== undefined),
             });
         },
         with: (more?: StitchInput) => makeHandle(source, resolve(more)),
@@ -384,7 +385,7 @@ export function makeHandle<T>(
             invalidate: () => source.cache.clear(),
             keyOf: (input?: StitchInput) => source.cache.keyOf(resolve(input)),
         },
-        __config: source.config,
+        __config: config,
         __rawConfig: source.fullConfig,
         __stitch: true,
     };

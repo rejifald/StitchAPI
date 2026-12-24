@@ -799,7 +799,7 @@ export function makeStitch<T = unknown>(
     const rt: Runtime = makeRuntime(cfg, throttle, trace, store, rtOpts);
     const name = nameOf(cfg);
     const made = makeHandle<T>({
-        config: redactConfig(cfg),
+        config: () => redactConfig(cfg),
         fullConfig: cfg,
         // One traced run under the given identity (ADR 0007): a fresh root for a call, a CHILD run
         // for a step of a composition, whose events then tee with `parentSpanId` set.
