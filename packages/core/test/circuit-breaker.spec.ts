@@ -488,8 +488,7 @@ describe("a caller's abort does not count against the breaker", () => {
     test('genuine 503s still open it', async () => {
         const { transport, call } = heldBreaker();
         transport.answer = 503;
-        for (let i = 0; i < 3; i++)
-            await expect(call()).rejects.toBeDefined();
+        for (let i = 0; i < 3; i++) await expect(call()).rejects.toBeDefined();
 
         await expect(call()).rejects.toThrow('circuit open');
         expect(transport.hits).toBe(3);
