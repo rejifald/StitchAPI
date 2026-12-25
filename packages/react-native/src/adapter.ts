@@ -31,6 +31,8 @@ export interface RnStreamingXhr {
     onload: (() => void) | null;
     onerror: (() => void) | null;
     onabort: (() => void) | null;
+    /** React Native reports a native timeout here, and not to `onerror`. */
+    ontimeout?: (() => void) | null;
     open(method: string, url: string, async?: boolean): void;
     setRequestHeader(name: string, value: string): void;
     getAllResponseHeaders(): string;
@@ -141,6 +143,8 @@ function streamViaXhr(
                 else if (pendingClose) c.close();
             },
             cancel() {
+                // The stream is closed already: the abort's events must not touch it.
+                closed = true;
                 try {
                     xhr.abort();
                 } catch {
@@ -183,31 +187,48 @@ function streamViaXhr(
                 : new Error('the operation was aborted');
         };
 
-        xhr.onreadystatechange = (): void => {
-            // A real `abort()` moves to DONE and fires this BEFORE `onabort`; settling or
-            // closing here would pass the cancelled request off as an empty response.
-            if (req.signal?.aborted) return;
-            if (xhr.readyState >= XHR_HEADERS_RECEIVED) settle();
-            pump();
-            if (xhr.readyState >= XHR_DONE) closeStream();
+        const fail = (err: Error): void => {
+            if (closed) return;
+            if (settled) errorStream(err);
+            else {
+                closed = true;
+                reject(err);
+            }
         };
-        xhr.onprogress = (): void => {
-            pump();
-        };
-        xhr.onload = (): void => {
+        const finish = (): void => {
             settle();
             pump();
             closeStream();
         };
-        xhr.onerror = (): void => {
-            const err = new Error('rnStreamAdapter: network error');
-            if (!settled) reject(err);
-            else errorStream(err);
+        const networkError = (): void => {
+            fail(new Error('rnStreamAdapter: network error'));
         };
+
+        xhr.onreadystatechange = (): void => {
+            // A real XHR fires this at DONE BEFORE `load`, `error`, `timeout` or `abort`,
+            // so DONE alone does not say whether the request succeeded (and on a failure
+            // `responseText` may hold the error message). `load` finishes it and the
+            // others fail it. A client that fires none of them is judged one task later,
+            // by its status: 0 is a failure.
+            if (xhr.readyState >= XHR_DONE) {
+                setTimeout(() => {
+                    if (closed) return;
+                    if (xhr.status === 0) networkError();
+                    else finish();
+                });
+                return;
+            }
+            if (xhr.readyState >= XHR_HEADERS_RECEIVED) settle();
+            pump();
+        };
+        xhr.onprogress = (): void => {
+            pump();
+        };
+        xhr.onload = finish;
+        xhr.onerror = networkError;
+        xhr.ontimeout = networkError;
         xhr.onabort = (): void => {
-            const err = abortError();
-            if (!settled) reject(err);
-            else errorStream(err);
+            fail(abortError());
         };
 
         for (const [name, value] of Object.entries(headers)) {
@@ -221,6 +242,7 @@ function streamViaXhr(
                 return;
             }
             req.signal.addEventListener('abort', () => {
+                if (closed) return;
                 try {
                     xhr.abort();
                 } catch {

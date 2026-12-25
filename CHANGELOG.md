@@ -271,6 +271,11 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   own, so `abort(reason)` was lost on every transport but `fetch`. `rnStreamAdapter` also sent a
   request whose signal was already aborted, and on a real `XMLHttpRequest` an abort mid-stream
   closed the body as if it had finished.
+- **`rnStreamAdapter` no longer passes a failed request off as a finished one.**
+  (`@stitchapi/react-native`) `XMLHttpRequest` reaches `DONE` before it reports an error, so a
+  network failure resolved as an empty `status: 0` response, or closed a half-received body as if it
+  were whole. The call now rejects, or the body stream errors, on a native timeout too.
+  `reader.cancel()` also stops throwing on the already cancelled stream.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the

@@ -19,6 +19,7 @@ class FakeStreamingXhr implements RnStreamingXhr {
     onload: (() => void) | null = null;
     onerror: (() => void) | null = null;
     onabort: (() => void) | null = null;
+    ontimeout: (() => void) | null = null;
     sentBody: string | null = null;
     aborted = false;
     private resHeaders = 'content-type: text/event-stream\r\n';
@@ -181,27 +182,40 @@ describe('rnStreamAdapter — streaming branch', () => {
     });
 });
 
-// Real XHR abort semantics: nothing fires before send(); in flight, readyState goes
-// to DONE and `readystatechange` fires BEFORE `abort`.
-class RealAbortXhr extends FakeStreamingXhr {
+// Real XHR semantics, as in the WHATWG spec and React Native's XMLHttpRequest.js:
+// every ending moves to DONE and fires `readystatechange` BEFORE its own event, a
+// throwing handler is reported instead of reaching the code that caused the event,
+// and `abort()` fires nothing before send() or after DONE.
+class RealXhr extends FakeStreamingXhr {
     sendCalls = 0;
+    abortCalls = 0;
+    thrown: unknown[] = [];
     override send(body?: string | null): void {
         this.sendCalls += 1;
         super.send(body);
     }
     override abort(): void {
-        if (this.sendCalls === 0) return;
+        this.abortCalls += 1;
+        if (this.sendCalls === 0 || this.readyState === 4) return;
         this.status = 0;
         this.responseText = '';
+        this.done(this.onabort);
+    }
+    done(event: (() => void) | null): void {
         this.readyState = 4;
-        this.onreadystatechange?.();
-        this.onabort?.();
+        for (const handler of [this.onreadystatechange, event]) {
+            try {
+                handler?.();
+            } catch (err) {
+                this.thrown.push(err);
+            }
+        }
     }
 }
 
 describe.each([
     ['abort event only', FakeStreamingXhr],
-    ['real XHR event order', RealAbortXhr],
+    ['real XHR event order', RealXhr],
 ])('rnStreamAdapter — abort (%s)', (_name, Xhr) => {
     const start = (signal: AbortSignal) =>
         rnStreamAdapter({ XHR: ctorReturning(new Xhr()) })(
@@ -243,13 +257,89 @@ describe.each([
 });
 
 test('rnStreamAdapter never sends an already aborted request', async () => {
-    const xhr = new RealAbortXhr();
+    const xhr = new RealXhr();
     const reason = new Error('user navigated away');
     const p = rnStreamAdapter({ XHR: ctorReturning(xhr) })(
         streamReq({ signal: AbortSignal.abort(reason) }),
     );
     expect(xhr.sendCalls).toBe(0);
     await expect(p).rejects.toBe(reason);
+});
+
+// How each platform reports a failed request: the spec resets the status and the
+// text; React Native keeps the status and puts the error message in `responseText`.
+describe.each([
+    ['spec', (xhr: RealXhr) => ((xhr.status = 0), (xhr.responseText = ''))],
+    ['React Native', (xhr: RealXhr) => (xhr.responseText = 'connection lost')],
+])('rnStreamAdapter — a failed request (%s)', (_platform, reset) => {
+    const start = () => {
+        const xhr = new RealXhr();
+        const res = rnStreamAdapter({ XHR: ctorReturning(xhr) })(streamReq());
+        const fail = (event: 'onerror' | 'ontimeout') => {
+            reset(xhr);
+            xhr.done(xhr[event]);
+        };
+        return { xhr, res, fail };
+    };
+
+    test('rejects before the headers', async () => {
+        const { res, fail } = start();
+        fail('onerror');
+        await expect(res).rejects.toThrow('rnStreamAdapter: network error');
+    });
+
+    test.each(['onerror', 'ontimeout'] as const)(
+        'errors the body stream after the headers (%s)',
+        async (event) => {
+            const { xhr, res, fail } = start();
+            xhr.emitHeaders();
+            const { body } = await res;
+            xhr.push('data: a\n\n');
+            fail(event);
+            await expect(
+                drain(body as ReadableStream<Uint8Array>),
+            ).rejects.toThrow('rnStreamAdapter: network error');
+        },
+    );
+});
+
+describe('rnStreamAdapter — a finished request', () => {
+    const start = async () => {
+        const xhr = new RealXhr();
+        const ac = new AbortController();
+        const resP = rnStreamAdapter({ XHR: ctorReturning(xhr) })(
+            streamReq({ signal: ac.signal }),
+        );
+        xhr.emitHeaders();
+        const body = (await resP).body as ReadableStream<Uint8Array>;
+        xhr.push('data: a\n\n');
+        return { xhr, ac, body };
+    };
+
+    test.each([
+        ['with load', (xhr: RealXhr) => xhr.onload],
+        ['with readystatechange alone', () => null],
+    ])('closes the body stream %s', async (_name, event) => {
+        const { xhr, body } = await start();
+        xhr.done(event(xhr));
+        expect(await drain(body)).toBe('data: a\n\n');
+        expect(xhr.thrown).toEqual([]);
+    });
+
+    test('fails a status-0 request that only fires readystatechange', async () => {
+        const { xhr, body } = await start();
+        xhr.status = 0;
+        xhr.done(null);
+        await expect(drain(body)).rejects.toThrow('network error');
+    });
+
+    test('a cancelled reader ends quietly and aborts once', async () => {
+        const { xhr, ac, body } = await start();
+        await body.cancel();
+        ac.abort();
+        expect(xhr.thrown).toEqual([]);
+        expect(xhr.abortCalls).toBe(1);
+    });
 });
 
 describe('rnStreamAdapter — unary branch', () => {
