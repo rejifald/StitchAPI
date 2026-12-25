@@ -13,6 +13,18 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **The MCP server and `@stitchapi/vercel-ai` can refuse a result too large for the model.**
+  ([#990](https://github.com/rejifald/StitchAPI/issues/990)) Set `result: '64kb'` (or
+  `{ max: '64kb' }`) on `createMcpServer` / `serveStdio`'s `server` options or on `stitchTool`, or
+  run `stitch mcp --max-result 64kb`. A larger result is not delivered or cut: the model gets a tool
+  error naming both sizes and asking it to narrow the input. Off by default. `@stitchapi/vercel-ai`
+  now requires `stitchapi` `^1.0.0-rc.9` or later, for `size`.
+- **`stitchapi/postmessage`: a `target` thunk may resolve to nothing.** `channel.window` accepts
+  `() => Window | null | undefined`, so `() => iframe.contentWindow` needs no cast. While the thunk
+  returns nothing, `request` and `emit` fail with `postmessage: the target resolved to nothing`
+  instead of a `TypeError` on `postMessage`. A responder whose peer is gone when its handler finishes
+  now drops the reply instead of raising an unhandled rejection.
+
 - **`stitchapi/trace`: a custom `TraceSink` can log an event without logging a secret.**
   ([#728](https://github.com/rejifald/StitchAPI/issues/728)) `traceView(event, ctx)` returns
   `{ type, level, name, message, fields }` with metadata only (no payload, no URL userinfo, query
@@ -56,6 +68,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
+  ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
+  `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and
+  sent an empty query. Add `document` to the config or to an `extends` fragment. A `document` the
+  types cannot see (from the `seam()` fragment, a widened `extends` list or a
+  `Partial<StitchConfig>` fragment) does not count. Runtime behaviour is unchanged.
 - **BREAKING (pre-GA): opening an `sse` or `stream` follows the same rules as a buffered request.**
   Streams had their own copy of the send path, and several options typechecked on them and did
   nothing. Both now go through one module ([ADR 0026](docs/adr/0026-one-physical-request-on-every-surface.md)):
@@ -272,6 +290,57 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   wrote the entry with no expiry, which left a dead key behind for good; an emptied semaphore now
   goes at once, and one whose holder crashed goes about a day after that lease ends.
   `conformance.store` checks both rules on any store with `lease` and `release`.
+- **An abort or `timeout.total` now ends a wait on auth or on the store.** A token endpoint or a login
+  that hung held a cancelled call, and one past its budget, for as long as it hung. The call now
+  rejects at once, with the caller's own reason or the usual timeout error, and gives its throttle
+  slot back. Only the wait ends: the token fetch or login finishes and is stored for the other callers
+  that share it. The same holds for a `store` that hangs while the breaker's state or a cached value
+  is read, so a call whose `signal` is already aborted no longer gets a cache hit. An abort in the
+  instant a `throttle.concurrency` slot was granted also gave that slot back twice, which let one call
+  too many through.
+- **A `.stream()` reader that stops at a `throttled` event gives its slot back.** Under
+  `throttle.concurrency` it kept the slot for good, so with `concurrency: 1` every later call waited
+  for ever.
+- **Aborting one of several identical cached calls ends that call and no other.**
+  ([#705](https://github.com/rejifald/StitchAPI/issues/705)) Concurrent identical calls on a stitch
+  with `cache` share one request. A call that joined one ignored its own `signal` until the response
+  came; the call that had sent it took it down for everyone, and each of the others then sent its own.
+  Now a caller that aborts rejects at once with its own reason, and the request goes on, once, for
+  those still waiting. It is aborted when the last of them leaves, and then nothing is cached. In
+  `stitchapi/cache`, `CacheController.join` takes the caller's `signal`.
+- **A zero, past or malformed `Retry-After` no longer means "retry now".**
+  ([#689](https://github.com/rejifald/StitchAPI/issues/689)) **Behaviour change: `Retry-After: 0`
+  now waits the configured `backoff`.** So do an HTTP-date at or before the clock (a vendor clock
+  that runs behind), and values like `+120`, `1.5`, `-5` or an ISO 8601 date, which `Date.parse`
+  read as past dates. With `throttle.delegate`, such a value leaves `RateLimitError.retryAfter`
+  `undefined`, so a served stitch sends no `Retry-After`; `cookieSession`'s `onFailure` omits it too,
+  and now measures a dated header on the stitch's `clock`. An asctime date is read as UTC, not in the
+  host's time zone, and an RFC 850 year more than 50 years ahead is read as the past century.
+- **A finished wait no longer leaves a listener on the abort signal.** Each backoff sleep added one
+  to the caller's signal and kept it, so a long-lived signal collected them. A lease poll would have
+  added one about every 25 ms.
+- **A wait longer than about 24.8 days is no longer cut to nothing.** `setTimeout` reads a delay
+  past 2147483647 ms as 1 ms, so a huge `Retry-After` retried at once, and a `'30d'` `timeout.each`
+  or `timeout.total` expired at once. Such a delay is now waited out in full, and an abort still
+  ends it straight away.
+- **An abandoned call stops polling for a fleet-wide slot.** ([#693](https://github.com/rejifald/StitchAPI/issues/693))
+  With `throttle.concurrency` on a store that leases, a caller that aborted or ran out of
+  `timeout.total` was freed, but the poll behind it kept calling `store.lease`, for ever on a store
+  that never granted. It now stops: `AcquireOptions` gains `signal`. An acquire that rejects also
+  holds nothing now. A store that threw from `reserve` or `increment` left the slot taken (without
+  the lease verbs, for good), and a seam member's own gate could leave the shared bucket's slot held.
+- **An aborted adapter call rejects with the signal's own reason.**
+  ([#708](https://github.com/rejifald/StitchAPI/issues/708)) `axiosAdapter` surfaced axios's
+  `canceled`, and `xhrAdapter` and `rnStreamAdapter` (`@stitchapi/react-native`) an error of their
+  own, so `abort(reason)` was lost on every transport but `fetch`. `rnStreamAdapter` also sent a
+  request whose signal was already aborted, and on a real `XMLHttpRequest` an abort mid-stream
+  closed the body as if it had finished.
+- **`rnStreamAdapter` no longer passes a failed request off as a finished one.**
+  (`@stitchapi/react-native`) `XMLHttpRequest` reaches `DONE` before it reports an error, so a
+  network failure resolved as an empty `status: 0` response, or closed a half-received body as if it
+  were whole. The call now rejects, or the body stream errors, on a native timeout too.
+  `reader.cancel()` also stops throwing on the already cancelled stream. `xhrAdapter`, which handles
+  its unary calls, no longer hangs on a native timeout: it rejects as on a network error.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the
@@ -292,9 +361,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   in a new one. It is now recognised by `isStitchError`, as everywhere else.
 - **An aborted call no longer counts as a circuit failure.** A run ended by its caller's own
   signal now records neither a failure nor a success, so unmounting a component, changing its
-  input, `cancel()` or a superseding `refetch()` cannot open the breaker on a healthy host. This
-  is the circuit part of [#705](https://github.com/rejifald/StitchAPI/issues/705); its coalescer
-  part is still open.
+  input, `cancel()` or a superseding `refetch()` cannot open the breaker on a healthy host. The same
+  goes for the members that `all`, `any` and `race` cancel.
+  ([#705](https://github.com/rejifald/StitchAPI/issues/705))
 - **`stitch export --openapi`, the MCP listing, `stitch diagram`, `stitch init` and `stitch run` now
   name the call a stitch really makes.** All read one read-out of `__config`, which joins `baseUrl`
   and `path` the way the engine does. GraphQL and LLM operations are exported as `post`, not `get`,

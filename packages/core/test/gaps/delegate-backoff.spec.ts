@@ -179,6 +179,31 @@ test('a 429 without Retry-After throws RateLimitError with retryAfter undefined'
     expect(err.retryAfter).toBeUndefined();
 });
 
+// ── E2. `Retry-After: 0` reads as no header: no `0` for the host to act on (#689) ──
+test('a 429 with Retry-After: 0 carries no retryAfter, on the error or the event', async () => {
+    server.route('GET', '/rl-zero', {
+        statuses: [429, 429],
+        retryAfterSeconds: 0,
+        body: { error: 'slow down' },
+    });
+    const call = stitch({
+        baseUrl: server.url,
+        path: '/rl-zero',
+        throttle: { delegate: true },
+    });
+
+    const err = await rejectionOf(call());
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect(err.retryAfter).toBeUndefined();
+    expect(err.response.headers['retry-after']).toBe('0');
+
+    const events: StitchEvent[] = [];
+    for await (const ev of call.stream()) events.push(ev);
+    const error = events.find((e) => e.type === 'error');
+    expect(error).toMatchObject({ status: 429 });
+    expect(error).not.toHaveProperty('retryAfter');
+});
+
 // ── F. a custom `on` list lets a 503 delegate while a 429 retries normally ──
 // `on: [503]` means ONLY 503 is delegated; a 429 is no longer a rate-limit signal and falls through
 // to the ordinary retry path (here retry.on includes 429), proving `on` is honoured both ways.

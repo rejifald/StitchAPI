@@ -41,6 +41,10 @@ scope spans separate calls, so a submit-then-poll job needs its deadline built a
 level up — [submit, poll, download](/docs/scenarios/async-job-polling) works
 through the three-call version and what each choice costs.
 
+`total` also covers the wait for `auth` to fetch a token or log in: at the
+deadline, or when the caller's `signal` aborts, the call stops waiting, while the
+token fetch or login itself finishes for the other callers that share it.
+
 On a streaming surface ([`sse` and `stream`](/docs/reference/surfaces)) both
 fields bound **opening** the stream: the wait until the response headers arrive.
 Once it is open, the body may run for as long as it runs, and only the caller's
