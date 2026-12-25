@@ -44,7 +44,7 @@ and each attempt gets fresh headers off the _unsigned_ base request.
 |                                                               | signature age on arrival               | statuses                 |
 | ------------------------------------------------------------- | -------------------------------------- | ------------------------ |
 | 4 calls behind `rate: '1/2m'`, granted at 0/2/4/6 virtual min | **0, 0, 0, 0 ms**                      | `200, 200, 200, 200`     |
-| the same calls **pre-signed** (the botocore shape)            | 0, 2, 4, **6 min**                     | `200, 200, 200, **403**` |
+| the same calls **pre-signed** (botocore's old bug)            | 0, 2, 4, **6 min**                     | `200, 200, 200, **403**` |
 | held 6 min behind `concurrency: 1`                            | **0 ms**                               | `200`                    |
 | 3 attempts 6 min apart, long backoff                          | **0, 0, 0 ms** — 3 distinct signatures |                          |
 | a 10-minute `Retry-After` park                                | **0 ms**                               | `200`                    |
@@ -75,9 +75,9 @@ it for the drift half. With no user code at all the same workload gave
 <Callout type="error">
     **`hooks.onRequest` runs *after* signing** (`:680` vs `:677`) — and it is
     the only user-code seam that does. A hand-rolled pacing gate there
-    **re-creates botocore#149 inside a library that doesn't have it**: measured,
-    a 6-minute wait in `onRequest` aged the signature 6 minutes and got a `403`.
-    Pace with `throttle`, never with a sleep in a hook.
+    **re-creates the old botocore#149 bug inside a library that doesn't have
+    it**: measured, a 6-minute wait in `onRequest` aged the signature 6 minutes
+    and got a `403`. Pace with `throttle`, never with a sleep in a hook.
 </Callout>
 
 ## What StitchAPI does not solve here

@@ -1,10 +1,12 @@
 {
-    "string": "5168477dbfdc2786718f5084b4050b17",
-    "number": "2b8ccdd0f73602d59b572fd580126773",
-    "string-min2": "a835775f1dd0faa14bd2e681fab9f8f9",
-    "string-min3": "f7394c7157f0c1531c190ad61ae75aad",
-    "user": "bd1b987a211283e75753c9bf7be154c0",
-    "user-name-optional": "d6b43bd28d0e8691fcdcf12daf28a598",
-    "picklist": "3a18d176e96337b79909eefd17071c71",
-    "array": "480333e2ee79bc3077ff8ccc5d2e3d1e"
+    "string": "851ffc7b7f2fa3b0beab122eff98a570",
+    "number": "99bafbafa6177d22212d3b69ee04e737",
+    "string-min2": "c17afc1d8d607c28b661212bc53f9501",
+    "string-min3": "34fcbfbd0e3647a74191e51af42c29e6",
+    "user": "f94a64ca94cc478f8e9aa7de5d2c7d9f",
+    "user-name-optional": "8373b5194e4470b4307aa8744d111209",
+    "picklist": "44425a7b531a0bad5ece1a25ed5ab955",
+    "array": "ecdc58a8026fffac1e913755d175ab81",
+    "string-max5": "4380ef4dc61e7cef967032907cedc4b1",
+    "string-nested-min2-max5": "12fe14e4d8882eb8b86ab5f484963dc9"
 }

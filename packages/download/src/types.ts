@@ -118,8 +118,7 @@ export interface BatchOptions {
      * request to the earlier host goes without the shared `auth` and `headers`.
      *
      * With no `timeout` here or on the item, an item gets `timeout: { total: '1h' }`.
-     * `timeout: undefined`, here or on the item, means no limit. `{ total: Infinity }` does not: a
-     * timer holds at most 24 days, and an item with a longer `total` fails at once.
+     * `{ total: Infinity }` or `timeout: undefined`, here or on the item, means no limit.
      */
     defaults?: Partial<StitchConfig>;
     /**

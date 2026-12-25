@@ -17,6 +17,7 @@ import {
     cookieSession,
     env,
 } from '../../src/auth';
+import { manualClock } from '../../src/test-clock';
 import { startMockServer } from '../support/mock-server';
 import type { MockServer } from '../support/mock-server';
 
@@ -248,6 +249,54 @@ test("onFailure fires category 'rate-limited' + retryAfter when the login return
         },
     ]);
 });
+
+const NOW = Date.UTC(2023, 10, 14, 22, 13, 20);
+test.each([
+    ['0', {}],
+    ['Tue, 14 Nov 2023 22:13:27 GMT', { retryAfter: 7000 }], // 7 s after NOW
+])(
+    'a rate-limited login with Retry-After: %s is measured on the injected clock',
+    async (header, expected) => {
+        server.route('POST', '/login', {
+            statuses: [429],
+            headers: { 'Retry-After': header },
+            body: { error: 'slow down' },
+        });
+        server.route('GET', '/data', {
+            requireCookie: { name: 'sid' },
+            body: { ok: true },
+        });
+
+        const failures: AuthFailureResult[] = [];
+
+        const data = stitch({
+            baseUrl: server.url,
+            path: '/data',
+            clock: manualClock(NOW),
+            auth: cookieSession({
+                login: loginStitch(server.url),
+                cookie: 'sid',
+                credentialsOf,
+                tenancy: 'app',
+                key: `csh-clock-${header}`,
+                onFailure: (f) => {
+                    failures.push(f);
+                },
+            }),
+        });
+
+        await expect(data()).rejects.toThrow();
+
+        expect(failures).toStrictEqual([
+            {
+                step: 'apply',
+                status: 429,
+                category: 'rate-limited',
+                ...expected,
+            },
+        ]);
+    },
+);
 
 test("onFailure fires category 'network' + error when the login stitch throws", async () => {
     // Point the login at a dead address (a port that refuses connections) so `__raw` throws before

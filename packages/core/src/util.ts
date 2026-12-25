@@ -37,21 +37,47 @@ export function newRunContext(parent?: {
     };
 }
 
+/** The longest delay `setTimeout` takes; past it, it fires after **1ms**. */
+const MAX_DELAY = 2_147_483_647;
+
+/**
+ * `setTimeout` for any delay: one past {@link MAX_DELAY} (a `Retry-After` of a month, a `'30d'`
+ * timeout) is waited out in steps instead of firing at once. Returns the function that stops it.
+ */
+export function startTimer(fn: () => void, ms: number): () => void {
+    let t: ReturnType<typeof setTimeout>;
+    const arm = (left: number): void => {
+        t = setTimeout(
+            () => {
+                if (left > MAX_DELAY) arm(left - MAX_DELAY);
+                else fn();
+            },
+            Math.min(left, MAX_DELAY),
+        );
+    };
+    arm(ms);
+    return () => {
+        clearTimeout(t);
+    };
+}
+
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) {
             reject(abortReason(signal));
             return;
         }
-        const t = setTimeout(resolve, ms);
-        signal?.addEventListener(
-            'abort',
-            () => {
-                clearTimeout(t);
-                reject(abortReason(signal));
-            },
-            { once: true },
-        );
+        const onAbort = (): void => {
+            stop();
+            if (signal) reject(abortReason(signal));
+        };
+        // A sleep that ends on time takes its listener with it: one signal outlives many sleeps
+        // (every poll of a lease wait, every backoff on a caller's long-lived signal).
+        const stop = startTimer(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
     });
 }
 
@@ -76,9 +102,9 @@ export function abortReason(signal: AbortSignal): Error {
 export const systemClock: Clock = {
     now: () => Date.now(),
     sleep: (ms, signal) => sleep(ms, signal),
-    setTimer: (fn, ms) => setTimeout(fn, ms),
-    clearTimer: (handle) => {
-        clearTimeout(handle as ReturnType<typeof setTimeout>);
+    setTimer: startTimer,
+    clearTimer: (stop) => {
+        (stop as () => void)();
     },
 };
 
@@ -289,12 +315,12 @@ export const size = {
 } as const;
 
 /**
- * `setTimeout` clamps any delay past the 32-bit signed ceiling to **1ms**, so a spacing beyond
- * this cannot be honoured — the limiter would run *unlimited* instead of very slowly. Rejected
- * at the grammar (see {@link rate}) rather than clamped: clamping would silently pace FASTER
- * than asked, which is the direction that hurts.
+ * The longest spacing a rate may declare: the ceiling `setTimeout` takes, which an injected
+ * {@link Clock} may be built straight on — past it the limiter would run *unlimited* instead of
+ * very slowly. Rejected at the grammar (see {@link rate}) rather than clamped: clamping would
+ * silently pace FASTER than asked, which is the direction that hurts.
  */
-const MAX_SPACING = 2_147_483_647;
+const MAX_SPACING = MAX_DELAY;
 
 /** The `{ count, per }` a rate token denotes: grants per window, window length in ms. */
 export interface Rate {

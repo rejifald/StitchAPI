@@ -10,8 +10,13 @@
 import { resolveFingerprint } from './fingerprint';
 import type { CachePolicy } from './fingerprint';
 import { xxh128 } from './hash';
-import type { ResolvedCacheOptions, StitchInput, StitchStore } from './types';
-import { parseDuration } from './util';
+import type {
+    AdapterRequest,
+    ResolvedCacheOptions,
+    StitchInput,
+    StitchStore,
+} from './types';
+import { abortReason, parseDuration } from './util';
 
 // The 128-bit synchronous non-crypto key hash now lives in the shared `./hash` module so the cache
 // key (ADR 0003) and the schema fingerprint (ADR 0004) ride one well-tested primitive. Re-exported
@@ -173,36 +178,38 @@ export function deriveCacheKey(
 // A process-local map of in-flight runs keyed by the derived key: the first caller is the
 // LEADER and runs the request; concurrent identical callers are FOLLOWERS that await the
 // leader's one shared promise. A leader failure is NOT shared (the engine catches the rejection
-// and re-runs independently). Aborts are ref-counted: the shared run is dropped — and `onCancel`
-// fired — only when the LAST participant aborts (the bounded slice of cancellation ADR 0002
-// deferred). A `Promise` can't cross processes, so this is in-process by nature (cross-process
-// coalescing is the deferred cluster mode).
+// and re-runs independently). Aborts are ref-counted: a participant that aborts leaves at once with
+// its own reason, and the shared run is dropped — and `onCancel` fired — only when the LAST one does
+// (the bounded slice of cancellation ADR 0002 deferred). A `Promise` can't cross processes, so this
+// is in-process by nature (cross-process coalescing is the deferred cluster mode).
 
 interface Inflight<T> {
     promise: Promise<T>;
     resolve: (value: T) => void;
     reject: (err: unknown) => void;
     refs: number;
-    onCancel?: () => void;
+    onCancel?: (reason: unknown) => void;
 }
 
 /** Options for {@link InflightCoalescer.join}: ref-count this participant via `signal`; the
- *  leader may set `onCancel` to be told when the LAST participant aborts. */
+ *  leader may set `onCancel` to be told when the LAST participant aborts, and with what reason. */
 export interface CoalesceJoinOptions {
-    signal?: AbortSignal;
-    onCancel?: () => void;
+    signal?: AbortSignal | undefined;
+    onCancel?: (reason: unknown) => void;
 }
 
 /** The WRITE end of a shared run: the leader runs the chain and reports the real error to its own
- *  caller. `promise` is here for symmetry only — a leader must never await it (doing so before
- *  `settle`/`fail` deadlocks on itself), which is why rejecting it must be safe with no audience. */
+ *  caller. `promise` tells a leader that joined with a signal of its own abort and nothing else: it
+ *  must never await it alone (doing so before `settle`/`fail` deadlocks on itself), which is why
+ *  rejecting it must be safe with no audience. */
 export interface LeaderClaim<T> {
     leader: true;
     promise: Promise<T>;
     settle: (value: T) => void;
     fail: (err: unknown) => void;
 }
-/** The READ end: a follower has nothing to run, only the leader's one result to await. */
+/** The READ end: a follower has nothing to run, only the leader's one result to await. `promise`
+ *  rejects as soon as the follower's own signal aborts, with that signal's reason. */
 export interface FollowerClaim<T> {
     leader: false;
     promise: Promise<T>;
@@ -217,7 +224,8 @@ export class InflightCoalescer<T> {
 
     /** Join (or start) the in-flight run for `key`. The first caller leads; the rest follow.
      *  Pass a `signal` to ref-count this participant: when every participant has aborted, the
-     *  run is dropped and `onCancel` (set by the leader) is invoked. */
+     *  run is dropped and `onCancel` (set by the leader) is invoked. Nothing stays on the signal
+     *  once the run has settled. */
     join(
         key: string,
         opts?: CoalesceJoinOptions,
@@ -248,21 +256,35 @@ export class InflightCoalescer<T> {
         }
         const self = entry;
         self.refs += 1;
-        if (opts?.signal) {
-            const onAbort = (): void => {
-                self.refs -= 1;
-                if (self.refs <= 0 && this.map.get(key) === self) {
-                    this.map.delete(key);
-                    self.onCancel?.();
-                }
-            };
-            if (opts.signal.aborted) onAbort();
-            else opts.signal.addEventListener('abort', onAbort, { once: true });
+        let { promise } = self;
+        const signal = opts?.signal;
+        if (signal) {
+            // This participant's own view of the shared promise: its abort rejects it alone.
+            promise = new Promise<T>((resolve, reject) => {
+                const onAbort = (): void => {
+                    self.refs -= 1;
+                    if (self.refs <= 0 && this.map.get(key) === self) {
+                        this.map.delete(key);
+                        self.onCancel?.(signal.reason);
+                    }
+                    reject(abortReason(signal));
+                };
+                self.promise
+                    .finally(() => {
+                        signal.removeEventListener('abort', onAbort);
+                    })
+                    .then(resolve, reject);
+                if (signal.aborted) onAbort();
+                else signal.addEventListener('abort', onAbort, { once: true });
+            });
+            promise.catch(() => {
+                /* an offer too: see the shared promise above */
+            });
         }
         if (leading) {
             return {
                 leader: true,
-                promise: self.promise,
+                promise,
                 settle: (value: T) => {
                     if (this.map.get(key) === self) this.map.delete(key);
                     self.resolve(value);
@@ -273,7 +295,94 @@ export class InflightCoalescer<T> {
                 },
             };
         }
-        return { leader: false, promise: self.promise };
+        return { leader: false, promise };
+    }
+}
+
+/** {@link CacheController.join}'s claim for the caller that leads: it runs the request, which then
+ *  belongs to every caller that shares it. */
+export interface SharedLeaderClaim extends LeaderClaim<CacheHit> {
+    /**
+     * Run the request `start` makes, passing its events on to the leader. `start` gets `req` with
+     * the shared run's signal, aborted only when the last caller aborts. A leader that aborts leaves
+     * at once with its own reason; the run then finishes without it, for the callers still waiting,
+     * and a good outcome goes to `publish`. A leader that stays gets the outcome itself, and is the
+     * one to publish it. A run that fails, or that the leader stops reading, fails the claim.
+     */
+    run<E, R extends { ok: boolean }>(
+        req: AdapterRequest,
+        start: (req: AdapterRequest) => AsyncGenerator<E, R>,
+        publish: (end: Extract<R, { ok: true }>) => Promise<void>,
+    ): AsyncGenerator<E, R>;
+}
+
+async function* runShared<E, R extends { ok: boolean }>(
+    claim: LeaderClaim<CacheHit>,
+    shared: AbortSignal,
+    req: AdapterRequest,
+    start: (req: AdapterRequest) => AsyncGenerator<E, R>,
+    publish: (end: Extract<R, { ok: true }>) => Promise<void>,
+): AsyncGenerator<E, R> {
+    const { signal, onProgress } = req;
+    const own: AdapterRequest = { ...req, signal: shared };
+    if (onProgress)
+        own.onProgress = (p) => {
+            if (!left) onProgress(p);
+        };
+    const source = start(own);
+    const fail = (): void => {
+        claim.fail(new Error('cache: leader run failed'));
+    };
+
+    // While the run is going, only the leader's own abort can settle this, with its reason.
+    const gone = claim.promise as Promise<never>;
+    // Whether the leader has aborted. Widened: only `leave` ever sets it.
+    let left = false as boolean;
+    // Called by the abort itself, not when the leader next reads: a leader that aborts and never
+    // reads on would otherwise hold up everyone else.
+    const leave = (): void => {
+        left = true;
+        void finish();
+    };
+    const finish = async (): Promise<void> => {
+        try {
+            let step = await next;
+            while (!step.done) step = await source.next();
+            // A transport may answer a request that was aborted: nobody is left to want it.
+            if (step.value.ok && !shared.aborted) {
+                await publish(step.value as Extract<R, { ok: true }>);
+                return;
+            }
+        } catch {
+            // The leader has its answer already, and the callers still waiting run their own.
+        }
+        fail();
+    };
+
+    let next = source.next();
+    // Once the leader has left, `finish` alone reads the run.
+    const advance = (): void => {
+        if (!left) next = source.next();
+    };
+    signal?.addEventListener('abort', leave, { once: true });
+    let end: R | undefined;
+    try {
+        for (;;) {
+            const step = await Promise.race([gone, next]);
+            // An abort that lands in the same turn as the outcome: `finish` has it, so leave it there.
+            if (left) return await gone;
+            if (step.done) return (end = step.value);
+            yield step.value;
+            advance();
+        }
+    } finally {
+        // From here on an abort changes nothing for the run: it has its outcome.
+        signal?.removeEventListener('abort', leave);
+        if (!left) {
+            // A reader that walked away stops the run where it stands, so it gives its slot back.
+            await source.return(undefined as never);
+            if (!end?.ok) fail();
+        }
     }
 }
 
@@ -368,8 +477,12 @@ export interface CacheController {
     readonly reason: string;
     /** Should a hit be re-validated against the output schema? True exactly when policy is 'revalidate'. */
     readonly revalidateOnHit: boolean;
-    /** Join (or start) the in-process coalesced run for `key`. */
-    join(key: string): LeaderClaim<CacheHit> | FollowerClaim<CacheHit>;
+    /** Join (or start) the in-process coalesced run for `key`. `signal` is the caller's own: its
+     *  abort takes this caller out of the run and nobody else. Throws the reason if it already has. */
+    join(
+        key: string,
+        signal?: AbortSignal,
+    ): SharedLeaderClaim | FollowerClaim<CacheHit>;
     /** Coalescing mode after resolving the v1 store-aware default. */
     readonly coalesce: 'process' | false;
     /** Bulk-invalidate every entry this stitch produced (per-stitch generation bump). */
@@ -487,8 +600,22 @@ export function createCache(opts: CacheControllerOptions): CacheController {
             return deriveCacheKey(scoped, explicitVary, userKey);
         },
 
-        join(key) {
-            return coalescer.join(key);
+        join(key, signal) {
+            if (signal?.aborted) throw abortReason(signal);
+            const shared = new AbortController();
+            const claim = coalescer.join(key, {
+                signal,
+                onCancel: (reason) => {
+                    shared.abort(reason);
+                },
+            });
+            return claim.leader
+                ? {
+                      ...claim,
+                      run: (req, start, publish) =>
+                          runShared(claim, shared.signal, req, start, publish),
+                  }
+                : claim;
         },
 
         async invalidate() {

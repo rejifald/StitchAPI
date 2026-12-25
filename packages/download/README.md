@@ -139,20 +139,18 @@ queue or a retry backoff counts too. `idle: Infinity` turns it off.
 
 Every item has three limits, so a slow or endless response can't hold a slot or fill memory for good:
 
-| Limit         | Default                    | Change it                                                    |
-| ------------- | -------------------------- | ------------------------------------------------------------ |
-| No new bytes  | `idle: '5m'`               | `idle: '30s'`, or `Infinity` for none                        |
-| Total time    | `timeout: { total: '1h' }` | your own `timeout`, or `timeout: undefined` for none         |
-| Response size | `body: '1gb'`              | `body: '50mb'` (≡ `{ max: '50mb' }`), or `Infinity` for none |
+| Limit         | Default                    | Change it                                                     |
+| ------------- | -------------------------- | ------------------------------------------------------------- |
+| No new bytes  | `idle: '5m'`               | `idle: '30s'`, or `Infinity` for none                         |
+| Total time    | `timeout: { total: '1h' }` | `timeout: { total: '2h' }`, or `{ total: Infinity }` for none |
+| Response size | `body: '1gb'`              | `body: '50mb'` (≡ `{ max: '50mb' }`), or `Infinity` for none  |
 
 An item over `body` is aborted as soon as the declared or the received size passes the limit, and
 rejects with a `DownloadTooLargeError`, code `TOO_LARGE`, not retryable. The limit is per item, and up
 to `concurrency` items buffer at once.
 
-Set `timeout` on an item, or under `defaults` for the whole batch. `timeout: { total: Infinity }` doesn't
-lift the limit: a timer holds at most 24 days, and an item with a longer `total` fails at once. An item
-whose `timeout` is `undefined` has no limit on its total time, also when `defaults` sets one. (Where
-TypeScript's `exactOptionalPropertyTypes` rejects that, `'24d'` is the longest `total`.)
+Set `timeout` on an item, or under `defaults` for the whole batch. `timeout: undefined` lifts the limit
+too, also on one item when `defaults` sets a `timeout`.
 
 The limits and `cancel` end a request through its `signal`, so a custom `adapter` has to honour it.
 

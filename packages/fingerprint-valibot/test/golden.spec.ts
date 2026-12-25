@@ -2,7 +2,7 @@
 //
 // Tokens are cache keys. This file pins the exact token each representative schema
 // hashes to today, so a walker change that moves ANY token fails here until the
-// `vfp1` tag in `src/index.ts` is bumped AND `golden.json` is regenerated
+// `vfp2` tag in `src/index.ts` is bumped AND `golden.json` is regenerated
 // (`UPDATE_GOLDEN=1 pnpm --filter @stitchapi/fingerprint-valibot test`). The tag is
 // hashed into every token, so the pin covers the tag as well as the walker.
 import { valibotFingerprinter } from '../src';
@@ -24,6 +24,9 @@ const schemas: Record<string, () => unknown> = {
         v.object({ id: v.number(), name: v.optional(v.string()) }),
     picklist: () => v.picklist(['a', 'b']),
     array: () => v.array(v.string()),
+    'string-max5': () => v.pipe(v.string(), v.maxLength(5)),
+    'string-nested-min2-max5': () =>
+        v.pipe(v.pipe(v.string(), v.minLength(2)), v.maxLength(5)),
 };
 
 const token = (label: string): string | null =>
@@ -35,6 +38,7 @@ const distinct: [string, string][] = [
     ['string-min2', 'string-min3'],
     ['user', 'user-name-optional'],
     ['string', 'number'],
+    ['string-max5', 'string-nested-min2-max5'],
 ];
 
 describe('Valibot golden tokens', () => {

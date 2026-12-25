@@ -4,8 +4,8 @@
 //   backoffDelay   — fixed (constant), expo (2^(attempt-2), clamped at attempt 1), the backoff.max cap,
 //                    and expo-jitter (the default) staying within [0, computed) and under backoff.max.
 //   parseRetryAfter— nullish/empty → undefined, delta-seconds → ms (whitespace tolerated), an
-//                    HTTP-date → ms-until-then against the clock, a past date clamped to 0, and an
-//                    unparseable value → undefined.
+//                    HTTP-date (all three RFC 9110 spellings, read as UTC) → ms-until-then against
+//                    the clock, and zero, past or malformed values → undefined, never 0.
 import { backoffDelay, parseRetryAfter } from '../src/resilience';
 import { manualClock } from '../src/test-clock';
 import type { RetryOptions } from '../src/types';
@@ -64,7 +64,6 @@ describe('parseRetryAfter', () => {
     test('delta-seconds → milliseconds (whitespace tolerated)', () => {
         expect(parseRetryAfter('120')).toBe(120_000);
         expect(parseRetryAfter('  120  ')).toBe(120_000);
-        expect(parseRetryAfter('0')).toBe(0);
     });
 
     test('an HTTP-date → ms until then, measured against the clock', () => {
@@ -73,13 +72,58 @@ describe('parseRetryAfter', () => {
         expect(parseRetryAfter(header, manualClock(base))).toBe(10_000);
     });
 
-    test('a past HTTP-date clamps to 0', () => {
-        const base = 1_700_000_000_000;
-        const header = new Date(base - 5_000).toUTCString();
-        expect(parseRetryAfter(header, manualClock(base))).toBe(0);
+    // The three spellings of one instant (RFC 9110 §5.6.7), 10 s after `base`. All are UTC, so
+    // the result must not depend on the host's `TZ`.
+    const base = Date.UTC(2023, 10, 14, 22, 13, 20);
+    const spellings = [
+        'Tue, 14 Nov 2023 22:13:30 GMT',
+        'Tuesday, 14-Nov-23 22:13:30 GMT',
+        'Tue Nov 14 22:13:30 2023',
+    ];
+
+    test.each(spellings)('reads %s as UTC', (header) => {
+        expect(parseRetryAfter(header, manualClock(base))).toBe(10_000);
     });
 
-    test('an unparseable value → undefined', () => {
-        expect(parseRetryAfter('not-a-date')).toBeUndefined();
+    test('asctime pads a one-digit day with a space', () => {
+        const clock = manualClock(Date.UTC(1994, 10, 6, 8, 49, 27));
+        expect(parseRetryAfter('Sun Nov  6 08:49:37 1994', clock)).toBe(10_000);
+    });
+
+    test('an RFC 850 year is read at most 50 years ahead, else in the past', () => {
+        const at = (yy: string) =>
+            parseRetryAfter(
+                `Sunday, 06-Nov-${yy} 08:49:37 GMT`,
+                manualClock(base),
+            );
+        expect(at('73')).toBe(Date.UTC(2073, 10, 6, 8, 49, 37) - base);
+        expect(at('74')).toBeUndefined(); // 1974, not 2074
+        expect(at('94')).toBeUndefined();
+    });
+
+    test.each(spellings)('%s at or before the clock → undefined', (header) => {
+        for (const now of [base + 10_000, base + 15_000]) {
+            expect(parseRetryAfter(header, manualClock(now))).toBeUndefined();
+        }
+    });
+
+    test.each([
+        '0',
+        '00',
+        '+120',
+        '1.5',
+        '-5',
+        '-30',
+        '120s',
+        'not-a-date',
+        '2099-01-01T00:00:00Z',
+        '2099-01-01',
+        'Nov 14 2099',
+        'Tue, 14 Nov 2099 22:13:30',
+        'Tue, 14 Nov 2099 22:13:30 +0200',
+        'Tue, 14 Foo 2099 22:13:30 GMT',
+        'Tue, 14 Nov 2099 99:13:30 GMT',
+    ])('%s → undefined', (value) => {
+        expect(parseRetryAfter(value, manualClock(base))).toBeUndefined();
     });
 });

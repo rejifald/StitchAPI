@@ -93,7 +93,8 @@ groups it implements:
   ignores a half pair and quietly stays per-process) — fills to
   the cap then refuses, a release frees a slot, re-leasing renews rather than
   taking a second slot, a lapsed holder's slot comes back, releasing an unheld
-  token is a no-op, 20 concurrent callers on 5 slots yield exactly 5 winners, and
+  token is a no-op, neither a shorter lease nor a release cuts another holder's
+  lease short, 20 concurrent callers on 5 slots yield exactly 5 winners, and
   semaphores are isolated by key.
 
 A missing group is not a violation — `@stitchapi/cloudflare-kv`, a `get`/`set`

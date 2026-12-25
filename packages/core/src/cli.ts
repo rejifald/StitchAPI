@@ -438,7 +438,7 @@ usage:
   stitch run <name> [--module <path>] [--trace[=console|<path>]] [--flags…]   run a stitch, stream JSONL events
   stitch trace [--file <path>] [--since 1h] [--name <x>] [--json]
   stitch serve [--module <path>] [--port <n>] [--host <h>] [--disclose]   HTTP: POST /stitch/:name
-  stitch mcp [--module <path>]                               MCP over stdio (run_stitch)
+  stitch mcp [--module <path>] [--max-result <size>]         MCP over stdio (run_stitch)
   stitch diagram [--module <path>] [--name <name>]           Mermaid flowchart of the stitches
   stitch export --openapi [--module <path>] [--title <t>] [--api-version <v>]   emit an OpenAPI 3.1 spec
   stitch from-curl '<curl>' | --from-har <file> [--response <f|->] [--zod] [--name <export>]   scaffold a stitch from one example
@@ -461,6 +461,11 @@ serve:
                reason phrase ("Bad Gateway"), and an SSE stream drops the upstream URL and
                each step's detail, so an upstream's wording or an internal hostname stays
                on the server
+
+mcp:
+  --max-result <size>   withhold a run_stitch result over this size (64kb, 1mb or a byte
+                        count): the model gets an error telling it to narrow the input.
+                        Off by default.
 
 diagram:
   --name <name>   diagram only this stitch (by export name)
@@ -646,19 +651,32 @@ async function serveCommand(args: string[], io: CliIO): Promise<number> {
     return 0;
 }
 
-// stitch mcp [--module <path>] — expose the registry to agents over MCP (stdio).
+// stitch mcp [--module <path>] [--max-result <size>] — expose the registry to agents over MCP (stdio).
 // JSON-RPC speaks on stdout; the startup notice goes to stderr to keep stdout clean.
 async function mcpCommand(args: string[], io: CliIO): Promise<number> {
     let modulePath: string | undefined;
+    let maxResult: string | undefined;
     for (let i = 0; i < args.length; i++) {
-        const a = args[i];
+        const a = args[i] ?? '';
         if (a === '--module' || a === '-m') modulePath = args[++i];
+        // A flag with no value is `''`, which the server refuses — never "no limit".
+        else if (a === '--max-result') maxResult = args[++i] ?? '';
+        else if (a.startsWith('--max-result='))
+            maxResult = a.slice('--max-result='.length);
     }
 
     const registry = await loadRegistryOrReport(modulePath, io);
     if (registry === undefined) return 1;
 
-    serveStdio(registry);
+    try {
+        serveStdio(
+            registry,
+            maxResult === undefined ? {} : { server: { result: maxResult } },
+        );
+    } catch (e) {
+        io.writeErr(`stitch mcp: ${(e as Error).message}\n`);
+        return 1;
+    }
     io.writeErr(
         `stitch mcp: ${Object.keys(registry).length} stitch(es) over MCP (stdio); run_stitch tool ready\n`,
     );

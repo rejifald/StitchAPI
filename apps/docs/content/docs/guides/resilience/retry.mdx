@@ -59,6 +59,10 @@ header for, so when the server tells you when to come back, guessing at a curve
 instead is strictly worse information. Set `respect: false` to force the computed
 curve regardless.
 
+The value must be a positive number of seconds or an HTTP-date later than the
+stitch's clock. A zero, past or malformed value counts as no header, so the
+computed backoff applies and `Retry-After: 0` never means "retry now".
+
 There is deliberately no ceiling on an honored `Retry-After`. A server asking for
 five minutes gets five minutes, because the place to say how long you're willing
 to wait is [`timeout.total`](/docs/guides/resilience/timeout) — one patience

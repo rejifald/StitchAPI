@@ -32,12 +32,6 @@ const fixtures: FingerprintFixtures = {
             a: std(() => S.Struct({ id: S.Number, name: S.String })),
             b: std(() => S.Struct({ name: S.String, id: S.Number })),
         },
-        {
-            // Union member order is irrelevant — members are sorted.
-            label: 'union-order',
-            a: std(() => S.Union([S.String, S.Number])),
-            b: std(() => S.Union([S.Number, S.String])),
-        },
     ],
     distinct: [
         { label: 'string', schema: std(() => S.String) },
@@ -139,6 +133,16 @@ describe('@stitchapi/fingerprint-effect', () => {
     it('declares the effect vendor and a supported range', () => {
         expect(effectFingerprinter.vendor).toBe('effect');
         expect(effectFingerprinter.range).toBe('^4.0.0');
+    });
+
+    // The first matching member decides which keys survive the decode.
+    it('separates the order of overlapping union members', () => {
+        const token = (schema: unknown): string | null =>
+            effectFingerprinter.fingerprint(std(() => schema)()).token;
+        const a = S.Struct({ a: S.String });
+        const b = S.Struct({ a: S.String, b: S.String });
+        expect(token(S.Union([a, b]))).not.toBeNull();
+        expect(token(S.Union([b, a]))).not.toBe(token(S.Union([a, b])));
     });
 
     it('abstains (null) on an opaque refinement but fingerprints its base type', () => {

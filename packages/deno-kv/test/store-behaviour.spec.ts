@@ -499,6 +499,90 @@ describe('denoKvStore — increment without a window', () => {
     });
 });
 
+describe('denoKvStore — the semaphore entry outlives its holders, and no longer', () => {
+    // Deno KV's `set` replaces an entry's expiry with its value, so each `lease` and `release`
+    // decides when the whole semaphore goes. Sized by the last writer, that frees live slots;
+    // left out, it keeps a dead entry for good.
+    const DAY = 24 * 60 * 60_000;
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    test('every commit carries a positive expireIn, release included', async () => {
+        const rec = recordingKv();
+        const store = denoKvStore(rec.kv);
+        await store.lease!('sem', 'a', 2, 1_000, Date.now());
+        await store.lease!('sem', 'b', 2, 1_000, Date.now());
+        await store.release!('sem', 'a');
+        await store.release!('sem', 'b');
+
+        expect(rec.atomicSets).toHaveLength(4);
+        for (const s of rec.atomicSets) expect(s.expireIn).toBeGreaterThan(0);
+    });
+
+    test('the last release leaves no entry behind', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(0);
+        const kv = expiryKv();
+        const store = denoKvStore(kv);
+        await store.lease!('sem', 'a', 1, 60_000, 0);
+        await store.release!('sem', 'a');
+
+        vi.setSystemTime(10);
+        expect((await kv.get(['sem'])).value).toBeNull();
+    });
+
+    test('an entry whose last holder crashed goes away by itself', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(0);
+        const kv = expiryKv();
+        const store = denoKvStore(kv);
+        await store.lease!('sem', 'crashed', 2, 60_000, 0);
+        await store.lease!('sem', 'b', 2, 60_000, 0);
+        await store.release!('sem', 'b');
+
+        vi.setSystemTime(2 * DAY);
+        expect((await kv.get(['sem'])).value).toBeNull();
+    });
+
+    test('a shorter lease, granted or refused, never cuts a longer holder short', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(0);
+        const store = denoKvStore(expiryKv());
+        expect(await store.lease!('granted', 'long', 2, 60_000, 0)).toBe(true);
+        expect(await store.lease!('granted', 'short', 2, 100, 0)).toBe(true);
+        expect(await store.lease!('refused', 'long', 1, 60_000, 0)).toBe(true);
+        expect(await store.lease!('refused', 'short', 1, 100, 0)).toBe(false);
+
+        vi.setSystemTime(59_999);
+        expect(await store.lease!('granted', 'c', 1, 100, 59_999)).toBe(false);
+        expect(await store.lease!('refused', 'c', 1, 100, 59_999)).toBe(false);
+    });
+
+    test.each([
+        ['far behind the wall clock (an injected clock)', 1_000],
+        ['ten minutes behind it (skew)', 1_766_000_000_000 - 600_000],
+        ['ten minutes ahead of it (skew)', 1_766_000_000_000 + 600_000],
+    ])(
+        'a release keeps the other holders when the lease clock is %s',
+        async (_name, at) => {
+            vi.useFakeTimers();
+            const start = 1_766_000_000_000;
+            vi.setSystemTime(start);
+            const store = denoKvStore(expiryKv());
+            await store.lease!('sem', 'a', 2, 60_000, at);
+            await store.lease!('sem', 'b', 2, 60_000, at);
+            await store.release!('sem', 'a');
+
+            vi.setSystemTime(start + 59_999);
+            expect(await store.lease!('sem', 'c', 1, 100, at + 59_999)).toBe(
+                false,
+            );
+        },
+    );
+});
+
 describe('denoKvStore — keys & lifecycle', () => {
     test('maps a string key to a flat one-segment array key by default', async () => {
         const rec = recordingKv();

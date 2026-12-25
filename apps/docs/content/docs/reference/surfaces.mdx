@@ -225,6 +225,12 @@ ends. One difference: opening a stream **charges the rate limiter** but **never
 holds a concurrency slot**, so a long-lived connection can't pin a
 [seam](/docs/concepts/the-seam)'s concurrency budget.
 
+[`cache`](/docs/reference/config-types) does nothing on a streaming surface,
+whether the stitch sets it or inherits it. Every call opens the stream, and the
+run emits one `progress` event with phase `cache` and detail
+`bypass: streaming response`. A `sensitive` stitch never uses its `cache`, and
+emits no such event.
+
 ## Validating streamed values
 
 A streaming surface has no single response body, so an `output` contract

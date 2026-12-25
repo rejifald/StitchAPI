@@ -22,7 +22,7 @@ import type {
     Stitch,
     StitchInput,
 } from './types';
-import { envelope, scrubUrl, topLevelQueryIndex } from './util';
+import { envelope, parseBytes, scrubUrl, topLevelQueryIndex } from './util';
 import { bigintAsString } from './wire-json';
 
 import type { Readable, Writable } from 'node:stream';
@@ -200,15 +200,58 @@ export interface McpServer {
     handle(message: JsonRpcMessage): Promise<JsonRpcMessage | null>;
 }
 
+// The size guard: a result over the limit is withheld whole, never cut — half a JSON document reads
+// as a complete, wrong answer. It says the call ran, so an agent does not blindly repeat a write.
+function boundResult(result: ToolResult, limit: number): ToolResult {
+    const text = result.content[0]?.text;
+    if (text === undefined) return result;
+    const bytes = new TextEncoder().encode(text).byteLength;
+    if (bytes <= limit) return result;
+    return errorResult(
+        `The call ran, but its result is ${bytes} bytes, over the ${limit}-byte limit, ` +
+            'so none of it is returned: narrow the input (a filter, a page size, an id).',
+    );
+}
+
+// Unlike the other size caps there is no default to fall back to, so a token `size.parse` cannot
+// read would leave the result unbounded (CONTRACT.md P25 forbids that). It throws instead.
+function resultLimit(result: McpServerOptions['result']): number | undefined {
+    const max = envelope(result, 'max')?.max;
+    if (max === undefined) return undefined;
+    const limit = parseBytes(max);
+    if (limit === undefined || Number.isNaN(limit))
+        throw new TypeError(
+            `bad result.max: ${String(max)} is not a size ('64kb', '1mb' or a byte count)`,
+        );
+    return limit;
+}
+
+/** How large a stitch's result may be when it goes to the model. */
+export interface McpResultOptions {
+    /**
+     * Ceiling on a `run_stitch` result, in UTF-8 bytes of the text the model would receive. A raw
+     * byte count or a size token — `65536` or `'64kb'` (powers of 1024), parsed by the shared
+     * `size.parse`. A result over it is not delivered: the model gets a tool error naming both
+     * sizes. An unparseable token throws when the server is built. Default: no limit.
+     */
+    max?: number | string;
+}
+
 /**
  * Identity a server reports in its `initialize` result, mapped straight onto MCP's `serverInfo`
  * object (CONTRACT.md P22 — the field names are the standard's). `name` defaults to `stitchapi`
  * and `version` to the build-time package version, so naming the server is the only field a host
  * normally sets — hence the `server: 'orders-api'` shorthand at every slot that takes this.
+ * `result` is not part of the identity: it bounds what `run_stitch` returns.
  */
 export interface McpServerOptions {
     name?: string;
     version?: string;
+    /**
+     * Opt-in size guard for a `run_stitch` result — {@link McpResultOptions}, or its one field's
+     * scalar (CONTRACT.md P12): `result: '64kb'` ≡ `result: { max: '64kb' }`.
+     */
+    result?: number | string | AtLeastOne<McpResultOptions>;
 }
 
 // Build an MCP server over a stitch registry. `handle()` maps one JSON-RPC message to
@@ -224,6 +267,7 @@ export function createMcpServer(
         name: opts?.name ?? SERVER_NAME,
         version: opts?.version ?? SERVER_VERSION,
     };
+    const limit = resultLimit(opts?.result);
 
     async function callRunStitch(args: unknown): Promise<ToolResult> {
         // `arguments` itself must be an object: `null`, a number, an array or a string is malformed.
@@ -243,7 +287,8 @@ export function createMcpServer(
         try {
             const stitch = selectStitch(registry, a.name);
             const value = await stitch(sanitizeAgentInput(stitch, a.input));
-            return textResult(value);
+            const result = textResult(value);
+            return limit === undefined ? result : boundResult(result, limit);
         } catch (e) {
             return failure(e);
         }

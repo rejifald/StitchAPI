@@ -1376,6 +1376,14 @@ const MAX_CAP_ALLOW = new Map([
         'DownloadBodyOptions.max',
         "ceiling on one item's buffered response body in BYTES — the same dimension, envelope name and `body: '50mb'` shorthand as ServeBodyOptions.max, on the receiving side (P16/P25)",
     ],
+    [
+        'McpResultOptions.max',
+        'ceiling on a run_stitch result in UTF-8 BYTES of the text the model receives — a magnitude, unsuffixed because bytes are the house size unit (P25)',
+    ],
+    [
+        'StitchToolResultOptions.max',
+        'the Vercel AI adapter twin of McpResultOptions.max — the same BYTE ceiling on a tool result (P1, P25)',
+    ],
 ]);
 
 // A `max` cap: bare `max`, or `max`-prefixed. Both are P4's target — the sweep record fixed

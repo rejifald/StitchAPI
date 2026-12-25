@@ -587,7 +587,8 @@ describe('limits on one item', () => {
             const none = {
                 timeout: undefined,
             } as unknown as Partial<StitchConfig>;
-            for (const timeout of [longer, none])
+            const endless = { timeout: { total: Infinity } };
+            for (const timeout of [longer, endless, none])
                 expect(await run(timeout)).toMatchObject({
                     error: { status: 503 },
                 });

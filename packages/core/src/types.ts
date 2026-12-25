@@ -81,7 +81,7 @@ export interface DriftFinding {
     path: string;
     change: DriftChange;
     detail?: string;
-    /** Concrete-index path for the first occurrence of this finding within an array summary (e.g. `"items[3].x"`). Present only on array-collapsed findings (ADR 0017). */
+    /** Concrete-index path (e.g. `"items[3].x"`), present only when `path` goes through an array: the first occurrence within a soft array summary (ADR 0017), or the failing element itself on a hard `invalid` finding. */
     sample?: string;
 }
 export interface DriftOptions {
@@ -582,6 +582,24 @@ export type MultipartOnlyOnMultipartBody<C> =
               }
         : unknown;
 /**
+ * Compile-time guard: a paginated run is dispatched before the cache lookup (`engine.ts`
+ * `execute`), so a `cache` authored beside `paginate` in the SAME config literal is never read or
+ * written. Intersecting the config with this makes `cache` unsatisfiable in that case.
+ *
+ * LITERAL-ONLY, like {@link OneEndpointSpelling}: a `cache` inherited from a `seam` or an
+ * `extends` fragment stays legal on a paginated member, because a shared cache next to one
+ * paginated endpoint is an ordinary config. It has no effect on that member.
+ *
+ * Making pagination cacheable later means removing this guard, which is not a breaking change.
+ */
+export type NoCacheOnPaginate<C> = C extends { paginate: unknown }
+    ? C extends { cache: unknown }
+        ? {
+              cache?: ConfigError<'`cache` does not apply to a paginated stitch — every call requests every page. Drop `cache`, or drop `paginate`'>;
+          }
+        : unknown
+    : unknown;
+/**
  * Compile-time guard: `url` is the COMPLETE endpoint, so a `baseUrl`/`path` authored beside it in
  * the SAME config literal is dead config — `buildRequest` (`engine.ts`) takes the `url` branch and
  * neither sibling is ever read. Intersecting the config with this makes the offending slot
@@ -628,15 +646,37 @@ export type OneEndpointSpelling<C> = C extends { url: unknown }
  * Applied to `stitch` / `Seam.stitch` only. `graphql()` and `Seam.graphql()` select the surface
  * themselves and REQUIRE `document`, so the guard would be wrong there.
  *
- * Reads the COMPOSED config via {@link Layers}, so a surface inherited through `extends` counts —
- * `stitch({ extends: [gqlBase], document })` is legal when `gqlBase` supplies `kind`.
+ * The other half: `operationName` names an operation INSIDE `document`, so with the surface selected
+ * and no layer supplying a `document` it is just as dead — the surface would send an empty query.
+ * That is rejected too.
+ *
+ * Reads the COMPOSED config via {@link Layers}, so a surface or a `document` inherited through
+ * `extends` counts — `stitch({ extends: [gqlBase], document })` is legal when `gqlBase` supplies
+ * `kind`.
+ *
+ * RESIDUAL LIMITS of the `document` question. It fails open, as the sibling guards do: the error
+ * sits on the literal's `operationName`, so a name living entirely in a fragment is not reported.
+ * It also fails CLOSED: a `document` that the types cannot see (a `seam()`'s shared fragment, a
+ * widened `extends` list, a `Partial<StitchConfig>` fragment) does not count, so write it where the
+ * compiler can read it.
  */
 export type GraphqlOnlyOnGraphqlSurface<C> =
     AnyLayer<Layers<C>, { document: unknown }> extends true
         ? GraphqlSurfaceSomewhere<C>
         : AnyLayer<Layers<C>, { operationName: unknown }> extends true
-          ? GraphqlSurfaceSomewhere<C>
+          ? OperationNameWithoutDocument<C>
           : unknown;
+
+/**
+ * Tail of {@link GraphqlOnlyOnGraphqlSurface} for an `operationName` that no layer gives a
+ * `document`: a missing surface is reported first, otherwise the missing document.
+ */
+type OperationNameWithoutDocument<C> =
+    AnyLayer<Layers<C>, { kind: { id: 'graphql' } }> extends true
+        ? {
+              operationName?: ConfigError<'`operationName` names an operation inside `document`, and no layer supplies one — add `document`'>;
+          }
+        : GraphqlSurfaceSomewhere<C>;
 
 /** Shared tail of {@link GraphqlOnlyOnGraphqlSurface}: allow iff some layer selects the surface. */
 type GraphqlSurfaceSomewhere<C> =
@@ -1118,12 +1158,19 @@ export interface RetryOptions {
      * ignoring it means guessing at a number the server already told us. Set `false` to force the
      * computed curve regardless.
      *
+     * A zero, past or malformed value (anything but positive delta-seconds or a future HTTP-date)
+     * counts as no header, so the computed `backoff` applies: it never means "retry now".
+     *
      * There is deliberately NO ceiling on the honored wait — `timeout.total` already bounds every
      * sleep in the attempt loop (one patience budget, not two), and the wait aborts with the
      * request signal. A stitch with no `timeout.total` waits as long as the server asks.
      */
     respect?: boolean;
 }
+/**
+ * The limits of a stitch or a `seam`. There is no priority option: no field lets one call overtake
+ * another inside a shared budget. A custom `store` can.
+ */
 export interface ThrottleOptions {
     /**
      * Target pace as a `"count/interval"` string — `'2/s'`, `'1000/h'`, `'100/15m'`, `'2/500ms'`.
@@ -1159,6 +1206,9 @@ export interface ThrottleOptions {
      * verbs (ADR 0025) — `memoryStore`, `@stitchapi/redis`, `@stitchapi/deno-kv` — with no config
      * change: `concurrency: 10` then means ten in flight across every worker on that store, not
      * ten each. See {@link ThrottleOptions.lease} for the one knob that comes with it.
+     *
+     * Waiting calls are admitted first-in, first-out with no `store`, or a store without the lease
+     * verbs. On a store that has them (a `seam` given none included) they poll, in no fixed order.
      */
     concurrency?: number;
     /**
@@ -1196,9 +1246,12 @@ export interface ThrottleOptions {
  * Options for one throttle `acquire`. `rateOnly` charges the rate limiter but takes NO concurrency
  * slot — for streaming surfaces (`sse`/`stream`), whose long-lived connection must not pin a slot
  * (ADR 0005 Decision 12). A rate-only acquire is NOT paired with a `release` (nothing was held).
+ * `signal` aborts when the caller gives up (its own abort, or `timeout.total`), so a gate that
+ * polls for a slot can stop. An acquire that rejects, for any reason, holds nothing.
  */
 export interface AcquireOptions {
     rateOnly?: boolean;
+    signal?: AbortSignal;
 }
 export interface TimeoutOptions {
     /**
@@ -2637,6 +2690,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -2647,7 +2701,7 @@ export interface Seam {
      * Non-inferring fallback: a path string or a `string | Partial<StitchConfig>` value (see
      * {@link StitchFn}). `C` is captured only to re-apply the dead-config guards
      * ({@link NoUnknownConfigKeys}, {@link OneEndpointSpelling},
-     * {@link MultipartOnlyOnMultipartBody},
+     * {@link NoCacheOnPaginate}, {@link MultipartOnlyOnMultipartBody},
      * {@link GraphqlOnlyOnGraphqlSurface}, {@link WireBodyFixedByGraphql},
      * {@link RequestShapeFixedByDownload}) — see {@link StitchFn}'s fallback for why.
      */
@@ -2660,6 +2714,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -2679,6 +2734,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             NoWireBodyOnGraphql<C>,

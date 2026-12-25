@@ -10,7 +10,8 @@
 // Structural, version-bridged: it imports nothing from `ai`, and the returned tool
 // carries BOTH `parameters` (AI SDK v4) and `inputSchema` (v5) pointing at one
 // schema, so it drops into either. `ai` is an OPTIONAL peer.
-import type { Stitch } from 'stitchapi';
+import { size } from 'stitchapi';
+import type { AtLeastOne, Stitch } from 'stitchapi';
 
 // ---------------------------------------------------------------------------
 // The structural call contract
@@ -117,6 +118,58 @@ export function stitchExecute<T>(
 }
 
 // ---------------------------------------------------------------------------
+// The result size guard
+// ---------------------------------------------------------------------------
+
+/**
+ * How large a stitch's result may be when it goes to the model.
+ *
+ * @experimental
+ */
+export interface StitchToolResultOptions {
+    /**
+     * Ceiling on the result, in UTF-8 bytes of the text the model would receive (a string raw,
+     * anything else as JSON). A raw byte count or a size token — `65536` or `'64kb'` (powers of
+     * 1024), parsed by core's `size.parse`. Over it, `execute` rejects and none of the result is
+     * delivered. An unparseable token throws from `stitchTool`. Default: no limit.
+     */
+    max?: number | string;
+}
+
+/** Wrap `execute` in the size guard; with no limit set it is returned untouched. */
+function boundExecute<Args, Output>(
+    execute: ToolExecute<Args, Output>,
+    result: StitchToolOptions<Args, unknown>['result'],
+): ToolExecute<Args, Output> {
+    const max = typeof result === 'object' ? result.max : result;
+    if (max === undefined) return execute;
+    const limit = size.parse(max);
+    // There is no default cap to fall back to, so a typo must not mean "unbounded" (P25).
+    if (limit === undefined || Number.isNaN(limit))
+        throw new TypeError(
+            `bad result.max: ${String(max)} is not a size ('64kb', '1mb' or a byte count)`,
+        );
+    return async (args, options) => {
+        const value = await execute(args, options);
+        // `JSON.stringify` returns `undefined` for a void result (typed `string`).
+        const text: unknown =
+            typeof value === 'string'
+                ? value
+                : JSON.stringify(value, (_key, v: unknown) =>
+                      typeof v === 'bigint' ? String(v) : v,
+                  );
+        if (typeof text !== 'string') return value;
+        const bytes = new TextEncoder().encode(text).byteLength;
+        if (bytes <= limit) return value;
+        // The same message the MCP server sends.
+        throw new Error(
+            `The call ran, but its result is ${bytes} bytes, over the ${limit}-byte limit, ` +
+                'so none of it is returned: narrow the input (a filter, a page size, an id).',
+        );
+    };
+}
+
+// ---------------------------------------------------------------------------
 // stitchTool — the full tool object
 // ---------------------------------------------------------------------------
 
@@ -148,6 +201,11 @@ export interface StitchToolOptions<Args, Input> {
     inputSchema: unknown;
     /** Map the model's args onto the stitch input. Default: the args ARE the input. */
     toInput?: (args: Args) => Input;
+    /**
+     * Opt-in size guard for the result — {@link StitchToolResultOptions}, or its one field's
+     * scalar (CONTRACT.md P12): `result: '64kb'` ≡ `result: { max: '64kb' }`.
+     */
+    result?: number | string | AtLeastOne<StitchToolResultOptions>;
 }
 
 /**
@@ -260,6 +318,9 @@ export function stitchTool<T>(
             : {}),
         parameters: options.inputSchema,
         inputSchema: options.inputSchema,
-        execute: stitchExecute(stitch, options.toInput),
+        execute: boundExecute(
+            stitchExecute(stitch, options.toInput),
+            options.result,
+        ),
     };
 }

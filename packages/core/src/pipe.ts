@@ -17,7 +17,8 @@
 //
 // Every parallel combinator AUTO-CANCELS the members that can no longer affect the result — `all` on
 // the first failure, `any` on the first success, `race` on the first settle — via a per-group
-// `AbortSignal` linked to the caller's. There is deliberately NO `allSettled` (best-effort) variant;
+// `AbortSignal` linked to the caller's. A cancelled member says nothing about its host, so its circuit
+// breaker counts the call neither as a failure nor as a success. There is deliberately NO `allSettled` (best-effort) variant;
 // for that, compose `.safe()` members by hand. Bundle-frugal: reached only through this subpath.
 import { linkedController } from './abort';
 import type { Args } from './infer';
