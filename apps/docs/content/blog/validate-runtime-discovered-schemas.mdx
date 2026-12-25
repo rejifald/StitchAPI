@@ -24,9 +24,15 @@ The schema reaches you as JSON Schema, whatever delivered it. `JsonSchema.adapt`
 // @noErrors
 import { JsonSchema } from '@stitchapi/json-schema';
 import Ajv from 'ajv';
+import RE2 from 're2';
 import { compile } from 'stitchapi';
 
-const ajv = new Ajv(); // your app's configured engine — formats, keywords, $refs, draft
+// Run `pattern` on RE2, which takes linear time whatever the expression.
+const regExp = Object.assign(
+    (pattern: string, flags: string) => new RE2(pattern, flags),
+    { code: 'new RE2' }, // read by Ajv's standalone code generator
+);
+const ajv = new Ajv({ code: { regExp } }); // plus your formats, keywords, $refs, draft
 // `schema` is JSON Schema you obtained at runtime — no static shape until now.
 const check = compile(JsonSchema.adapt(schema, { ajv }));
 
@@ -35,6 +41,8 @@ if (result.ok) {
     handle(result.value); // `unknown` — narrow it where you read it
 }
 ```
+
+The `regExp` setting matters because someone else wrote the schema: on the native engine, a `pattern` in it can backtrack for a very long time on a short string. [Schemas from outside your app](/docs/integrations/json-schema#schemas-from-outside-your-app) lists the other settings.
 
 That `check` is nothing special — the schema behind it is the same `SchemaLike` a stitch accepts in `input` or `output`, and the `.inspect()` example below hands this very adapter to `output`. One schema, whichever door you send it through: `compile` for a standalone check, a stitch for a live call. A contract you wrote by hand in Zod and one you received as JSON Schema compile the same way — **Standard Schema, not a Zod lock-in**, with Valibot, ArkType, and a raw JSON Schema all arriving through the same door.
 
@@ -87,10 +95,9 @@ The data you validate often came back from a request you also make. When you hol
 ```ts twoslash
 // @noErrors
 import { JsonSchema } from '@stitchapi/json-schema';
-import Ajv from 'ajv';
 import { stitch } from 'stitchapi';
 
-const ajv = new Ajv();
+// `ajv` is the instance configured in the first example.
 const call = stitch({
     url: endpoint,
     method: 'POST',
@@ -114,7 +121,7 @@ A runtime-obtained schema has no compile-time shape, so the compiler can't guard
 ## Try it
 
 ```package-install
-@stitchapi/json-schema stitchapi
+@stitchapi/json-schema stitchapi ajv re2
 ```
 
 - [Type-safe API clients without codegen](/blog/type-safe-api-client-without-codegen) — the same "no build-time shape" bind, solved at the call.

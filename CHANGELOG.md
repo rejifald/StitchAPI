@@ -263,6 +263,16 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   severs its request. In TanStack Query, using the signal also means that an unmount cancels a
   query nobody else observes.
 
+- **BREAKING (pre-GA): `JsonSchema.adapt` registers nothing in your Ajv instance.**
+  (`@stitchapi/json-schema`) Each schema compiles on its own, and its `$id` stays free for the next
+  one. Schemas you register with `ajv.addSchema` stay, and adapted schemas can `$ref` them. Migrate:
+  to `$ref` a schema from another one, call `ajv.addSchema(schema)` first.
+- **BREAKING (pre-GA): `JsonSchema.adapt` throws a `TypeError` for a schema with `$async: true`.**
+  (`@stitchapi/json-schema`) An asynchronous validator returns a promise, and the adapter reads the
+  verdict synchronously, so it refuses the schema. Migrate: remove `$async` from the schema. The
+  README and the docs page list the Ajv settings for schemas from outside your app, such as a
+  linear-time engine for `pattern`.
+
 ### Fixed
 
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`

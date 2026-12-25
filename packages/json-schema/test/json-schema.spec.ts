@@ -1,4 +1,4 @@
-import { JsonSchema, type JsonSchemaCheck } from '../src/index';
+import { type AjvLike, JsonSchema, type JsonSchemaCheck } from '../src/index';
 
 import Ajv from 'ajv';
 import { compile, validate } from 'stitchapi';
@@ -122,5 +122,233 @@ describe('JsonSchema.adapt feeds core validate/compile (P23)', () => {
                 path: ['query'],
             });
         }
+    });
+});
+
+const order = (type: string) => ({
+    $id: 'https://schemas.example/order',
+    type: 'object',
+    properties: { id: { type } },
+});
+
+async function accepts(
+    schema: ReturnType<typeof JsonSchema.adapt>,
+    value: unknown,
+): Promise<boolean> {
+    return (await validate(schema, value)).ok;
+}
+
+describe('JsonSchema.adapt leaves the Ajv instance as it found it', () => {
+    it('adapts two schemas that share an $id, each with its own rules', async () => {
+        const shared = new Ajv();
+        const text = JsonSchema.adapt(order('string'), { ajv: shared });
+        const count = JsonSchema.adapt(order('number'), { ajv: shared });
+        expect(await accepts(text, { id: 'a' })).toBe(true);
+        expect(await accepts(text, { id: 1 })).toBe(false);
+        expect(await accepts(count, { id: 1 })).toBe(true);
+        expect(await accepts(count, { id: 'a' })).toBe(false);
+    });
+
+    it('does not resolve a $ref to a schema adapted earlier', () => {
+        const shared = new Ajv();
+        JsonSchema.adapt(order('string'), { ajv: shared });
+        expect(() =>
+            JsonSchema.adapt(
+                { $ref: 'https://schemas.example/order' },
+                { ajv: shared },
+            ),
+        ).toThrow(/can't resolve reference/);
+    });
+
+    it('frees an $id nested inside the schema', () => {
+        const shared = new Ajv();
+        JsonSchema.adapt(
+            { definitions: { o: order('string') } },
+            { ajv: shared },
+        );
+        expect(() =>
+            JsonSchema.adapt(order('number'), { ajv: shared }),
+        ).not.toThrow();
+    });
+
+    it('restores the registry after a compile, whether it succeeds or throws', () => {
+        const shared = new Ajv();
+        shared.addSchema({
+            $id: 'https://schemas.example/app',
+            definitions: { o: order('string') },
+        });
+        const refs = { ...shared.refs };
+        const schemas = { ...shared.schemas };
+
+        JsonSchema.adapt({ type: 'string' }, { ajv: shared });
+        JsonSchema.adapt(
+            {
+                $id: 'https://schemas.example/other',
+                definitions: { o: order('number') },
+            },
+            { ajv: shared },
+        );
+        expect(() =>
+            JsonSchema.adapt(
+                { $id: 'https://schemas.example/broken', $ref: 'missing' },
+                { ajv: shared },
+            ),
+        ).toThrow(/can't resolve reference/);
+
+        expect(shared.refs).toEqual(refs);
+        expect(shared.schemas).toEqual(schemas);
+    });
+
+    it('keeps a schema the caller registered, and lets others $ref it', async () => {
+        const shared = new Ajv();
+        const own = order('string');
+        shared.addSchema(own);
+
+        const direct = JsonSchema.adapt(own, { ajv: shared });
+        const viaRef = JsonSchema.adapt({ $ref: own.$id }, { ajv: shared });
+        expect(() =>
+            JsonSchema.adapt(order('number'), { ajv: shared }),
+        ).toThrow(/already exists/);
+
+        expect(await accepts(direct, { id: 1 })).toBe(false);
+        expect(await accepts(viaRef, { id: 1 })).toBe(false);
+        expect(shared.getSchema(own.$id)?.({ id: 'a' })).toBe(true);
+    });
+
+    it("keeps a schema the caller compiled in Ajv's cache", () => {
+        const shared = new Ajv();
+        const own = { type: 'string' };
+        const validateOwn = shared.compile(own);
+        shared.compile({ type: 'number' });
+
+        JsonSchema.adapt(own, { ajv: shared });
+        expect(shared.compile(own)).toBe(validateOwn);
+    });
+
+    it('refuses an $id the caller registered, on every attempt', () => {
+        const shared = new Ajv();
+        shared.addSchema(order('string'));
+        const duplicate = order('number');
+        for (let attempt = 0; attempt < 2; attempt++)
+            expect(() => JsonSchema.adapt(duplicate, { ajv: shared })).toThrow(
+                /already exists/,
+            );
+    });
+
+    it('frees nested ids when the instance has `addUsedSchema: false`', async () => {
+        const shared = new Ajv({ addUsedSchema: false });
+        for (const type of ['string', 'number'])
+            JsonSchema.adapt(
+                { definitions: { o: order(type) } },
+                { ajv: shared },
+            );
+        const text = JsonSchema.adapt(order('string'), { ajv: shared });
+        expect(await accepts(text, { id: 1 })).toBe(false);
+        expect(shared.refs['https://schemas.example/order']).toBeUndefined();
+    });
+
+    it('compiles a schema object once per instance', () => {
+        const shared = new Ajv();
+        const compileSpy = vi.spyOn(shared, 'compile');
+        const schema = order('string');
+        JsonSchema.adapt(schema, { ajv: shared });
+        JsonSchema.adapt(schema, { ajv: shared });
+        expect(compileSpy).toHaveBeenCalledTimes(1);
+
+        const other = new Ajv({ allErrors: true });
+        const otherSpy = vi.spyOn(other, 'compile');
+        JsonSchema.adapt(schema, { ajv: other });
+        expect(otherSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('still validates a schema that refers to itself', async () => {
+        const tree = JsonSchema.adapt(
+            {
+                $id: 'https://schemas.example/tree',
+                type: 'object',
+                properties: {
+                    children: { type: 'array', items: { $ref: '#' } },
+                },
+            },
+            { ajv: new Ajv() },
+        );
+        expect(await accepts(tree, { children: [{ children: [] }] })).toBe(
+            true,
+        );
+        expect(await accepts(tree, { children: [{ children: [1] }] })).toBe(
+            false,
+        );
+    });
+
+    it('accepts a boolean schema', async () => {
+        const never = JsonSchema.adapt(
+            false as unknown as Record<string, unknown>,
+            { ajv: new Ajv() },
+        );
+        expect(await accepts(never, 1)).toBe(false);
+    });
+
+    it('works with an engine that has only compile()', async () => {
+        const inner = new Ajv();
+        const minimal: AjvLike = { compile: (schema) => inner.compile(schema) };
+        const schema = JsonSchema.adapt({ type: 'string' }, { ajv: minimal });
+        expect(await accepts(schema, 'a')).toBe(true);
+        expect(await accepts(schema, 1)).toBe(false);
+    });
+});
+
+describe('JsonSchema.adapt and asynchronous schemas', () => {
+    it('refuses `$async: true` when the schema is adapted', () => {
+        expect(() =>
+            JsonSchema.adapt(
+                { $async: true, type: 'string' },
+                { ajv: new Ajv() },
+            ),
+        ).toThrow(/asynchronous schemas/);
+    });
+
+    it('refuses an asynchronous schema nested in, or referenced by, a synchronous one', () => {
+        const shared = new Ajv();
+        shared.addSchema({ $id: 'async', $async: true, type: 'string' });
+        for (const schema of [
+            { $ref: 'async' },
+            { properties: { a: { $async: true, type: 'string' } } },
+        ])
+            expect(() => JsonSchema.adapt(schema, { ajv: shared })).toThrow(
+                /async schema/,
+            );
+    });
+
+    it('accepts `$async: false`', async () => {
+        const schema = JsonSchema.adapt(
+            { $async: false, type: 'string' },
+            { ajv: new Ajv() },
+        );
+        expect(await accepts(schema, 'a')).toBe(true);
+        expect(await accepts(schema, 1)).toBe(false);
+    });
+});
+
+describe('JsonSchema.adapt and `pattern`', () => {
+    it('runs patterns on the engine set in `code.regExp`', async () => {
+        const seen: string[] = [];
+        const regExp = Object.assign(
+            (pattern: string, flags: string) => {
+                seen.push(pattern);
+                return new RegExp(pattern, flags);
+            },
+            { code: 'new RegExp' },
+        );
+        const schema = JsonSchema.adapt(
+            {
+                type: 'object',
+                properties: { sku: { type: 'string', pattern: '^[A-Z]+$' } },
+                patternProperties: { '^x-': { type: 'string' } },
+            },
+            { ajv: new Ajv({ code: { regExp } }) },
+        );
+        expect(seen).toEqual(expect.arrayContaining(['^[A-Z]+$', '^x-']));
+        expect(await accepts(schema, { sku: 'AB' })).toBe(true);
+        expect(await accepts(schema, { sku: 'ab' })).toBe(false);
     });
 });
