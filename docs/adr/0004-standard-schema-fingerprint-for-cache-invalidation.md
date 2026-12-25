@@ -509,6 +509,8 @@ conformance-tested):
 
 Every walker also abstains on a node type, key or check it doesn't know, so a new
 version of a validator turns caching off for what it adds instead of sharing a token.
+TypeBox is the exception for keys: an unknown keyword that holds plain data is written
+into the token.
 
 ## References
 

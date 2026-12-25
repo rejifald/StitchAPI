@@ -41,9 +41,7 @@ const { text } = await generateText({
 ```
 
 - `inputSchema` — the schema the model fills (a Zod schema, or any AI SDK `Schema`).
-- `toInput` — maps the model's args onto the stitch's `{ params, query, body }`. Omit it when the args _are_ the stitch input. What it returns is used as it is, so pick the fields you want instead of spreading the args.
-
-Without `toInput`, `headers` in the args are dropped unless the stitch declares an `input.headers` schema, the same rule as the [MCP surface](https://stitchapi.dev/docs/surfaces/mcp).
+- `toInput` — maps the model's args onto the stitch's `{ params, query, body }`. Omit it when the args _are_ the stitch input: the stitch then gets their `params`, `query`, `body` and `variables`, and `headers` only when it declares an `input.headers` schema. What `toInput` returns is passed on whole.
 
 When the AI SDK aborts the run (`abortSignal`), the stitch call is aborted with it: the request, its retries and its waits stop. A `signal` that `toInput` returns still works; either one aborts.
 

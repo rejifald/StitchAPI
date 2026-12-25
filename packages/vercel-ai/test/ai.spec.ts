@@ -3,6 +3,8 @@
 import { stitchExecute, stitchTool } from '../src';
 import type { StitchLike } from '../src';
 
+import type { RedactedStitchConfig } from 'stitchapi';
+import { stubStitch } from 'stitchapi/testing';
 import { describe, expect, test } from 'vitest';
 
 function unaryStitch<T>(settle: (input: unknown) => Promise<T>): StitchLike<T> {
@@ -60,6 +62,57 @@ describe('stitchExecute', () => {
             },
         );
         await expect(execute({})).rejects.toThrow('bad args');
+    });
+});
+
+// A header of the call replaces a configured one, so the model only sets one the stitch declares.
+describe('what a model may set on a real stitch', () => {
+    const args = {
+        params: { id: '1' },
+        query: { page: 2 },
+        body: { note: 'hi' },
+        variables: { v: 1 },
+        headers: { 'x-tenant': 'globex' },
+        onProgress: 'yes',
+        signal: {},
+    };
+    const { params, query, body, variables, headers } = args;
+    const run = async (
+        config: Partial<RedactedStitchConfig>,
+        toInput?: () => unknown,
+    ) => {
+        const spy = stubStitch('ok', { config });
+        const execute = stitchExecute(
+            spy as unknown as StitchLike<unknown>,
+            toInput as () => unknown,
+        );
+        await execute(args);
+        return spy.calls()[0];
+    };
+
+    test('without a headers schema, a header is dropped', async () => {
+        expect(await run({ path: '/x' })).toEqual({
+            params,
+            query,
+            body,
+            variables,
+        });
+    });
+
+    test('with one, it goes through', async () => {
+        const input = { headers: schema as never };
+        expect(await run({ path: '/x', input })).toEqual({
+            params,
+            query,
+            body,
+            variables,
+            headers,
+        });
+    });
+
+    test('what `toInput` returns is passed on whole', async () => {
+        const mapped = { headers: { 'x-request-id': 'r-1' } };
+        expect(await run({ path: '/x' }, () => mapped)).toEqual(mapped);
     });
 });
 

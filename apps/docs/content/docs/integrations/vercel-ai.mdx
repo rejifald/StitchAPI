@@ -58,20 +58,22 @@ const { text } = await generateText({
 
 - `inputSchema` — the schema the model fills (a Zod schema, or any AI SDK `Schema`).
 - `toInput` — maps the model's args onto the stitch's `{ params, query, body }`. Omit
-  it when the model's args _are_ the stitch input. What it returns is used as it is,
-  so pick the fields you want instead of spreading the args.
-
-Without `toInput`, `headers` in the args are dropped unless the stitch declares an
-`input.headers` schema, the same rule as the [MCP surface](/docs/surfaces/mcp).
-
-When the AI SDK aborts the run (`abortSignal`), the stitch call is aborted with it:
-the request, its retries and its waits stop. A `signal` that `toInput` returns still
-works; either one aborts.
+  it when the model's args _are_ the stitch input.
 
 When the schema is all you need, pass it positionally —
 `stitchTool(getUser, z.object({ params: z.object({ id: z.string() }) }))` ≡
 `stitchTool(getUser, { inputSchema: … })` with the args used as the stitch input
 directly.
+
+Without `toInput`, the stitch gets the `params`, `query`, `body` and `variables` of
+the args. `headers` goes through only when the stitch declares an
+[`input.headers` schema](/docs/guides/validation/validation), because a header of
+the call replaces one the stitch sets itself. Other keys are dropped. To send a
+header the stitch does not declare, return it from `toInput`.
+
+When the AI SDK aborts the run (`abortSignal`), the stitch call is aborted with it:
+the request, its retries and its waits stop. A `signal` that `toInput` returns still
+works; either one aborts.
 
 The tool's result is the stitch's validated output, so the model reasons over real
 data, not a guess; a failure rejects, and the AI SDK's tool-error handling reports it.

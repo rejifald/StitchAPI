@@ -78,27 +78,18 @@ export type ToolExecute<Args, Output> = (
     options?: ToolExecuteOptions,
 ) => Promise<Output>;
 
-// The part of a stitch input this adapter handles itself.
-interface HandledInput {
-    headers?: unknown;
-    signal?: AbortSignal;
-    onProgress?: unknown;
-}
-
 const isObject = (value: unknown): value is object =>
     typeof value === 'object' && value !== null;
 
-// Args that ARE the input come from the model, which may set `headers` only on a stitch that
-// declares an `input.headers` schema to validate them. The MCP server has the same rule.
-// `signal` and `onProgress` are live objects, which JSON args can't hold.
+// The model's args as the input of a real stitch; any other function takes them as they are.
 function modelInput(stitch: unknown, args: unknown): unknown {
-    const { __config } = stitch as Partial<Pick<Stitch, '__config'>>;
-    if (!isObject(args)) return args;
-    const input: HandledInput = { ...args };
-    if (__config?.input?.headers === undefined) delete input.headers;
-    if (!(input.signal instanceof AbortSignal)) delete input.signal;
-    if (typeof input.onProgress !== 'function') delete input.onProgress;
-    return input;
+    const { __stitch: real, __config: config } = stitch as Partial<Stitch>;
+    if (!real || !isObject(args)) return args;
+    const allowed = ['params', 'query', 'body', 'variables'];
+    if (config?.input?.headers !== undefined) allowed.push('headers');
+    return Object.fromEntries(
+        Object.entries(args).filter(([slot]) => allowed.includes(slot)),
+    );
 }
 
 // Run the stitch under the run's abort signal, beside one that `toInput` set.
@@ -110,7 +101,7 @@ async function runLinked<T>(
     // An input that isn't an object has no slot for a signal.
     if (!abortSignal || (input !== undefined && !isObject(input)))
         return stitch(input);
-    const own = (input as HandledInput | undefined)?.signal;
+    const own = (input as { signal?: AbortSignal } | undefined)?.signal;
     if (!own) return stitch({ ...input, signal: abortSignal });
 
     const both = new AbortController();
@@ -130,16 +121,19 @@ async function runLinked<T>(
 
 /**
  * Build a tool `execute` that runs a stitch. By default the model's `args` ARE the
- * stitch input, except `headers`: those are dropped unless the stitch declares an
- * `input.headers` schema. Pass `toInput` to map a flatter, model-friendly shape onto the
- * stitch's `{ params, query, body }`; what it returns is used as it is, so pick the fields
- * you want instead of spreading `args`:
+ * stitch input; pass `toInput` to map a flatter, model-friendly shape onto the
+ * stitch's `{ params, query, body }`:
  *
  * ```ts
  * const execute = stitchExecute(getUser, (args: { id: string }) => ({
  *     params: { id: args.id },
  * }));
  * ```
+ *
+ * Without `toInput`, a real stitch gets the `params`, `query`, `body` and `variables` of the
+ * args, plus `headers` when it declares an `input.headers` schema, as over MCP. Other keys are
+ * dropped: a header the model picks would replace a configured one. What `toInput` returns is
+ * your own code's choice and is passed on whole.
  *
  * The resolved value is the stitch's validated output — exactly what the model
  * should see. A failure rejects, so the AI SDK's tool-error handling reports it.
@@ -258,8 +252,8 @@ export interface StitchToolOptions<Args, Input> {
     description?: string;
     /** The schema the model fills — a Zod schema, or any AI SDK `Schema`. */
     inputSchema: unknown;
-    /** Map the model's args onto the stitch input. Default: the args ARE the input, without
-     *  `headers` unless the stitch declares an `input.headers` schema. */
+    /** Map the model's args onto the stitch input. Default: the args ARE the input, less the
+     *  keys a model may not set (see {@link stitchExecute}). */
     toInput?: (args: Args) => Input;
     /**
      * Opt-in size guard for the result — {@link StitchToolResultOptions}, or its one field's

@@ -17,7 +17,8 @@ anything it can't soundly capture:
 - a property named by a symbol.
 - a wrapper made with another `onExcessProperty` than the default `'ignore'`. The AST
   doesn't show that option, so the strategy finds it out by validating one sample
-  value.
+  value. A union whose first member takes any value, such as
+  `S.Union([S.Unknown, S.Struct({ … })])`, abstains for the same reason.
 
 An abstain means **the response is not cached** by default: every call goes to
 the server. To cache it anyway, set `cache.fingerprint` to a version string that

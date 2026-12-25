@@ -72,15 +72,6 @@ describe('headers in the args', () => {
     });
 });
 
-test('a `signal` or `onProgress` that JSON args hold is not one', async () => {
-    const { requests, adapter } = recorder();
-    const execute = stitchExecute(stitch({ url, adapter }));
-    const json = { signal: {}, onProgress: 'x' } as unknown as StitchInput;
-    await execute(json);
-    await execute(json, { abortSignal: new AbortController().signal });
-    expect(requests).toHaveLength(2);
-});
-
 describe('the abort signal of the run', () => {
     test('stops the request and its retries', async () => {
         const run = new AbortController();

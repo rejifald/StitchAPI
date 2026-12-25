@@ -277,6 +277,25 @@ const DATA_CHECKS = new Set<unknown>([
     ).split(' '),
 ]);
 
+interface SizeCheck {
+    readonly _zod: {
+        readonly def: AnyRec;
+        readonly constr: new (def: AnyRec) => SizeCheck;
+    };
+}
+
+// A size check always has a `when`: Zod's own, unless the caller gave one. Compare it with
+// the `when` of a bare check from the same constructor. Later releases share one function;
+// earlier ones make a new one per check, with the same text, and set it after every other
+// key, where a caller's comes before the limit.
+function hasOwnWhen(check: SizeCheck): boolean {
+    const { constr: Check, def } = check._zod;
+    const { when, ...params } = def;
+    const plain = new Check(params)._zod.def['when'];
+    if (when === plain) return false;
+    return String(when) !== String(plain) || Object.keys(def).pop() !== 'when';
+}
+
 function v4Checks(checks: unknown): string {
     const arr = (checks as any[] | undefined) ?? [];
     return arr
@@ -286,9 +305,13 @@ function v4Checks(checks: unknown): string {
             const rest = { ...(d as AnyRec) };
             delete rest['error'];
             delete rest['abort'];
-            // Zod gives every size check the same `when`. On another check it is
-            // the caller's: like any function left in `rest`, it makes canon abstain.
-            if (SIZE_CHECKS.includes(d.check as string)) delete rest['when'];
+            // A `when` left in `rest` is the caller's: like any function, it makes
+            // canon abstain.
+            if (
+                SIZE_CHECKS.includes(d.check as string) &&
+                !hasOwnWhen(c as SizeCheck)
+            )
+                delete rest['when'];
             return canon(rest);
         })
         .sort()
@@ -455,11 +478,24 @@ interface ZodInstance {
     readonly _def?: unknown;
 }
 
+// Every Zod 3 class extends `ZodType` itself, so a longer prototype chain is a subclass,
+// which can validate in its own way.
+function assertShipped(schema: object): void {
+    let depth = 0;
+    let proto: unknown = Object.getPrototypeOf(schema);
+    for (; proto; proto = Object.getPrototypeOf(proto)) depth++;
+    // The class, `ZodType`, `Object`.
+    if (depth !== 3) throw ABSTAIN;
+}
+
 function describe(schema: unknown): string {
     if (!schema || typeof schema !== 'object') throw ABSTAIN;
     const { _zod, _def } = schema as ZodInstance;
     if (_zod) return v4Variant(schema, _zod) + v4(_zod.def);
-    if (_def) return v3(_def);
+    if (_def) {
+        assertShipped(schema);
+        return v3(_def);
+    }
     throw ABSTAIN;
 }
 

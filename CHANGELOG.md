@@ -69,17 +69,18 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 ### Changed
 
 - **BREAKING (pre-GA): a fingerprint strategy abstains on whatever it does not recognise.** A schema
-  type, a definition key, a check or an option that a `@stitchapi/fingerprint-*` package does not
-  know gives no token, and a schema without a token is not cached by default. To keep caching such a
-  schema, set `cache.fingerprint` to a version string that you bump when the schema changes, or to
-  `{ fallback: 'revalidate' }`. Now without a token:
+  type, a definition key, a check or an option that a `@stitchapi/fingerprint-*` package cannot read
+  gives no token, and a schema without a token is not cached by default. (TypeBox: an unknown keyword
+  that holds plain data is part of the token.) To keep caching such a schema, set `cache.fingerprint`
+  to a version string that you bump when the schema changes, or to `{ fallback: 'revalidate' }`.
+  Without a token:
     - `@stitchapi/fingerprint-typebox`: a `format`, a `$ref` to a schema outside the one being read,
       and an option that is not plain data, such as a `Date` default. A `pattern` in place of a
       `format` keeps the token.
     - `@stitchapi/fingerprint-effect`: a wrapper made with `onExcessProperty: 'error'`, and a property
       named by a symbol.
-    - `@stitchapi/fingerprint-arktype`: an `onFail` handler, and an alias that resolves to no single
-      type.
+    - `@stitchapi/fingerprint-arktype`: a tuple element's default, an `onFail` handler, and an alias
+      that resolves to no single type.
     - `@stitchapi/fingerprint-valibot`: `v.cache`.
     - `@stitchapi/fingerprint-zod`: a subclass of a Zod class, and a check with its own `when`.
 - **Every cached response is fetched again once after the upgrade.** Each fingerprint package has a new
@@ -88,16 +89,16 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   covers:
     - `@stitchapi/fingerprint-zod`: the Zod major, so a schema moved from Zod 3 to Zod 4 gets another
       token, and the values Zod accepts for a numeric enum.
-    - `@stitchapi/fingerprint-valibot`: a default that is plain data, which used to turn caching off,
-      and the values Valibot accepts for a numeric enum.
-    - `@stitchapi/fingerprint-arktype`: a property default that is a plain value, which used to turn
-      caching off, and the type behind each alias of a cyclic type.
+    - `@stitchapi/fingerprint-valibot`: a default that is plain data, and the values Valibot
+      accepts for a numeric enum.
+    - `@stitchapi/fingerprint-arktype`: a property default that is a plain value, and the type
+      behind each alias of a cyclic type.
     - `@stitchapi/fingerprint-typebox`: the kind of each node.
-- **BREAKING (pre-GA): `stitchTool` and `stitchExecute` drop `headers` from a tool call's args unless
-  the stitch declares `input.headers`.** (`@stitchapi/vercel-ai`) This is the rule `run_stitch` has on
-  the MCP surface. It applies when the args are the stitch input. To let the model set a header,
-  declare an `input.headers` schema on the stitch, or return the header from `toInput`, whose result
-  is used as it is.
+- **BREAKING (pre-GA): without `toInput`, a tool call sets only the input slots a model may set.**
+  (`@stitchapi/vercel-ai`) `stitchTool` and `stitchExecute` pass on the `params`, `query`, `body` and
+  `variables` of the args, plus `headers` when the stitch declares an `input.headers` schema. Other
+  keys are dropped. To send a header the stitch does not declare, or any other key, return it from
+  `toInput`, whose result is passed on whole.
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and

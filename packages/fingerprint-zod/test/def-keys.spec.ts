@@ -142,9 +142,68 @@ describe('Zod 4 constructors', () => {
         expect(token(new Sub({ type: 'string' } as never))).toBeNull();
     });
 
+    // `when` decides whether a check runs at all.
+    it('abstains on a check with its own `when`', () => {
+        // The methods pass it on, though their types leave it out.
+        const own = { when: () => false } as never;
+        expect(z4.string().min(5, own).safeParse('a').success).toBe(true);
+        expect(token(z4.string().min(5))).not.toBeNull();
+        for (const schema of [
+            z4.string().min(5, own),
+            z4.string().max(5, own),
+            z4.string().length(5, own),
+            z4.array(s4).min(5, own),
+            z4.set(s4).min(5, own),
+            z4.set(s4).max(5, own),
+            z4.set(s4).size(5, own),
+            z4.number().min(5, own),
+            m.string().check(m.minLength(5, own)),
+        ])
+            expect(token(schema)).toBeNull();
+    });
+
+    // Earlier Zod 4 releases make the default `when` anew for each check.
+    it('knows a default `when` that is made per check', () => {
+        const Min = z4.core.$constructor(
+            '$ZodCheckMinLength',
+            (
+                inst: z4.core.$ZodCheckMinLength,
+                def: z4.core.$ZodCheckMinLengthDef,
+            ) => {
+                z4.core.$ZodCheck.init(inst as never, def);
+                def.when ??= (payload) => payload.value != null;
+            },
+        );
+        const min = (params: object): string | null =>
+            token(
+                z4.string().check(
+                    new Min({
+                        check: 'min_length',
+                        ...params,
+                        minimum: 5,
+                    } as never),
+                ),
+            );
+        expect(min({})).not.toBeNull();
+        expect(min({})).toBe(token(z4.string().min(5)));
+        expect(min({ when: () => false })).toBeNull();
+    });
+
     it('abstains on a check it does not know', () => {
         const check = new z4.core.$ZodCheck({ check: 'even' });
         check._zod.check = () => undefined;
         expect(token(z4.number().check(check as never))).toBeNull();
     });
+});
+
+it('abstains on a subclass of a Zod 3 class', () => {
+    class Lenient extends z.ZodString {
+        override _parse(input: z.ParseInput): z.ParseReturnType<string> {
+            return z.OK(String(input.data));
+        }
+    }
+    const lenient = new Lenient(z.string()._def);
+    expect(lenient.safeParse(1).success).toBe(true);
+    expect(token(lenient)).toBeNull();
+    expect(token(z.object({ a: lenient }))).toBeNull();
 });
