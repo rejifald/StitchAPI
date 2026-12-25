@@ -125,7 +125,7 @@ jobs:
         needs: [verify, e2e]
         runs-on: ubuntu-latest
         # 34 packages publish in one lockstep run, and @stitchapi/docs-mcp rebuilds its
-        # bundled docs (a ~90 MB model download) at pack time — 10 min clipped the tail
+        # bundled docs (which embeds every page) at pack time — 10 min clipped the tail
         # in the rc.5 run (everything past `rtk-query` never published, and docs-mcp's own
         # slow pack pushed it over). 25 gives comfortable headroom; it's a ceiling, not a
         # target — a healthy run still finishes in ~10-13 min.
@@ -152,9 +152,15 @@ jobs:
             # An exact version, because this job holds the publishing identity. To update: pick a
             # release from `npm view npm versions` (11.5.1 or later), change it here in a PR.
             - run: npm install -g npm@11.21.3
+            # The search model that @stitchapi/docs-mcp's build embeds the docs with: a pinned
+            # revision, each file checked against its digest before anything reads it. The two
+            # steps that build use this copy only (VENDORED_EMBED_MODEL).
+            - run: pnpm --filter @stitchapi/docs fetch:embed-model
             # Build every publishable package up front, so a build failure aborts before anything
             # reaches npm (no partial release).
             - run: pnpm --filter "./packages/*" build
+              env:
+                  VENDORED_EMBED_MODEL: '1'
             # Derive the dist-tag from the version and refuse an unsafe release: version lockstep,
             # prerelease-aware peer ranges, scoped access, a prerelease never landing on `latest`,
             # a CHANGELOG entry, and the release tag matching the package version.
@@ -182,6 +188,7 @@ jobs:
             - name: Publish (OIDC trusted publishing)
               env:
                   TAG: ${{ steps.release.outputs.tag }}
+                  VENDORED_EMBED_MODEL: '1'
               run: |
                   set -euo pipefail
                   OUT="$(mktemp -d)"

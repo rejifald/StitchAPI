@@ -18,7 +18,7 @@
 // needed it — get_doc and initialize keep working, and the failed call just
 // surfaces a rejected promise, same as any other runtime error here.
 import { appPath } from './app-path';
-import { EMBED_DTYPE, EMBED_MODEL, MODEL_DIR } from './config';
+import { EMBED_DTYPE, EMBED_MODEL, EMBED_REVISION, MODEL_DIR } from './config';
 
 import type { FeatureExtractionPipeline } from '@huggingface/transformers';
 
@@ -97,7 +97,11 @@ async function loadEmbedder(): Promise<FeatureExtractionPipeline> {
         env.allowRemoteModels = false;
     }
 
-    return pipeline('feature-extraction', EMBED_MODEL, { dtype: EMBED_DTYPE });
+    return pipeline('feature-extraction', EMBED_MODEL, {
+        dtype: EMBED_DTYPE,
+        // Read from disk above, a file has no revision: the fetch script checked it.
+        revision: EMBED_REVISION,
+    });
 }
 
 /** Embed texts into mean-pooled, L2-normalized vectors, batched. */

@@ -43,7 +43,7 @@
 //   --print-tag            print the dist-tag derived from the version, then exit 0
 //
 // Exit code is 1 if any check fails; warnings never fail the run.
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -144,12 +144,15 @@ function notesSince(body, version) {
     return end === -1 ? '' : lines.slice(0, end).join('\n');
 }
 
+// Release tags look like `v1.0.0-rc.9`; any other tag is not a release to compare with.
+const RELEASE_TAGS = 'v[0-9]*';
+
 // Conventional-commit subjects marked breaking (`type(scope)!:`) since the previous
 // release tag, and that tag. Returns no subjects when git is unavailable (a published
 // tarball has no history), which makes this check a no-op rather than a spurious failure.
 function breakingSubjectsSince(since) {
     const range = since ? `${since}..HEAD` : 'HEAD';
-    return execSync(`git log --format=%s ${range}`, {
+    return execFileSync('git', ['log', '--format=%s', range, '--'], {
         cwd: ROOT,
         encoding: 'utf8',
     })
@@ -160,10 +163,15 @@ function breakingSubjectsSince(since) {
 
 function breakingSubjects() {
     try {
-        const since = execSync('git describe --tags --abbrev=0 2>/dev/null', {
-            cwd: ROOT,
-            encoding: 'utf8',
-        }).trim();
+        const since = execFileSync(
+            'git',
+            ['describe', '--tags', '--abbrev=0', `--match=${RELEASE_TAGS}`],
+            {
+                cwd: ROOT,
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'ignore'],
+            },
+        ).trim();
         return { since, subjects: breakingSubjectsSince(since) };
     } catch {
         return { since: '', subjects: [] };
@@ -463,6 +471,7 @@ function previousReleaseTag() {
             'describe',
             '--tags',
             '--abbrev=0',
+            `--match=${RELEASE_TAGS}`,
             ...onHead.map((t) => `--exclude=${t}`),
             'HEAD',
         ]);

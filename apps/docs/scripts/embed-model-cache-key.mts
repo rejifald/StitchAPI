@@ -16,13 +16,18 @@
 // So key it on what the vendored files actually depend on:
 //   EMBED_MODEL  — which HuggingFace repo is downloaded
 //   EMBED_DTYPE  — which ONNX weight variant within it
+//   EMBED_REVISION — which commit of that repo
 //   @huggingface/transformers version — the on-disk layout embed.ts reads back
 //
 // A lockfile-only change now hits the key exactly. A transformers bump misses it
 // and re-fetches, which is what the old key's comment claimed it wanted; the
 // job's `restore-keys: embed-model-` still seeds that run from the previous
 // copy, so even the miss stays network-free in practice.
-import { EMBED_DTYPE, EMBED_MODEL } from '../lib/search-index/config';
+import {
+    EMBED_DTYPE,
+    EMBED_MODEL,
+    EMBED_REVISION,
+} from '../lib/search-index/config';
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -55,7 +60,7 @@ function transformersVersion(): string {
 // Actions cache keys are plain text; keep to the charset verify.yml's other keys
 // use, so a model id like `Xenova/all-MiniLM-L6-v2` stays readable in the log.
 const key =
-    `embed-model-${EMBED_MODEL}-${EMBED_DTYPE}-transformers${transformersVersion()}`
+    `embed-model-${EMBED_MODEL}-${EMBED_DTYPE}-${EMBED_REVISION.slice(0, 12)}-transformers${transformersVersion()}`
         .replace(/[^A-Za-z0-9._-]+/g, '-')
         .toLowerCase();
 

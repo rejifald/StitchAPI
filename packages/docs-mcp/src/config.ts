@@ -10,6 +10,8 @@
 // apps/docs/lib/search-index/config.ts EMBED_MODEL exactly, or a query embeds
 // into a different vector space than the bundled index was built in.
 export const EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';
+// The model's commit, equal to EMBED_REVISION there (test/embed-model-pin.spec.ts checks it).
+export const EMBED_REVISION = '751bff37182d3f1213fa05d7196b954e230abad9';
 export const EMBED_DTYPE = 'fp32' as const;
 export const EMBED_DIM = 384;
 export const VECTOR_FIELD = 'embedding';

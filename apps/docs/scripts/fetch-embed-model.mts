@@ -5,20 +5,15 @@
 // runtime side, and next.config.mjs's outputFileTracingIncludes for how this
 // directory reaches the deployed function).
 //
-// Downloads through transformers.js's OWN resolution — env.cacheDir pointed at
-// MODEL_DIR, remote models left enabled (the default) — rather than hand-
-// listing filenames. transformers.js's FileCache key (`<repo>/<file>`,
-// relative to cacheDir) and its runtime localModelPath lookup
-// (`<localModelPath>/<repo>/<file>`) resolve to the identical relative layout,
-// so whatever lands here from a normal download is exactly what embed.ts's
-// localModelPath finds later — no manual file list to keep in sync with the
-// model repo.
+// Downloads the files that EMBED_FILES names, from the pinned commit, and checks
+// each one against its digest BEFORE anything parses it: the weights go into a
+// native ONNX parser, and the vectors into packages we publish. The layout
+// (`<repo>/<file>`) is the one transformers.js looks up under localModelPath. The
+// inference at the end runs with remote models off, so a file missing from the
+// list fails here rather than at request time.
 //
-// Idempotent: transformers.js checks MODEL_DIR for each file before fetching
-// it (its usual on-disk cache check), so a rerun with the files already
-// present costs nothing — no network, no re-write. That also means this is
-// safe to run on every Vercel build: after the first deploy it's a fast no-op
-// unless the model repo actually changes.
+// Idempotent: a file already present with the right digest is kept, and one with
+// another digest is fetched again, so a restored CI cache is checked too.
 //
 // Two callers run this:
 //   1. The `next build` prebuild step (prebuild-search-index.mjs), gated to
@@ -36,32 +31,35 @@
 //   pnpm --filter @stitchapi/docs fetch:embed-model
 import {
     EMBED_DTYPE,
+    EMBED_FILES,
     EMBED_MODEL,
+    EMBED_REVISION,
     MODEL_DIR,
 } from '../lib/search-index/config';
+import { matchesDigest } from '../lib/search-index/file-digest';
 
 import { env, pipeline } from '@huggingface/transformers';
-import { readdirSync, statSync } from 'node:fs';
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    readdirSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const modelDir = resolve(appRoot, MODEL_DIR);
-
-// Point the cache at the vendor dir directly — downloaded files land at
-// exactly the path embed.ts's localModelPath will read from later (see the
-// header above). Remote models stay enabled (the default): this script's only
-// job is to make sure nothing is fetched at *request* time, so a build-time
-// fetch here is expected and fine.
-env.cacheDir = modelDir;
+const repoDir = resolve(modelDir, EMBED_MODEL);
 
 // A cold vendor pulls ~83 MB from the HuggingFace CDN, which rate-limits (429)
 // when several runners ask at once — four dependabot runs starting inside 40
 // seconds is enough, and that is precisely how PR #758's `search-relevance` job
 // died (run 33160105565: `Error (429) ... resolve/main/onnx/model.onnx`, after
 // the index had already chunked 140 pages). A 429 is transient and this download
-// is idempotent — transformers.js checks MODEL_DIR per file before fetching, so
-// a retry re-uses whatever already landed and asks only for the rest. Retry with
+// is idempotent — it goes file by file, so a retry asks only for the one that failed. Retry with
 // backoff rather than failing a required check on someone else's traffic burst.
 const ATTEMPTS = 4;
 const BACKOFF_MS = [2_000, 8_000, 20_000];
@@ -95,25 +93,42 @@ function dirSize(dir: string): number {
     return total;
 }
 
+async function fetchFile(file: string, digest: string): Promise<void> {
+    const target = resolve(repoDir, file);
+    if (existsSync(target) && matchesDigest(readFileSync(target), digest))
+        return;
+    const url = `https://huggingface.co/${EMBED_MODEL}/resolve/${EMBED_REVISION}/${file}`;
+    const bytes = await withRetry(file, async () => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`(${response.status}) ${url}`);
+        const body = Buffer.from(await response.arrayBuffer());
+        if (!matchesDigest(body, digest))
+            throw new Error(`${file} does not match its digest in EMBED_FILES`);
+        return body;
+    });
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+}
+
 async function main(): Promise<void> {
     console.log(
-        `[fetch-embed-model] ${EMBED_MODEL} (${EMBED_DTYPE}) → ${MODEL_DIR}`,
+        `[fetch-embed-model] ${EMBED_MODEL}@${EMBED_REVISION.slice(0, 12)} (${EMBED_DTYPE}) → ${MODEL_DIR}`,
     );
-    const extractor = await withRetry('model download', () =>
-        pipeline('feature-extraction', EMBED_MODEL, { dtype: EMBED_DTYPE }),
-    );
-    // Force one real inference, not just pipeline construction: this script's
-    // only job is making sure nothing is fetched at request time, so it needs
-    // to touch whatever files a real embed call touches — not just the ones
-    // pipeline() itself happens to load eagerly.
-    await withRetry('warm-up inference', () =>
-        extractor('warm the vendored cache', {
-            pooling: 'mean',
-            normalize: true,
-        }),
-    );
+    for (const [file, digest] of Object.entries(EMBED_FILES))
+        await fetchFile(file, digest);
 
-    const repoDir = resolve(modelDir, EMBED_MODEL);
+    // One real inference, from disk only: it touches every file a real embed call
+    // touches, so an incomplete EMBED_FILES fails the build.
+    env.localModelPath = modelDir;
+    env.allowRemoteModels = false;
+    const extractor = await pipeline('feature-extraction', EMBED_MODEL, {
+        dtype: EMBED_DTYPE,
+    });
+    await extractor('warm the vendored cache', {
+        pooling: 'mean',
+        normalize: true,
+    });
+
     const bytes = dirSize(repoDir);
     console.log(
         `[fetch-embed-model] vendored ${(bytes / (1024 * 1024)).toFixed(1)} MB at ${repoDir}`,
