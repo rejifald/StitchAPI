@@ -71,6 +71,29 @@ The result is one `text` content item, encoded by a fixed rule:
 - **`undefined`** (a `204`, a void stitch) is an empty `content` array, which is
   still a valid `CallToolResult`.
 
+### Limiting a result's size
+
+A result goes into the model's context whole, so one large list response can fill
+it. Set a limit with the `--max-result` flag, or `server.result` in code:
+
+```bash
+stitch mcp --module ./stitches.ts --max-result 64kb
+```
+
+```ts
+serveStdio(stitches, { server: { result: '64kb' } }); // ≡ result: { max: '64kb' }
+```
+
+The limit is a byte count or a size token (`'64kb'`, powers of 1024), measured in
+UTF-8 bytes of the text the model would receive. A `run_stitch` result over it is
+not delivered: the model gets an `isError` result naming the actual size and the
+limit, and telling it to narrow the input (a filter, a page size, an id). Nothing
+is truncated, since half a JSON document reads as a complete, wrong answer. The
+call has already run by then, and the message says so.
+
+There is no limit by default, and an unreadable value (`64k`) stops the server
+from starting.
+
 ### Protocol version
 
 `initialize` echoes the client's `protocolVersion` when the server supports it
