@@ -43,15 +43,17 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
             reject(abortReason(signal));
             return;
         }
-        const t = setTimeout(resolve, ms);
-        signal?.addEventListener(
-            'abort',
-            () => {
-                clearTimeout(t);
-                reject(abortReason(signal));
-            },
-            { once: true },
-        );
+        const onAbort = (): void => {
+            clearTimeout(t);
+            if (signal) reject(abortReason(signal));
+        };
+        // A sleep that ends on time takes its listener with it: one signal outlives many sleeps
+        // (every poll of a lease wait, every backoff on a caller's long-lived signal).
+        const t = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
     });
 }
 

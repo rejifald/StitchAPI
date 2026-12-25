@@ -265,6 +265,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A finished wait no longer leaves a listener on the abort signal.** Each backoff sleep added one
+  to the caller's signal and kept it, so a long-lived signal collected them. A lease poll would have
+  added one about every 25 ms.
 - **An abandoned call stops polling for a fleet-wide slot.** ([#693](https://github.com/rejifald/StitchAPI/issues/693))
   With `throttle.concurrency` on a store that leases, a caller that aborted or ran out of
   `timeout.total` was freed, but the poll behind it kept calling `store.lease`, for ever on a store
