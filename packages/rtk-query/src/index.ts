@@ -156,6 +156,11 @@ function serializeError(reason: unknown): StitchQueryFnError {
  * // → api.useGetUserQuery({ params: { id } })
  * ```
  *
+ * **RTK Query keeps the endpoint's argument, the stitch input, in the store as given**: in the cache
+ * key, and as `originalArgs`. So a credential belongs in the stitch's `auth`, never in the argument.
+ * `serializeQueryArgs: ({ queryArgs }) => stitchKey.input(queryArgs)`, with `stitchKey` from
+ * `@stitchapi/query-core`, digests secret-named fields in the cache key; `originalArgs` keeps them.
+ *
  * RTK Query's own `signal` reaches the stitch, so aborting the query severs its request. A
  * `signal` of yours on the input still works: either one aborts.
  */
@@ -209,6 +214,11 @@ export interface StreamUpdaterOptions {
      * the updater, which RTK Query re-throws as an unhandled rejection. */
     readonly onError?: (error: unknown) => void;
 }
+
+// The same limits as query-core's streaming store: this many chunks each get their own update, then
+// one update per `FRAME` milliseconds.
+const EAGER_CHUNKS = 1_000;
+const FRAME = 16;
 
 /** The slice of RTK Query's cache-lifecycle API that {@link stitchStreamUpdater}
  * uses — stated structurally so no RTK generics leak into the signature. */
@@ -264,6 +274,22 @@ export function stitchStreamUpdater<Chunk>(
 
         const linked = linkSignal(input);
 
+        // Each `updateCachedData` copies the whole cached array, so after `EAGER_CHUNKS` the
+        // chunks that arrive within one frame go in together.
+        let received = 0;
+        let waiting: Chunk[] = [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const flush = (): void => {
+            clearTimeout(timer);
+            timer = undefined;
+            const batch = waiting;
+            waiting = [];
+            if (batch.length === 0 || linked.signal.aborted) return;
+            api.updateCachedData((draft) => {
+                for (const chunk of batch) draft.push(chunk);
+            });
+        };
+
         /** Folds the stream into the cache. Resolves to the failure to report, if any. */
         const consume = async (): Promise<{ error: unknown } | undefined> => {
             let failed: { error: unknown } | undefined;
@@ -276,14 +302,23 @@ export function stitchStreamUpdater<Chunk>(
                     if (event.type !== 'delta') continue;
                     if (linked.signal.aborted) return undefined;
                     const chunk = event.chunk as Chunk;
-                    api.updateCachedData((draft) => {
-                        if (mode === 'replace') draft.length = 0;
-                        draft.push(chunk);
-                    });
+                    if (mode === 'replace') {
+                        api.updateCachedData((draft) => {
+                            draft.length = 0;
+                            draft.push(chunk);
+                        });
+                        continue;
+                    }
+                    waiting.push(chunk);
+                    received += 1;
+                    if (received <= EAGER_CHUNKS) flush();
+                    else timer ??= setTimeout(flush, FRAME);
                 }
             } catch (error) {
                 if (!onError) throw error;
                 failed ??= { error };
+            } finally {
+                flush();
             }
             return failed;
         };

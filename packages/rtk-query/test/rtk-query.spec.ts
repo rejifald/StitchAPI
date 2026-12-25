@@ -1,6 +1,8 @@
 // @stitchapi/rtk-query behaviour. The adapters are plain framework-agnostic
 // functions, so they are driven directly (no Redux store) — plus one real
 // `createApi` to prove they compose. Driven by FAKE stitches: no engine, no network.
+// By path: the package takes no query-core dependency (CONTRACT.md P9).
+import { stitchKey } from '../../query-core/src';
 import { stitchQueryFn, stitchStreamUpdater } from '../src';
 import type {
     CacheLifecycleApi,
@@ -565,5 +567,104 @@ describe('createApi composition', () => {
         });
         expect(api.reducerPath).toBe('api');
         expect(typeof api.reducer).toBe('function');
+    });
+});
+
+// --- a long stream ---------------------------------------------------------
+
+describe('stitchStreamUpdater: a long stream', () => {
+    const deltas = (n: number): StitchEvent<number>[] =>
+        Array.from({ length: n }, (_, chunk) => ({
+            type: 'delta',
+            chunk,
+            at: 0,
+        }));
+    const run = async (
+        events: StitchEvent<number>[],
+        options?: Parameters<typeof stitchStreamUpdater>[1],
+    ) => {
+        const { data, api } = mockCache<number>([]);
+        const update = vi.spyOn(api, 'updateCachedData');
+        await stitchStreamUpdater(streamStitch(events), options)(null, api);
+        return { data, updates: update.mock.calls.length };
+    };
+
+    test('patches the cache per chunk up to 1,000, then in batches', async () => {
+        expect((await run(deltas(1_000))).updates).toBe(1_000);
+        const { data, updates } = await run(deltas(20_000));
+        expect(updates).toBeLessThan(2_000);
+        expect(data).toEqual(Array.from({ length: 20_000 }, (_, i) => i));
+    });
+
+    test('a waiting batch goes in without another chunk', async () => {
+        const { data, api } = mockCache<number>([]);
+        const stitch: StreamableStitchLike<number> = () => ({
+            then: () => Promise.reject(new Error('never awaited')),
+            async *stream() {
+                yield* deltas(1_500);
+                await new Promise(() => undefined);
+            },
+        });
+        void stitchStreamUpdater(stitch)(null, api);
+        await vi.waitFor(() => {
+            expect(data).toHaveLength(1_500);
+        });
+    });
+
+    test('a failed stream keeps every chunk, and reports after them', async () => {
+        const onError = vi.fn();
+        const { data } = await run(
+            [
+                ...deltas(1_500),
+                {
+                    type: 'error',
+                    name: 'chat',
+                    message: 'broke',
+                    attempts: 1,
+                    at: 0,
+                },
+            ],
+            { onError },
+        );
+        expect(data).toHaveLength(1_500);
+        expect(onError).toHaveBeenCalledOnce();
+    });
+
+    test('`replace` still patches per chunk', async () => {
+        const { data, updates } = await run(deltas(1_500), 'replace');
+        expect(updates).toBe(1_500);
+        expect(data).toEqual([1_499]);
+    });
+});
+
+// --- the documented cache-key recipe ---------------------------------------
+
+describe('serializeQueryArgs with stitchKey.input', () => {
+    test('digests a secret in the cache key; `originalArgs` keeps the argument', async () => {
+        const api = createApi({
+            baseQuery: fakeBaseQuery(),
+            endpoints: (build) => ({
+                me: build.query<string, { headers: Record<string, string> }>({
+                    queryFn: stitchQueryFn(unaryStitch(async () => 'ok')),
+                    serializeQueryArgs: ({ queryArgs }) =>
+                        stitchKey.input(queryArgs) as object,
+                }),
+            }),
+        });
+        const store = configureStore({
+            reducer: { [api.reducerPath]: api.reducer },
+            middleware: (getDefault) => getDefault().concat(api.middleware),
+        });
+        const get = (authorization: string) =>
+            store.dispatch(
+                api.endpoints.me.initiate({ headers: { authorization } }),
+            );
+        await get('tok-a');
+        await get('tok-b');
+        const { queries } = store.getState()[api.reducerPath];
+        const keys = Object.keys(queries);
+        expect(keys).toHaveLength(2);
+        expect(keys.join()).not.toContain('tok-');
+        expect(JSON.stringify(queries)).toContain('tok-a');
     });
 });
