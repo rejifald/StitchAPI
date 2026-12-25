@@ -87,15 +87,41 @@ export interface StitchFeatureOptions {
  *  from the request, so each tenant gets its own session/token over the shared store. */
 export interface StitchScopedFeatureOptions extends StitchFeatureOptions {
     /**
-     * Derive the request's principal id (e.g. a tenant) from the incoming request. When it
-     * returns a string, that request's handle is `base.as(id)` — a separate session/token over
-     * the *shared* store + throttle. Return `undefined` to fall back to the **unbound** base
-     * seam for that request (an anonymous caller), the same seam and the same fallback every
-     * other host adapter documents (`@stitchapi/express`'s `principal`, `@stitchapi/fastify`'s
-     * plugin `principal`, …). `any` on the parameter because the request type is
+     * Derive the request's principal id (e.g. a tenant) from its **authenticated identity**: a
+     * verified session or token, such as the `req.user` your auth middleware sets. A request
+     * header the client can set is not an identity, unless a trusted proxy sets it and strips the
+     * client's copy. The id makes that request's handle `base.as(id)`: a separate session/token
+     * over the *shared* store + throttle.
+     *
+     * **It runs before guards.** Nest creates request-scoped providers first, so an identity set
+     * by a guard (Passport's `AuthGuard` included) is not there yet: set it in middleware.
+     * Returning `undefined` therefore throws, unless {@link StitchScopedFeatureOptions.anonymous}
+     * allows a request without a principal. `any` on the parameter because the request type is
      * platform-specific (express/fastify) — the caller narrows it.
      */
     principal: (req: any) => string | undefined;
+    /**
+     * Allow requests without a principal. `true` gives a request whose `principal` is `undefined`
+     * the **unbound** base seam, so all such requests share its state. Default `false`: such a
+     * request fails instead. Keep it off when a guard sets your identity: every request would
+     * look anonymous.
+     */
+    anonymous?: boolean;
+}
+
+/** The request's handle: bound to its principal, or the unbound base seam when that is allowed. */
+function requestSeam(
+    base: Seam,
+    req: unknown,
+    opts: StitchScopedFeatureOptions,
+): NestRequestSeam {
+    const id = opts.principal(req);
+    if (id !== undefined) return base.as(id);
+    if (opts.anonymous) return base;
+    // A plain Error: Nest answers 500 with a generic body and logs this message.
+    throw new Error(
+        'StitchModule.forFeatureScoped: `principal` returned undefined. Nest creates request-scoped providers before guards run, so set the identity in middleware, or pass `anonymous: true` to allow requests without a principal.',
+    );
 }
 
 interface Infra {
@@ -265,10 +291,10 @@ export class StitchModule {
      * Like {@link forFeature}, but **request-scoped per principal**: each request whose
      * `principal` resolves an id gets a `seam.as(id)` handle — a separate session/token over
      * the *shared* store and throttle (never a per-request store; ADR 0006 Decision 5) — and
-     * the stitches are built from it. When `principal` returns `undefined` (an anonymous
-     * request) that request falls back to the **unbound** base seam instead, matching
-     * `@stitchapi/express` and `@stitchapi/fastify`. Packages the request-scoped wiring the
-     * README otherwise hand-rolls.
+     * the stitches are built from it. Nest resolves these providers **before guards run**, so set
+     * the identity `principal` reads in middleware. A request whose `principal` is `undefined`
+     * fails, unless `anonymous: true` lets it use the **unbound** base seam. Packages the
+     * request-scoped wiring the README otherwise hand-rolls.
      *
      * Caveats inherent to request scope (not this helper): a request-scoped provider makes
      * its consumers request-scoped too (per-request instantiation cost); and `REQUEST` only
@@ -301,16 +327,13 @@ export class StitchModule {
 
         // The per-request principal handle. `seam.as()` is lifecycle-free (it shares the
         // base seam's runtime), so it is intentionally NOT tracked in SeamRegistry.
-        // An `undefined` principal is the anonymous seam: hand back the unbound base seam
-        // rather than binding `as(undefined)` — the same branch @stitchapi/express's
-        // middleware and @stitchapi/fastify's onRequest hook take.
+        // Unlike the other hosts, a missing principal is an error by default: the app cannot make
+        // this run after its guards, so `undefined` more often means "too early" than "anonymous".
         providers.push({
             provide: principalToken,
             scope: Scope.REQUEST,
-            useFactory: (base: Seam, req: any): NestRequestSeam => {
-                const id = opts.principal(req);
-                return id !== undefined ? base.as(id) : base;
-            },
+            useFactory: (base: Seam, req: unknown): NestRequestSeam =>
+                requestSeam(base, req, opts),
             inject: [baseToken, REQUEST],
         });
 

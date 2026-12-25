@@ -12,7 +12,7 @@ export default defineConfig({
             { find: /^stitchapi\/trace$/, replacement: src('trace-view.ts') },
             { find: /^stitchapi\/testing$/, replacement: src('testing.ts') },
             {
-                find: /^stitchapi\/(http-error|sse-emit)$/,
+                find: /^stitchapi\/(auth|http-error|sse-emit)$/,
                 replacement: src('$1.ts'),
             },
             { find: /^stitchapi$/, replacement: src('index.ts') },

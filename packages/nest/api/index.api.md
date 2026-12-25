@@ -192,6 +192,7 @@ interface StitchModuleOptions extends SeamConfig {
 ```ts
 interface StitchScopedFeatureOptions extends StitchFeatureOptions {
     principal: (req: any) => string | undefined;
+    anonymous?: boolean;
 }
 ```
 

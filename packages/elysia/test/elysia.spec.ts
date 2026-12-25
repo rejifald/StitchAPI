@@ -99,6 +99,60 @@ describe('stitch() plugin puts a seam on the context', () => {
         await api.close();
     });
 
+    test('an identity verified in onRequest, or in an earlier derive, is bound', async () => {
+        const api = seam({ baseUrl: 'https://api.test' });
+        const whoami = async (build: (auth: Auth) => unknown) => {
+            const users = new WeakMap<Request, { id: string }>();
+            const app = build({
+                // Async on purpose: a real session check is.
+                authenticate: async ({ request }) => {
+                    await Promise.resolve();
+                    users.set(request, { id: 'alice' });
+                },
+                plugin: stitch({
+                    seam: api,
+                    principal: ({ request }) => users.get(request)?.id,
+                }),
+            }) as Elysia;
+            const res = await app.handle(GET('/whoami'));
+            return (await res.json()) as { bound: boolean };
+        };
+        interface Auth {
+            authenticate: (ctx: { request: Request }) => Promise<void>;
+            plugin: ReturnType<typeof stitch>;
+        }
+        const isBound = ({ stitch }: { stitch: object }) => ({
+            bound: !('close' in stitch),
+        });
+
+        expect(
+            await whoami(({ authenticate, plugin }) =>
+                new Elysia()
+                    .onRequest(authenticate)
+                    .use(plugin)
+                    .get('/whoami', isBound),
+            ),
+        ).toEqual({ bound: true });
+        expect(
+            await whoami(({ authenticate, plugin }) =>
+                new Elysia()
+                    .derive(authenticate)
+                    .use(plugin)
+                    .get('/whoami', isBound),
+            ),
+        ).toEqual({ bound: true });
+        // The documented limit: `.resolve` and `beforeHandle` run after the plugin's derive.
+        expect(
+            await whoami(({ authenticate, plugin }) =>
+                new Elysia()
+                    .use(plugin)
+                    .resolve(authenticate)
+                    .get('/whoami', isBound),
+            ),
+        ).toEqual({ bound: false });
+        await api.close();
+    });
+
     test('the bound principal cannot be named in a call argument (closure-only)', async () => {
         // The principal lives in the `.as(id)` closure, never in StitchInput — there is no call
         // argument a handler (or attacker) could set to impersonate another identity.

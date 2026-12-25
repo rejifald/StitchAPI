@@ -9,7 +9,7 @@
   },
   "src/module.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/no-extraneous-class": {
       "count": 1

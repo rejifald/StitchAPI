@@ -310,12 +310,12 @@ describe('StitchModule.forFeatureScoped', () => {
         expect(principalProv.inject).toEqual([STITCH_SEAM, REQUEST]);
     });
 
-    // P16: `principal` returns `string | undefined` on every host, so nest can express the
-    // anonymous-request seam the others document — an `undefined` id falls back to the UNBOUND
-    // base seam rather than being bound to an invented id. Identity (`toBe`) is the assertion
-    // that pins it: `base.as(anything)` returns a fresh PrincipalSeam, so both the old
-    // `base.as(principal(req))` and a `principal(req) ?? 'anonymous'` patch fail here.
-    it('falls back to the unbound base seam when principal returns undefined', async () => {
+    // P16: `principal` returns `string | undefined` on every host. With `anonymous: true` an
+    // `undefined` id falls back to the UNBOUND base seam rather than being bound to an invented
+    // id. Identity (`toBe`) is the assertion that pins it: `base.as(anything)` returns a fresh
+    // PrincipalSeam, so both `base.as(principal(req))` and a `principal(req) ?? 'anonymous'`
+    // patch fail here.
+    it('anonymous: true falls back to the unbound base seam when principal returns undefined', async () => {
         const calls: string[] = [];
         const TENANT = Symbol('tenant');
         const GetThing = defineStitch((h) => h.stitch({ path: '/thing' }));
@@ -330,6 +330,7 @@ describe('StitchModule.forFeatureScoped', () => {
             stitches: [GetThing],
             // the shape every other host's resolver has: no tenant claim → undefined
             principal: (req: { tenantId?: string }) => req.tenantId,
+            anonymous: true,
         }).providers as FProv[];
 
         const principalProv = providers.find((p) => p.provide === TENANT)!;

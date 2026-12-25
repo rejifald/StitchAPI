@@ -13,9 +13,20 @@ import { Elysia } from 'elysia';
 import { seam } from 'stitchapi';
 
 const api = seam({ baseUrl: 'https://api.example.com' });
+const users = new WeakMap<Request, { id: string }>();
 
 const app = new Elysia()
-    .use(stitch({ seam: api, principal: ({ request }) => userOf(request) }))
+    // Authenticate first, and keep the verified user by request.
+    .onRequest(async ({ request }) => {
+        const user = await verifySession(request);
+        if (user) users.set(request, user);
+    })
+    .use(
+        stitch({
+            seam: api,
+            principal: ({ request }) => users.get(request)?.id,
+        }),
+    )
     .get('/me', ({ stitch }) => stitch.stitch('/me')())
     .listen(3000);
 ```
@@ -51,15 +62,14 @@ const app = new Elysia().use(stitch({ seam: api }));
 
 ## Principal binding
 
-```ts
-new Elysia().use(
-    stitch({
-        seam: api,
-        principal: ({ request }) =>
-            request.headers.get('x-tenant') ?? undefined,
-    }),
-);
-```
+Take the id from an authenticated identity: a session or token your app has verified,
+as `users` holds in the example at the top. A request header the client can set, such as
+`x-tenant`, is not one, unless a trusted proxy sets it and strips the client's copy.
+
+**Authenticate before the plugin's `.derive`.** `principal` runs there and sees only the
+`Request`, so set the identity in `.onRequest`, or in a `.derive` registered before
+`.use(stitch(...))`. `.resolve`, `beforeHandle` and macros run later: an identity set
+there is missed and the request gets the unbound root seam.
 
 Return `undefined` to fall back to the unbound root seam for that request (e.g.
 anonymous). The principal-bound handle is **lifecycle-free** — only the root seam

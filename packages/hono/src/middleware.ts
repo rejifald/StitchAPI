@@ -51,8 +51,13 @@ export interface HonoStitchMiddlewareOptions {
      */
     seam: Seam;
     /**
-     * Resolve the request's principal id from the context (e.g. `c.get('user')?.id`). When it
-     * returns a string, the context seam is `seam.as(id)` — a principal-bound handle with separate
+     * Resolve the request's principal id from its **authenticated identity**: a verified session or
+     * token, such as the `c.get('user')?.id` your auth middleware sets. A request header the client
+     * can set is not an identity, unless a trusted proxy sets it and strips the client's copy. It
+     * runs when this middleware does, so **register it after your auth middleware**: an identity
+     * set later is missed, and the request gets the unbound root seam.
+     *
+     * When it returns a string, the context seam is `seam.as(id)` — a principal-bound handle with separate
      * auth sessions per principal and one shared throttle bucket. When it returns `undefined` (or is
      * omitted), the root seam is used unbound. The principal lives in the closure, never in a call
      * argument, so a handler can never impersonate another identity (ADR 0002 §2).
@@ -73,6 +78,7 @@ export interface HonoStitchMiddlewareOptions {
  * const api = seam({ baseUrl: 'https://api.example.com' });
  * const app = new Hono<StitchEnv>();
  *
+ * app.use(requireSession); // your auth middleware, first: it calls `c.set('user', …)`
  * app.use(stitch({ seam: api, principal: (c) => c.get('user')?.id }));
  * app.get('/me', (c) => c.json(c.get('stitch').stitch('/me')()));
  * ```

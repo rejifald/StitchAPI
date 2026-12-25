@@ -117,17 +117,33 @@ the request-scoped `seam.as(principal)` handle and the request-scoped stitches f
         }),
     ],
 })
-export class UsersModule {}
+export class UsersModule implements NestModule {
+    configure(consumer: MiddlewareConsumer) {
+        // Middleware, not a guard: it verifies the session and sets `req.user`.
+        consumer.apply(SessionMiddleware).forRoutes(UsersController);
+    }
+}
 ```
 
 Each request resolves `GetUser` from `seam.as(tenantId)`. Note a request-scoped provider
 makes its consumers request-scoped too (a per-request instantiation cost).
 
-`principal` may return `undefined` — an anonymous request then falls back to the
-**unbound** base seam (the feature seam, or the root seam when no `seam.config` is given)
-rather than being bound to a made-up id like `'anonymous'`. That is the same fallback
-`@stitchapi/express`'s `stitch()` middleware and `@stitchapi/fastify`'s plugin take, so
-the anonymous path reads identically on every host.
+**Set the identity in middleware, not in a guard.** Nest runs middleware, then creates
+request-scoped providers, then runs guards. An identity that only a guard sets (Passport's
+`AuthGuard` included) is not there yet when `principal` reads it. Guards can still
+_authorize_ what the middleware identified. On the Fastify platform, Nest middleware gets
+the raw request, so what it sets is on `req.raw`: read `req.raw.user?.tenantId`.
+
+**Take the id from an authenticated identity:** a verified session or token. A request
+header the client can set, such as `x-tenant`, is not one, unless a trusted proxy sets it
+and strips the client's copy.
+
+When `principal` returns `undefined`, the request fails with a `500` and the log says why.
+To serve requests without a principal, pass `anonymous: true`: they get the **unbound**
+base seam (the feature seam, or the root seam when no `seam.config` is given) and share its
+state. Don't return a made-up id like `'anonymous'` instead; every such request would share
+one principal's session. Leave `anonymous` off when a guard sets your identity, because
+every request would then look anonymous.
 
 Outside HTTP (BullMQ, `@Cron`, microservices) there is no `REQUEST`: inject the singleton
 seam and bind explicitly — `seam.as(job.data.tenantId)`.
