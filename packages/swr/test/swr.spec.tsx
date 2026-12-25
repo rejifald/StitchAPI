@@ -10,7 +10,8 @@ import type { StitchLike } from '../src';
 
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, createElement } from 'react';
-import { secrets } from 'stitchapi';
+import { seam, secrets, stitch } from 'stitchapi';
+import type { Stitch } from 'stitchapi';
 import { SWRConfig } from 'swr';
 import { describe, expect, test } from 'vitest';
 
@@ -336,5 +337,40 @@ describe('useStitchSWR', () => {
             { wrapper },
         );
         expect(result.current).toBeDefined();
+    });
+});
+
+describe('useStitchSWR — one page cache, two callers', () => {
+    const adapter = async (req: { headers: Record<string, string> }) => ({
+        status: 200,
+        headers: {},
+        body: req.headers['authorization'] ?? 'none',
+    });
+    const getMe = stitch({ name: 'getMe', url: 'https://h.test/me', adapter });
+
+    test('a handle bound to another credential gets its own entry', async () => {
+        const as = (authorization: string): Stitch =>
+            getMe.with({ headers: { authorization } });
+        const { result, rerender } = renderHook(
+            ({ of }: { of: Stitch }) => useStitchSWR(of, {}),
+            { wrapper, initialProps: { of: as('tok-a') } },
+        );
+        await waitFor(() => {
+            expect(result.current.data).toBe('tok-a');
+        });
+        rerender({ of: as('tok-b') });
+        expect(result.current.data).toBeUndefined();
+        await waitFor(() => {
+            expect(result.current.data).toBe('tok-b');
+        });
+    });
+
+    test('members of two principals get different keys', () => {
+        const api = seam({ baseUrl: 'https://h.test', adapter });
+        const me = (id: string) =>
+            swrKey(api.as(id).stitch({ name: 'me', path: '/me' }), {});
+        expect(me('ada')).not.toEqual(me('bob'));
+        expect(me('ada')).toEqual(me('ada'));
+        expect(JSON.stringify(me('ada'))).not.toContain('ada');
     });
 });

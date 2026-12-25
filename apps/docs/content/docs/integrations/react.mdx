@@ -51,8 +51,12 @@ function useUsers(q: string) {
 }
 ```
 
-The query is re-created (and re-fetched) when a structural key of `input` changes;
-pass `options.deps` to control that explicitly. An inline stitch is safe — its
+The query is re-created (and re-fetched) when a structural key of `input` changes, or
+when the stitch does: its name (or the request, for a nameless one), the principal of
+[`seam.as(id)`](/docs/guides/authoring/seam), or the input
+[`.with()`](/docs/guides/authoring/with) bound. The hook can't see which credential
+`auth` holds, so if you swap in a stitch that differs only there, pass the account id in
+`options.deps`, which replaces the default trigger. An inline stitch is safe — its
 function identity does not trigger a re-create — and so is an inline `onSuccess` or
 `onError`: the latest one is always the one called. Unmounting aborts the in-flight
 request, and mounting again starts a new one, so StrictMode and `<Activity>` work. See
@@ -84,6 +88,10 @@ function useChat(prompt: string) {
 Both hooks return the same shape — `data`, `error`, `status`, `chunks`, the
 `isFetching` / `isPending` / `isError` / `isSuccess` / `isStreaming` flags, plus
 `refetch` and `cancel`.
+
+In `append` mode the first 1,000 chunks each publish an update. After that, the chunks
+that arrive within 16 ms share one, so a long stream of small chunks stays cheap. No
+chunk is dropped, and `mode: 'replace'` publishes every one.
 
 ## The shared store: `@stitchapi/query-core`
 
@@ -148,13 +156,13 @@ return <Users items={data} dimmed={isFetching} onRefresh={refetch} />;
 What makes a binding drop its query and create a new one follows each framework's own
 reactivity:
 
-| Binding                   | Creates a new query when                                                               |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| React, React Native, Expo | the stitch's name, the input's content, `mode` or `enabled` changes, or your `deps` do |
-| Vue                       | the input's content, `mode` or `enabled` changes, seen through a ref or getter         |
-| Solid                     | a signal read by the `input` accessor changes, or `mode` or `enabled` does             |
-| Angular                   | a signal read by the `input` getter gives a new value                                  |
-| Svelte                    | never on its own: create a new store, for example in a `$:` block                      |
+| Binding                   | Creates a new query when                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| React, React Native, Expo | the stitch (its name, principal or bound input), the input's content, `mode` or `enabled` changes, or your `deps` do                          |
+| Vue                       | the input's content, `mode` or `enabled` changes, or the address a nameless stitch's function `baseUrl` returns, seen through a ref or getter |
+| Solid                     | a signal read by the `input` accessor changes, or `mode` or `enabled` does                                                                    |
+| Angular                   | a signal read by the `input` getter gives a new value                                                                                         |
+| Svelte                    | never on its own: create a new store, for example in a `$:` block                                                                             |
 
 "The input's content" means that an equal-shaped literal is the same input. Solid and
 Angular do not compare content: a signal that changes is a new input. A new query starts

@@ -41,7 +41,7 @@ The return value is SWR's own `SWRResponse` — `data`, `error`, `isLoading`, `i
 useStitchSWR(getUser, { params: { id } }, { refreshInterval: 5000 });
 ```
 
-The cache key is the stitch's `name` plus the input, so two components calling the same stitch with the same input **dedupe** to one request.
+The cache key is the stitch's `name` plus the input, so two components calling the same stitch with the same input **dedupe** to one request. The principal of `seam.as(id)` and the input `.with()` bound are part of it, secrets only as digests. Which credential `auth` holds is not: to serve several accounts from one page, make each account's stitch with `seam({ auth }).as(account.id)`.
 
 ## Conditional fetching & `mutate`
 

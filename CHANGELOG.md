@@ -229,6 +229,41 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     - **A `bigint` is written as `{ $bigint: '<digits>' }`**, so the key survives
       `JSON.stringify`; a circular input throws a `TypeError` naming the path of the cycle.
 
+- **BREAKING CHANGE (`@stitchapi/query-core`, `@stitchapi/swr` and every binding that re-exports
+  `stitchKey`): a query key says whose call it is.** Stitches that used to share a cache entry now
+  have their own, and a stitch listed here misses its persisted entries once, then refills. A key
+  you wrote by hand for one must be rebuilt with `stitchKey.of`, `stitchKey.name` or `swrKey`.
+  Every other key is unchanged.
+    - **A member of `seam.as(id)`**, named or not: its name gains `principal:<digest>`.
+    - **A handle from `.with()`**, named or not: the bound input is part of the key's input, so a
+      bound call keys like the same call written in full, and secrets show only as digests.
+    - **A nameless stitch with a function `url` or `baseUrl`:** the function is called when the key
+      is built, and the address joins the name as `[redacted:<digest>]`. The key moves when the
+      address does. If a server and a client reach the API at different addresses and share a
+      hydrated cache, give the stitch a `name`.
+    - **A nameless stitch with static `headers`, or with `auth`:** the name gains
+      `headers:<digest>`, or the strategy's name (`auth:bearer`).
+    - **An input holding an object with a `toJSON`** (a DTO, a `URL`; not a `Date`): the key holds
+      what `toJSON` returns, with its secret-named fields digested. A cache that compares keys
+      by JSON sees a change only where a secret was. A class instance with a `Symbol.toStringTag` is
+      read by its fields, too.
+
+    The key does not hold which credential `auth` has. To serve several accounts from one cache,
+    make each account's stitch with `seam({ auth }).as(account.id)`, or clear the cache when the
+    user changes. `stitchKey.input` and `changeKey` take the stitch as an optional second argument,
+    which adds its bound input.
+
+- **`useStitch` starts over when the stitch changes hands.** (`@stitchapi/react`, `-react-native`,
+  `-expo`) A new principal or a new bound input re-creates the query, where the hook used to keep
+  the previous data on display. In React and Vue, so does a nameless stitch's function `baseUrl`
+  that returns another address.
+
+- **A long stream costs less in the bindings.** `createStitchQuery` in `append` mode, and
+  `stitchStreamUpdater` in `@stitchapi/rtk-query`, copied every chunk so far on each new one. They
+  still publish each of the first 1,000 chunks as it arrives; after that, the chunks that arrive
+  within 16 ms go out together. No chunk is dropped. `data` and `chunks` of a streaming snapshot are
+  now the same array.
+
 - **BREAKING CHANGE (pre-GA; `@stitchapi/query-core` and every UI binding): subscribers drive a
   query, and a refetch keeps its data.**
   ([#879](https://github.com/rejifald/StitchAPI/issues/879)) The bindings keep their names and

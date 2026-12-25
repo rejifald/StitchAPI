@@ -11,11 +11,14 @@
 // Self-contained on purpose — no imports — so `packages/swr/test` can load it by relative path
 // without gaining a dependency on this package.
 
-/** The public and raw config slices a fake stitch carries — what a real stitch exposes as its
- * non-enumerable `__config` (scrubbed) and `__rawConfig` (as written). */
+/** What a fake stitch carries — the non-enumerable properties of a real one: `__config` (scrubbed),
+ * `__rawConfig` (as written), `__principal` and, for a `bound` input, `__inputOf`. */
 export interface FixtureConfig {
     readonly config?: Record<string, unknown>;
     readonly rawConfig?: Record<string, unknown>;
+    readonly principal?: string;
+    /** The input `.with()` bound. */
+    readonly bound?: Record<string, object>;
 }
 
 export interface KeyFixture extends FixtureConfig {
@@ -46,6 +49,19 @@ export function fixtureStitch(f: FixtureConfig): FixtureStitch {
     if (f.config) Object.defineProperty(fn, '__config', { value: f.config });
     if (f.rawConfig)
         Object.defineProperty(fn, '__rawConfig', { value: f.rawConfig });
+    if (f.principal !== undefined)
+        Object.defineProperty(fn, '__principal', { value: f.principal });
+    const { bound } = f;
+    if (bound)
+        // Every slot is present in the result, as in core's own merge.
+        Object.defineProperty(fn, '__inputOf', {
+            value: (input: Record<string, object> = {}) => ({
+                params: { ...bound['params'], ...input['params'] },
+                query: { ...bound['query'], ...input['query'] },
+                headers: { ...bound['headers'], ...input['headers'] },
+                body: input['body'] ?? bound['body'],
+            }),
+        });
     return fn;
 }
 
@@ -123,11 +139,95 @@ export const KEY_FIXTURES: readonly KeyFixture[] = [
         ],
     },
     {
-        title: 'a thunk baseUrl: only the path shows',
+        title: 'a thunk baseUrl: the path shows, the resolved endpoint is digested',
         config: { path: '/me', kind: 'http' },
         rawConfig: { baseUrl: () => 'https://a.test', path: '/me' },
         input: null,
+        key: ['/me [redacted:665cfe469e17399e]', null],
+    },
+    {
+        title: 'a thunk url: the resolved endpoint is digested',
+        config: { kind: 'http' },
+        rawConfig: { url: () => 'https://a.test/me' },
+        input: null,
+        key: ['[redacted:665cfe469e17399e]', null],
+    },
+    {
+        title: 'a thunk that throws adds nothing',
+        config: { path: '/me', kind: 'http' },
+        rawConfig: {
+            baseUrl: () => {
+                throw new Error('missing env var');
+            },
+            path: '/me',
+        },
+        input: null,
         key: ['/me', null],
+    },
+    {
+        title: 'a name stands for the whole config, a thunk, headers and auth included',
+        config: { name: 'getMe', path: '/me', kind: 'http' },
+        rawConfig: {
+            name: 'getMe',
+            baseUrl: () => 'https://a.test',
+            path: '/me',
+            headers: { accept: 'text/csv' },
+            auth: { name: 'bearer' },
+        },
+        input: null,
+        key: ['getMe', null],
+    },
+    {
+        title: 'static headers are digested, whatever the case and order of their names',
+        config: { path: '/me', headers: { 'X-Team': 'a', accept: 'b' } },
+        rawConfig: { path: '/me', headers: { Accept: 'b', 'x-team': 'a' } },
+        input: null,
+        key: ['/me headers:6d1e12b72d321041', null],
+    },
+    {
+        title: 'the auth strategy shows by name',
+        config: { path: '/me' },
+        rawConfig: { path: '/me', auth: { name: 'bearer' } },
+        input: null,
+        key: ['/me auth:bearer', null],
+    },
+    {
+        title: 'an unnamed auth strategy',
+        config: { path: '/me' },
+        rawConfig: { path: '/me', auth: {} },
+        input: null,
+        key: ['/me auth:custom', null],
+    },
+    {
+        title: 'a principal is digested, after a name',
+        config: { name: 'getMe' },
+        principal: 'ada@a.test',
+        input: null,
+        key: ['getMe principal:044efdf4d4def213', null],
+    },
+    {
+        title: 'a principal is digested, after a description',
+        config: { path: '/me' },
+        principal: 'ada@a.test',
+        input: null,
+        key: ['/me principal:044efdf4d4def213', null],
+    },
+    {
+        title: 'a bound input is merged under the call, empty slots left out',
+        config: { name: 'listUsers' },
+        bound: { query: { role: 'admin', page: 1 } },
+        input: { query: { page: 2 } },
+        key: ['listUsers', { query: { role: 'admin', page: 2 } }],
+    },
+    {
+        title: 'a bound secret header is digested',
+        config: { name: 'getMe' },
+        bound: { headers: { Authorization: 'Bearer fixture-token' } },
+        input: undefined,
+        key: [
+            'getMe',
+            { headers: { Authorization: '[redacted:937971f6b818e39f]' } },
+        ],
     },
     {
         title: 'a primitive input passes through',
@@ -219,5 +319,43 @@ export const KEY_FIXTURES: readonly KeyFixture[] = [
         config: { name: 'n' },
         input: { query: { since: new Date(0) } },
         key: ['n', { query: { since: new Date(0) } }],
+    },
+    {
+        title: 'an object with a toJSON is what that returns',
+        config: { name: 'n' },
+        input: {
+            query: { next: new URL('https://a.test/x') },
+            body: {
+                toJSON: () => ({ user: 'Ada', password: 'b-secret' }),
+            },
+        },
+        key: [
+            'n',
+            {
+                query: { next: 'https://a.test/x' },
+                body: { user: 'Ada', password: '[redacted:870eaab8dfa60be4]' },
+            },
+        ],
+    },
+    {
+        title: 'a toJSON that returns its own object is not called again',
+        config: { name: 'n' },
+        input: {
+            body: {
+                password: 'b-secret',
+                toJSON() {
+                    return this;
+                },
+            },
+        },
+        key: ['n', { body: { password: '[redacted:870eaab8dfa60be4]' } }],
+    },
+    {
+        title: 'a tagged class instance is walked by its own fields',
+        config: { name: 'n' },
+        input: {
+            body: { [Symbol.toStringTag]: 'Login', password: 'b-secret' },
+        },
+        key: ['n', { body: { password: '[redacted:870eaab8dfa60be4]' } }],
     },
 ];

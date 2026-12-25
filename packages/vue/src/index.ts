@@ -177,15 +177,13 @@ function useStitchInternal<T>(
     build();
 
     // Re-create the handle (and re-fetch) when a structural key of the input or
-    // the streaming-relevant options change. A stable name for the stitch (via
-    // `stitchKey.name`, NOT the raw `name` — so two nameless stitches on different paths
-    // don't share a dep key) joins the key so two stitches with the same input
-    // still differ.
-    const name = stitchKey.name(stitch);
+    // the streaming-relevant options change. The stitch itself is fixed for the scope,
+    // but its `url` / `baseUrl` may be a function over reactive state (the tenant's
+    // host, say), which `stitchKey.name` resolves: so it is read inside the getter.
     const depKey = (): string => {
         const opts = toValue(options);
         return JSON.stringify([
-            name,
+            stitchKey.name(stitch),
             changeKey(toValue(input)),
             streaming,
             opts.mode ?? null,

@@ -71,17 +71,17 @@ Snapshots are **identity-stable** between real changes — the store only hands 
 
 ### Options
 
-| Option      | Default    | Meaning                                                                                                   |
-| ----------- | ---------- | --------------------------------------------------------------------------------------------------------- |
-| `streaming` | `false`    | Drive the call through `.stream()` and update state per `delta` (for `sse`/`stream` surfaces).            |
-| `mode`      | `'append'` | Streaming fold: `'append'` collects chunks into `data`/`chunks`; `'replace'` keeps only the latest chunk. |
-| `enabled`   | `true`     | The first subscriber starts the run. `false` starts `idle`; fetch via `refetch()`.                        |
-| `onSuccess` | —          | Called with the validated value on success.                                                               |
-| `onError`   | —          | Called with the thrown reason on failure.                                                                 |
+| Option      | Default    | Meaning                                                                                                                                                                    |
+| ----------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `streaming` | `false`    | Drive the call through `.stream()` and update state per `delta` (for `sse`/`stream` surfaces).                                                                             |
+| `mode`      | `'append'` | Streaming fold: `'append'` collects chunks into `data`/`chunks`; `'replace'` keeps only the latest chunk. After 1,000 chunks, `'append'` publishes at most once per 16 ms. |
+| `enabled`   | `true`     | The first subscriber starts the run. `false` starts `idle`; fetch via `refetch()`.                                                                                         |
+| `onSuccess` | —          | Called with the validated value on success.                                                                                                                                |
+| `onError`   | —          | Called with the thrown reason on failure.                                                                                                                                  |
 
-### `changeKey(input)` — for binding authors
+### `changeKey(input, stitch?)` — for binding authors
 
-A string that differs whenever the input differs, for a framework that hands over a fresh literal on every render (React, Vue). **It holds raw secret values: never put it in a query key and never log it.** Use `stitchKey` for anything that is stored or shown.
+A string that differs whenever the input differs, for a framework that hands over a fresh literal on every render (React, Vue). Pass the stitch too, and the input `.with()` bound to it counts. **It holds raw secret values: never put it in a query key and never log it.** Use `stitchKey` for anything that is stored or shown.
 
 ### TanStack Query interop
 
@@ -100,7 +100,7 @@ const options = stitchQueryOptions(getUser, { params: { id: '1' } });
 
 - **`stitchQueryOptions(stitch, input)`** returns a `StitchQueryOptions<T>` (`{ queryKey, queryFn }` — TanStack's own field names, kept verbatim as a standards-interop carve-out). Pass it straight to `useQuery` / `createQuery` / `injectQuery`. Its `queryFn` hands TanStack's `signal` to the stitch, so a cancelled query severs its request.
 - **`stitchKey.of(stitch, input)`** builds the canonical cache key: a stable stitch name plus a sanitised input.
-- **`stitchKey.name(stitch)`** and **`stitchKey.input(input)`** expose the two key segments for bindings that compose keys themselves. The name is the stitch's `name`, else its surface kind (unless `http`), method (unless `GET`), endpoint and a `doc:<digest>` of a GraphQL document, so two different nameless stitches never share a key. `stitchKey.input` never puts a secret in a key: it drops runtime-only `signal`/`onProgress` and replaces the value of every secret-named field, at any depth (`authorization`, `cookie`, `*-key`, `*session*`, plus core's `secrets.has` names — including anything widened via `secrets.register`), with `[redacted:<digest>]`, a 64-bit digest that tells two tokens apart without showing either. A `bigint` is tagged `{ $bigint: '…' }`; a circular input throws.
+- **`stitchKey.name(stitch)`** and **`stitchKey.input(input, stitch?)`** expose the two key segments for bindings that compose keys themselves. The name is the stitch's `name`, else its surface kind (unless `http`), method (unless `GET`), endpoint, a `doc:<digest>` of a GraphQL document, a `headers:<digest>` of static headers and the kind of `auth`; a function `url` / `baseUrl` is resolved and digested. A `principal:<digest>` follows when `seam.as(id)` bound one. Which credential `auth` holds is not in the key: give each account its own `seam({ auth }).as(account.id)`. `stitchKey.input` covers the input `.with()` bound when given the stitch, and never puts a secret in a key: it drops runtime-only `signal`/`onProgress` and replaces the value of every secret-named field, at any depth (`authorization`, `cookie`, `*-key`, `*session*`, plus core's `secrets.has` names — including anything widened via `secrets.register`), with `[redacted:<digest>]`, a 64-bit digest that tells two tokens apart without showing either. An object with a `toJSON` is read as what that returns. A `bigint` is tagged `{ $bigint: '…' }`; a circular input throws.
 - The digest is deterministic, so it cannot protect a low-entropy secret (a PIN, a short password) from anyone who can read the cache and guess. See the [TanStack Query guide](https://stitchapi.dev/docs/integrations/tanstack-query#derived-keys-stitchkey).
 
 ## Example

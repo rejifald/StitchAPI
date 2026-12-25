@@ -222,7 +222,15 @@ interface Run<T> {
         readonly hasData: boolean;
     };
     settled: boolean;
+    /** What to publish next, while chunks wait for the timer in `consume`. */
+    waiting: (() => Core<T>) | undefined;
 }
+
+// A streaming query in `append` mode publishes a copy of every chunk so far. Copying per chunk makes
+// a stream of n chunks cost n², so after this many the chunks that arrive within one frame share a
+// copy and a notification. Up to it, every chunk is published as it arrives.
+const EAGER_CHUNKS = 1_000;
+const FRAME = 16;
 
 /**
  * Create a reactive store around a single stitch call.
@@ -274,6 +282,7 @@ export function createStitchQuery<T>(
             link: linkAbort(callerSignal(input)),
             before: superseded?.before ?? { state, hasData },
             settled: false,
+            waiting: undefined,
         };
         run = current;
         if (superseded) {
@@ -305,21 +314,43 @@ export function createStitchQuery<T>(
         events: AsyncIterable<StitchEvent<T>>,
     ): Promise<void> {
         const collected: unknown[] = [];
+        const soFar = (): Core<T> => {
+            const chunks = collected.slice();
+            return {
+                status: 'streaming',
+                data: chunks as T,
+                error: undefined,
+                chunks,
+            };
+        };
         for await (const event of events) {
             if (run !== current) return;
             // The tail after the terminal event (`done`) is read so the engine can finish, and
             // otherwise ignored.
             if (current.settled) continue;
             if (event.type === 'delta') {
-                const append = mode === 'append';
-                if (append) collected.push(event.chunk);
                 hasData = true;
-                publish({
-                    status: 'streaming',
-                    data: (append ? collected.slice() : event.chunk) as T,
-                    error: undefined,
-                    chunks: collected.slice(),
-                });
+                if (mode === 'replace') {
+                    publish({
+                        status: 'streaming',
+                        data: event.chunk as T,
+                        error: undefined,
+                        chunks: [],
+                    });
+                    continue;
+                }
+                collected.push(event.chunk);
+                if (current.waiting) continue;
+                if (collected.length <= EAGER_CHUNKS) {
+                    publish(soFar());
+                    continue;
+                }
+                current.waiting = soFar;
+                setTimeout(() => {
+                    if (run !== current || current.settled) return;
+                    current.waiting = undefined;
+                    publish(soFar());
+                }, FRAME);
             } else if (event.type === 'result') {
                 succeed(current, event.data, collected.slice());
             } else if (event.type === 'error') {
@@ -342,14 +373,14 @@ export function createStitchQuery<T>(
     function fail(current: Run<T>, error: unknown): void {
         if (run !== current) return;
         current.settled = true;
-        settleAsError(error);
+        settleAsError(current, error);
         const { onError } = callbacks;
         onError?.(error);
     }
 
     /** A failure never takes away what is on display. */
-    function settleAsError(error: unknown): void {
-        const { data, chunks } = state;
+    function settleAsError(ended: Run<T>, error: unknown): void {
+        const { data, chunks } = ended.waiting?.() ?? state;
         publish({ status: 'error', data, error, chunks });
     }
 
@@ -386,7 +417,7 @@ export function createStitchQuery<T>(
             run = undefined;
             const reason = abortError('The query was cancelled.');
             cancelled.link.abort(reason);
-            settleAsError(reason);
+            settleAsError(cancelled, reason);
         },
         setCallbacks(next) {
             callbacks = next;
@@ -448,7 +479,11 @@ function linkAbort(...sources: (AbortSignal | undefined)[]): LinkedAbort {
 
 /** Is `input` a call envelope, the object a `signal` slot can live on? */
 function isEnvelope(input: unknown): input is { signal?: AbortSignal } {
-    return isWalkable(input) && !Array.isArray(input);
+    return (
+        isWalkable(input) &&
+        !Array.isArray(input) &&
+        !isFn((input as { toJSON?: unknown }).toJSON)
+    );
 }
 
 /** The signal the caller put on the input, if any. */
@@ -481,16 +516,19 @@ function withSignal(input: unknown, signal: AbortSignal): unknown {
  * `onProgress` is a fresh function each render and would loop), record keys are sorted, a `bigint`
  * is written as its digits plus `n` (`JSON.stringify` throws on it), a function or `undefined` as a
  * bare `u`, and a cycle as a `[Circular]` marker rather than an exception.
+ *
+ * Pass the `stitch` too, so that a handle bound with `.with()` to a different input is a change.
  */
-export function changeKey(input: unknown): string {
-    if (input === null || input === undefined) return 'null';
-    if (typeof input !== 'object' || Array.isArray(input))
-        return serialise(input, []);
+export function changeKey(input: unknown, stitch?: unknown): string {
+    const full = inputOf(stitch, input);
+    if (full === null || full === undefined) return 'null';
+    if (typeof full !== 'object' || Array.isArray(full))
+        return serialise(full, []);
     const {
         signal: _signal,
         onProgress: _onProgress,
         ...rest
-    } = input as { signal?: unknown; onProgress?: unknown } & Record<
+    } = full as { signal?: unknown; onProgress?: unknown } & Record<
         string,
         unknown
     >;
@@ -562,6 +600,19 @@ interface KeyConfig {
     baseUrl?: unknown;
     path?: unknown;
     document?: unknown;
+    headers?: unknown;
+    auth?: unknown;
+}
+
+/** What core hangs on a stitch, non-enumerable, for a key to be built from. A fake or a foreign
+ * stitch has none of it, and one from an older core lacks the last two. */
+interface KeySource {
+    __config?: KeyConfig;
+    __rawConfig?: KeyConfig;
+    /** The principal of `seam.as(id)`, in clear: digest it. */
+    __principal?: unknown;
+    /** A call's input merged over what `.with()` bound. Only on a bound handle. */
+    __inputOf?: unknown;
 }
 
 // The key's digest: a 64-bit non-cryptographic hash — cyrb53's two 32-bit multiply/xor-shift
@@ -597,11 +648,26 @@ function digest(text: string): string {
 
 const hex8 = (n: number): string => (n >>> 0).toString(16).padStart(8, '0');
 
-/** The endpoint a config addresses: `url`, else `baseUrl` joined to `path`. A thunk reads as ''. */
+/** A `url` or `baseUrl` as the call would resolve it now: a function is called, so the key follows
+ * the address and not the function's identity (an inline stitch has a new one on every render). One
+ * that throws reads as ''; its call fails the same way, so there is no response to key. */
+function addressOf(value: unknown): string {
+    if (typeof value === 'string') return value;
+    if (typeof value !== 'function') return '';
+    try {
+        const resolved: unknown = (value as () => unknown)();
+        return typeof resolved === 'string' ? resolved : '';
+    } catch {
+        return '';
+    }
+}
+
+/** The endpoint a config addresses: `url`, else `baseUrl` joined to `path`. */
 function endpointOf(cfg: KeyConfig): string {
-    if (typeof cfg.url === 'string') return cfg.url;
-    const base = typeof cfg.baseUrl === 'string' ? cfg.baseUrl : '';
-    const path = typeof cfg.path === 'string' ? cfg.path : '';
+    const url = addressOf(cfg.url);
+    if (url) return url;
+    const base = addressOf(cfg.baseUrl);
+    const path = addressOf(cfg.path);
     if (!base || !path || base.endsWith('/') || path.startsWith('/'))
         return base + path;
     return `${base}/${path}`;
@@ -612,8 +678,8 @@ function endpointOf(cfg: KeyConfig): string {
  * the barrel exports the namespace, not this.
  *
  * The first segment of a derived query key: the stitch's `name` when it has one, otherwise a
- * description of the request it makes, so two DIFFERENT nameless stitches never share a cache
- * entry. Space-joined, each part only when it applies:
+ * description of the request it makes, so that nameless stitches that make different requests get
+ * different entries. Space-joined, each part only when it applies:
  *
  * - the surface `kind`, unless it is `http` (`graphql`, `sse`, …);
  * - the `method`, upper-cased, unless it is `GET`;
@@ -621,20 +687,34 @@ function endpointOf(cfg: KeyConfig): string {
  *   secret in it reads `REDACTED` (#892);
  * - `doc:<digest>` for a GraphQL `document`, so two queries on one URL differ without the query
  *   text riding in every key;
- * - `[redacted:<digest>]` of the RAW endpoint when core scrubbed a secret out of it, so two
- *   stitches differing only by that secret still differ;
+ * - `[redacted:<digest>]` of the RAW endpoint when `__config` does not show all of it, because core
+ *   scrubbed a secret out or because `url` / `baseUrl` is a function, which is resolved here;
+ * - `headers:<digest>` of the static `headers`;
+ * - `auth:<name>` of the `auth` strategy;
  * - `'stitch'` when none of that exists (a bare callable with no `__config`).
+ *
+ * After a `name` or a description alike comes `principal:<digest>` when `seam.as(id)` bound one.
+ *
+ * NOT in it: which credential `auth` holds. A strategy keeps it private and may rotate it, so two
+ * stitches that differ only there share an entry, unless each comes from its own `seam.as(id)`.
  *
  * This is NOT core's `nameOf` (`packages/core/src/engine.ts`): that one names a stitch in traces
  * and errors (`name ?? path ?? 'stitch'`, scrubbed) and has no reason to tell two endpoints
  * apart; this one is a cache identity and must (see #863 for one shared stitch identity).
  */
 function nameOf(stitch: unknown): string {
-    const s = stitch as
-        { __config?: KeyConfig; __rawConfig?: KeyConfig } | null | undefined;
+    const s = stitch as KeySource | null | undefined;
     const cfg = s?.__config;
-    if (!cfg) return 'stitch';
-    if (typeof cfg.name === 'string') return cfg.name;
+    const name =
+        typeof cfg?.name === 'string'
+            ? cfg.name
+            : describe(cfg ?? {}, s?.__rawConfig ?? cfg ?? {});
+    return typeof s?.__principal === 'string'
+        ? `${name} principal:${digest(s.__principal)}`
+        : name;
+}
+
+function describe(cfg: KeyConfig, raw: KeyConfig): string {
     const parts: string[] = [];
     if (typeof cfg.kind === 'string' && cfg.kind !== 'http')
         parts.push(cfg.kind);
@@ -645,8 +725,20 @@ function nameOf(stitch: unknown): string {
     if (endpoint) parts.push(endpoint);
     if (typeof cfg.document === 'string')
         parts.push(`doc:${digest(cfg.document)}`);
-    const raw = s.__rawConfig ? endpointOf(s.__rawConfig) : endpoint;
-    if (raw !== endpoint) parts.push(`[redacted:${digest(raw)}]`);
+    const called = endpointOf(raw);
+    if (called !== endpoint) parts.push(`[redacted:${digest(called)}]`);
+    // Header names are case-insensitive, so two spellings of one name are one header.
+    const headers = Object.entries(raw.headers ?? {}).map(
+        ([k, v]) => [k.toLowerCase(), v] as const,
+    );
+    if (headers.length > 0)
+        parts.push(
+            `headers:${digest(stableJson(Object.fromEntries(headers)))}`,
+        );
+    if (raw.auth) {
+        const { name } = raw.auth as { name?: unknown };
+        parts.push(`auth:${typeof name === 'string' ? name : 'custom'}`);
+    }
     return parts.length > 0 ? parts.join(' ') : 'stitch';
 }
 
@@ -686,46 +778,67 @@ function isSecretName(name: string): boolean {
     );
 }
 
-// A record or an array — what the key walk descends into. A value with its own `toJSON` (a `Date`,
-// a `URL`) and a non-record object (a `Map`, a `Blob`, `FormData`) pass through as written: a cache
-// serialises them as it always did. A class instance (a DTO) is walked by its own fields, as
-// `JSON.stringify` would.
+const tagOf = (value: object): string => Object.prototype.toString.call(value);
+
+// A record or an array — what the key walk descends into. A class instance (a DTO) is walked by its
+// own fields, as `JSON.stringify` would. An object with no fields of its own (a `Date`, a `Map`, a
+// `Blob`, `FormData`) and binary data pass through as written: a cache serialises them as it always
+// did.
 function isWalkable(value: unknown): value is object {
     if (typeof value !== 'object' || value === null) return false;
-    if (Array.isArray(value)) return true;
     return (
-        typeof (value as { toJSON?: unknown }).toJSON !== 'function' &&
-        Object.prototype.toString.call(value) === '[object Object]'
+        Array.isArray(value) ||
+        tagOf(value) === '[object Object]' ||
+        (Object.keys(value).length > 0 && !ArrayBuffer.isView(value))
     );
+}
+
+const isFn = (value: unknown): boolean => typeof value === 'function';
+
+// What `JSON.stringify` would write for `value`: the result of its `toJSON`, when it has one. A cache
+// would call it later, past the redaction, so the walk goes over what it returns. A `Date` stays a
+// `Date`, which every cache can hash.
+function jsonView(value: unknown): unknown {
+    if (typeof value !== 'object' || value === null) return value;
+    const { toJSON } = value as { toJSON?: unknown };
+    return isFn(toJSON) && tagOf(value) !== '[object Date]'
+        ? (value as { toJSON: () => unknown }).toJSON()
+        : value;
 }
 
 // A copy of `value` a cache can serialise: every secret-named entry, at any depth, replaced by
 // `[redacted:<digest>]`; a `bigint` (which `JSON.stringify` throws on) tagged as
 // `{ $bigint: '<digits>' }`. A cycle throws: no deterministic key exists for it, and the
 // alternative — a fresh random key — refetched on every render.
-function sanitise(value: unknown, path: string, ancestors: object[]): unknown {
+function sanitise(given: unknown, path: string, ancestors: object[]): unknown {
+    const value = jsonView(given);
     if (typeof value === 'bigint') return { $bigint: value.toString() };
     if (!isWalkable(value)) return value;
-    if (ancestors.includes(value))
+    // Both, as a `toJSON` returns a fresh object each time round a cycle.
+    const pair = [given as object, value];
+    if (pair.some((v) => ancestors.includes(v)))
         throw new TypeError(
             `stitchKey: the input has a circular reference at ${path || 'its root'}. ` +
                 'A query key must be serialisable: pass an acyclic input.',
         );
-    ancestors.push(value);
+    ancestors.push(...pair);
     const out = Array.isArray(value)
         ? value.map((v, i) => sanitise(v, `${path}[${i}]`, ancestors))
         : Object.fromEntries(
-              Object.entries(value).map(([k, v]) => {
-                  const at = path ? `${path}.${k}` : k;
-                  return [
-                      k,
-                      isSecretName(k)
-                          ? redact(v, at, ancestors)
-                          : sanitise(v, at, ancestors),
-                  ];
-              }),
+              Object.entries(value)
+                  // Its job is done above; on the copy it would run a second time.
+                  .filter(([k, v]) => k !== 'toJSON' || !isFn(v))
+                  .map(([k, v]) => {
+                      const at = path ? `${path}.${k}` : k;
+                      return [
+                          k,
+                          isSecretName(k)
+                              ? redact(v, at, ancestors)
+                              : sanitise(v, at, ancestors),
+                      ];
+                  }),
           );
-    ancestors.pop();
+    ancestors.length -= pair.length;
     return out;
 }
 
@@ -754,6 +867,23 @@ function stableJson(value: unknown): string {
     );
 }
 
+/** The input a call of `stitch` runs with: `input`, over what `.with()` bound. A slot that neither
+ * fills is left out, so a bound call keys like the same call written in full. */
+function inputOf(stitch: unknown, input: unknown): unknown {
+    const merge = (stitch as KeySource | null | undefined)?.__inputOf;
+    if (typeof merge !== 'function') return input;
+    const full = (merge as (input: unknown) => object)(input ?? undefined);
+    return Object.fromEntries(
+        Object.entries(full).filter(
+            ([slot, value]) =>
+                value !== undefined &&
+                (slot === 'body' ||
+                    !isWalkable(value) ||
+                    Object.keys(value).length > 0),
+        ),
+    );
+}
+
 /**
  * Input half of {@link stitchKey}; the namespace carries the contract. Internal —
  * the barrel exports the namespace, not this.
@@ -768,21 +898,25 @@ function stableJson(value: unknown): string {
  *   `params`, `body` and `variables`, with `[redacted:<digest>]` — a 64-bit digest of the
  *   value, so two different tokens key apart without either reaching a persisted /
  *   devtools-visible key;
+ * - reads an object with a `toJSON` as what that returns, a `Date` excepted;
  * - tags a `bigint` as `{ $bigint: '<digits>' }` so the key survives `JSON.stringify`;
  * - keeps every other value as-is.
  *
  * `null` / `undefined` inputs stay `null`; a primitive input is returned unchanged.
  * A circular input throws a `TypeError` naming the path of the cycle.
+ *
+ * Given the `stitch` too, it covers the input that `.with()` bound to it.
  */
-function keyInputFor(input: unknown): unknown {
-    if (input === null || input === undefined) return null;
-    if (typeof input !== 'object' || Array.isArray(input))
-        return sanitise(input, '', []);
+function keyInputFor(input: unknown, stitch?: unknown): unknown {
+    const full = inputOf(stitch, input);
+    if (full === null || full === undefined) return null;
+    if (typeof full !== 'object' || Array.isArray(full))
+        return sanitise(full, '', []);
     const {
         signal: _signal,
         onProgress: _onProgress,
         ...rest
-    } = input as { signal?: unknown; onProgress?: unknown } & Record<
+    } = full as { signal?: unknown; onProgress?: unknown } & Record<
         string,
         unknown
     >;
@@ -803,7 +937,7 @@ function deriveQueryKey(
     stitch: unknown,
     input: unknown,
 ): readonly [string, unknown] {
-    return [nameOf(stitch), keyInputFor(input)];
+    return [nameOf(stitch), keyInputFor(input, stitch)];
 }
 
 /**
@@ -820,10 +954,11 @@ function deriveQueryKey(
  *   what the five TanStack adapters put in `queryKey` and what a caller needs
  *   for invalidation (`queryClient.invalidateQueries({ queryKey: … })`).
  * - `stitchKey.name(stitch)` is the first segment alone — the stitch's `name`,
- *   else its kind, method, endpoint and a digest of its GraphQL document — for a
- *   binding that composes a wider key (a dep list, a scope prefix) around the
- *   stitch's identity.
- * - `stitchKey.input(input)` is the second segment alone: the redaction step.
+ *   else a description of its request, then a digest of the principal that
+ *   `seam.as(id)` bound — for a binding that composes a wider key (a dep list, a
+ *   scope prefix) around the stitch's identity.
+ * - `stitchKey.input(input, stitch)` is the second segment alone: the redaction step.
+ *   The optional `stitch` adds the input that `.with()` bound to it.
  *   Runtime-only fields (`signal`, `onProgress`) are dropped and the VALUE of every
  *   secret-named field, at any depth, is replaced by a digest, so a bearer token
  *   cannot reach a persisted or devtools-visible key while two tokens still key apart.

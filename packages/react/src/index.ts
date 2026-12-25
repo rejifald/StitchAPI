@@ -115,11 +115,17 @@ function useStitchInternal<T>(
     // The dependency list that triggers a fresh handle (and re-fetch). Default: a
     // structural key of the input + a stable name for the stitch (NOT its function
     // identity; via query-core's `stitchKey.name`, so two nameless stitches on different
-    // paths don't share a dep key) + the streaming flags. Pass `options.deps` to
-    // override.
+    // paths, or members of two `seam.as(id)`, don't share a dep key) + the streaming
+    // flags. The input key covers what `.with()` bound. Pass `options.deps` to override.
     const depKey = deps
         ? deps
-        : [stitchKey.name(stitch), changeKey(input), streaming, mode, enabled];
+        : [
+              stitchKey.name(stitch),
+              changeKey(input, stitch),
+              streaming,
+              mode,
+              enabled,
+          ];
 
     const query: StitchQuery<T> = useMemo(
         () =>
@@ -178,9 +184,10 @@ function useStitchInternal<T>(
  * Run a stitch as a request/response query and re-render on its transitions.
  *
  * The query handle is re-created (and re-fetched) when a structural key of
- * `input` (or the stitch's `__config.name`) changes; pass `options.deps` to
- * control that explicitly. An inline stitch is safe — its function identity does
- * NOT trigger a re-create. The in-flight run is aborted on unmount, and
+ * `input` changes, or the stitch does: its name or the request it describes, the
+ * principal of `seam.as(id)`, the input bound with `.with()`. Which credential `auth`
+ * holds is not seen; pass `options.deps` to control the trigger explicitly. An inline
+ * stitch is safe — its function identity does NOT trigger a re-create. The in-flight run is aborted on unmount, and
  * mounting again (StrictMode, `<Activity>`) starts a new one. The latest
  * `onSuccess` / `onError` are always the ones called.
  *

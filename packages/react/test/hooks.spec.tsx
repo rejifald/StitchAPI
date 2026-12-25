@@ -6,7 +6,8 @@ import { stitchQueryOptions, useStitch, useStitchStream } from '../src';
 import type { StitchLike } from '@stitchapi/query-core';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
-import type { StitchEvent } from 'stitchapi';
+import { seam, stitch } from 'stitchapi';
+import type { Stitch, StitchEvent } from 'stitchapi';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 afterEach(cleanup);
@@ -570,5 +571,70 @@ describe('useStitch — the change key (#880)', () => {
                 /change|dep|defaultKey/i.test(k),
             ),
         ).toEqual([]);
+    });
+});
+
+// --- whose stitch it is ----------------------------------------------------
+
+describe('useStitch — a stitch that changes hands', () => {
+    const calls: string[] = [];
+    const adapter = async (req: {
+        url: string;
+        headers: Record<string, string>;
+    }) => {
+        const body = `${req.url} ${req.headers['authorization'] ?? '-'}`;
+        calls.push(body);
+        return { status: 200, headers: {}, body };
+    };
+    const api = seam({ baseUrl: 'https://h.test', adapter });
+    const getMe = stitch({ name: 'getMe', url: 'https://h.test/me', adapter });
+    let host = 'a';
+    const tenant = stitch({
+        baseUrl: () => `https://${host}.test`,
+        path: '/me',
+        adapter,
+    });
+
+    function Show({ of }: { of: Stitch }): React.ReactElement {
+        const { data, status } = useStitch(of, {});
+        return <span data-testid="me">{`${status} ${String(data)}`}</span>;
+    }
+    const text = (): string | null => screen.getByTestId('me').textContent;
+
+    test.each([
+        [
+            'another principal',
+            (id: string) => api.as(id).stitch({ name: 'me', path: '/me' }),
+            ['https://h.test/me -', 'https://h.test/me -'],
+        ],
+        [
+            'another bound credential',
+            (id: string) => getMe.with({ headers: { authorization: id } }),
+            ['https://h.test/me a', 'https://h.test/me b'],
+        ],
+        [
+            'another host behind a function baseUrl',
+            (id: string) => {
+                host = id;
+                return tenant;
+            },
+            ['https://a.test/me -', 'https://b.test/me -'],
+        ],
+    ])('%s starts over; the same one does not', async (_name, of, expected) => {
+        calls.length = 0;
+        const { rerender } = render(<Show of={of('a')} />);
+        await waitFor(() => {
+            expect(text()).toBe(`success ${expected[0]}`);
+        });
+        // A fresh handle for the same caller: nothing to fetch.
+        rerender(<Show of={of('a')} />);
+        expect(calls).toHaveLength(1);
+        rerender(<Show of={of('b')} />);
+        // The previous caller's data is gone at once.
+        expect(text()).toBe('pending undefined');
+        await waitFor(() => {
+            expect(text()).toBe(`success ${expected[1]}`);
+        });
+        expect(calls).toEqual(expected);
     });
 });
