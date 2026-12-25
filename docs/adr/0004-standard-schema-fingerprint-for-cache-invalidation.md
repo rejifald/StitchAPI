@@ -490,21 +490,25 @@ conformance-tested):
       (Zod 4); abstains on `ZodEffects`/`.default`/custom checks.
     - `@stitchapi/fingerprint-valibot` — walks `.type`/`.entries`/`.pipe`;
       abstains on transformation/`check`/`custom` actions, function
-      requirements, and injected defaults.
+      requirements, and defaults made by a function.
     - `@stitchapi/fingerprint-arktype` — hashes the canonical `t.json`;
       abstains on `$ark.fn` morph/predicate refs (opaque _and_
-      non-deterministic) and on defaults.
+      non-deterministic) and on defaults made by a function.
     - `@stitchapi/fingerprint-effect` — walks the `.ast`; abstains on
       `Transformation`/`Refinement`/`Suspend`/`Declaration`. Consumes
       `Schema.standardSchemaV1(schema)` (a raw Effect schema carries no
       `~standard`).
     - `@stitchapi/fingerprint-typebox` — canonical-hashes the JSON Schema;
       abstains on `Type.Transform` (detected via symbol, recursively, since it
-      is invisible to `JSON.stringify`) and on opaque kinds. **Caveat:**
+      is invisible to `JSON.stringify`), on opaque kinds, on `format`, and on a
+      `$ref` to a schema outside the one it reads. **Caveat:**
       TypeBox 0.34 schemas have no `~standard`, so a TypeBox schema must be
       surfaced as a Standard Schema (a thin wrapper today, or a future TypeBox
       release) for the registry to dispatch to it; the package proves the
       fingerprint logic.
+
+Every walker also abstains on a node type, key or check it doesn't know, so a new
+version of a validator turns caching off for what it adds instead of sharing a token.
 
 ## References
 

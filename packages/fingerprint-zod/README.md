@@ -9,8 +9,16 @@ It walks Zod's internal representation — `_def`/`typeName` on Zod 3, `_zod.def
 `type` on Zod 4 — into a canonical structural descriptor hashed into an opaque,
 synchronous token. The token changes iff the schema's validation/shape semantics
 change. It is an **allowlist**: it abstains (returns `token: null`) on anything
-it can't soundly capture — opaque `.refine`/`.transform`/`.default`/`.catch`/custom
-checks.
+it can't soundly capture:
+
+- `.refine`, `.transform`, `.catch`, a custom check or a custom string format: their
+  logic is a function.
+- `.default`: Zod 4 doesn't show whether the value is fixed or made by a function.
+- a schema type, a definition key or a check this version of the package doesn't
+  know, and a subclass of a Zod class.
+
+Zod 3 and Zod 4 read some schemas that look the same differently, so a schema gets
+another token when you move it between the two.
 
 An abstain means **the response is not cached** by default: every call goes to
 the server. To cache it anyway, set `cache.fingerprint` to a version string that

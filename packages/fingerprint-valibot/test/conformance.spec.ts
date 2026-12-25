@@ -6,6 +6,8 @@ import type { FingerprintFixtures } from 'stitchapi/testing';
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 
+const rawCheck = v.rawCheck<string>(() => undefined);
+
 const fixtures: FingerprintFixtures = {
     stable: [
         {
@@ -144,6 +146,23 @@ const fixtures: FingerprintFixtures = {
             label: 'loose-object',
             schema: () => v.looseObject({ id: v.number() }),
         },
+        // A plain default is part of the contract.
+        {
+            label: 'optional-string',
+            schema: () => v.optional(v.string()),
+        },
+        {
+            label: 'optional-default-x',
+            schema: () => v.optional(v.string(), 'x'),
+        },
+        {
+            label: 'optional-default-y',
+            schema: () => v.optional(v.string(), 'y'),
+        },
+        {
+            label: 'nullable-default-x',
+            schema: () => v.nullable(v.string(), 'x'),
+        },
     ],
     abstain: [
         // Opaque predicate (check) → cannot capture the logic.
@@ -169,10 +188,24 @@ const fixtures: FingerprintFixtures = {
             label: 'integer-fn-requirement',
             schema: () => v.pipe(v.number(), v.integer()),
         },
-        // Injected default → opaque value injection.
+        // A default made by a function → opaque value injection.
         {
-            label: 'optional-default',
-            schema: () => v.optional(v.string(), 'fallback'),
+            label: 'optional-default-function',
+            schema: () => v.optional(v.string(), () => 'fallback'),
+        },
+        // Actions and wrappers the walker doesn't know.
+        {
+            label: 'custom-action',
+            schema: () =>
+                v.pipe(v.number(), {
+                    ...v.minValue(1),
+                    type: 'even',
+                } as never),
+        },
+        { label: 'raw-check', schema: () => v.pipe(v.string(), rawCheck) },
+        {
+            label: 'cached',
+            schema: () => v.cache(v.string()),
         },
         // A fallback replaces a failing value, the way Zod's `.catch` does.
         // Whatever it is set to, the schema no longer says what comes out.
@@ -225,6 +258,9 @@ const fixtures: FingerprintFixtures = {
     ],
 };
 
+const token = (schema: unknown): string | null =>
+    valibotFingerprinter.fingerprint(schema as never).token;
+
 describe('@stitchapi/fingerprint-valibot', () => {
     it('passes the fingerprint conformance contract', () => {
         const report = conformance.fingerprint(valibotFingerprinter, fixtures);
@@ -233,6 +269,60 @@ describe('@stitchapi/fingerprint-valibot', () => {
         expect(() => {
             conformance.assert(report);
         }).not.toThrow();
+    });
+
+    it('gives an ordinary nested schema a stable token', () => {
+        const make = (): unknown =>
+            v.object({
+                id: v.pipe(v.string(), v.uuid()),
+                role: v.picklist(['admin', 'user']),
+                tags: v.array(v.pipe(v.string(), v.nonEmpty(), v.trimmed())),
+                nick: v.optional(v.nullable(v.string())),
+                limit: v.optional(v.number(), 10),
+                range: v.optional(v.object({ from: v.number() }), { from: 0 }),
+                contact: v.union([
+                    v.object({ email: v.pipe(v.string(), v.email()) }),
+                    v.object({ phone: v.string() }),
+                ]),
+                address: v.object({ geo: v.tuple([v.number(), v.number()]) }),
+            });
+        expect(token(make())).not.toBeNull();
+        expect(token(make())).toBe(token(make()));
+    });
+
+    // Valibot leaves the reverse names of a numeric enum out of what it accepts.
+    it('reads the accepted values of an enum, not its entries', () => {
+        enum Color {
+            Red,
+            Green,
+        }
+        expect(v.safeParse(v.enum(Color), 'Red').success).toBe(false);
+        expect(token(v.enum(Color))).toBe(token(v.enum({ a: 0, b: 1 })));
+        expect(token(v.enum({ 0: 'Red', Red: 0 }))).not.toBe(
+            token(v.enum({ A: 'Red', B: 0 })),
+        );
+    });
+
+    it('separates values that JSON writes alike', () => {
+        const at = new Date('2020-01-01T00:00:00.000Z');
+        const value = (x: unknown): string | null =>
+            token(v.pipe(v.any(), v.value(x as never)));
+        expect(value(at)).not.toBeNull();
+        expect(value(at)).not.toBe(value(at.toISOString()));
+        expect(value(5n)).not.toBe(value('bi:5'));
+        expect(value(Infinity)).not.toBe(value('num:Infinity'));
+    });
+
+    it('describes what a pipe runs, not the keys it copied', () => {
+        const piped = v.pipe(v.object({ a: v.string() }), v.minEntries(1));
+        const altered = { ...piped, entries: { b: v.string() } };
+        expect(v.safeParse(altered, { a: 'x' }).success).toBe(true);
+        expect(token(altered)).toBe(token(piped));
+    });
+
+    it('never ignores a schema key it does not know', () => {
+        for (const schema of [v.string(), v.object({}), v.array(v.string())])
+            expect(token({ ...schema, newConstraint: 1 })).toBeNull();
     });
 
     it('declares the valibot vendor and a supported range', () => {

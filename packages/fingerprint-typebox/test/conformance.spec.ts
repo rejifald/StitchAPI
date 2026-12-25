@@ -13,6 +13,7 @@ import { typeboxFingerprinter } from '../src';
 
 import { Kind, Type } from '@sinclair/typebox';
 import type { TSchema } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 import { conformance } from 'stitchapi/testing';
 import type { FingerprintFixtures } from 'stitchapi/testing';
 import { describe, expect, it } from 'vitest';
@@ -104,10 +105,19 @@ const fixtures: FingerprintFixtures = {
             label: 'string-min3',
             schema: () => std(Type.String({ minLength: 3 })),
         },
-        // 6. format added
+        // 6. pattern added
         {
-            label: 'string-email',
-            schema: () => std(Type.String({ format: 'email' })),
+            label: 'string-pattern',
+            schema: () => std(Type.String({ pattern: '^a' })),
+        },
+        // The same JSON Schema as `string-pattern`, but another kind: each kind has
+        // a check of its own.
+        {
+            label: 'template-literal',
+            schema: () =>
+                std(
+                    Object.assign(Type.TemplateLiteral('a'), { pattern: '^a' }),
+                ),
         },
         // 7. enum / union variants differ
         {
@@ -190,6 +200,37 @@ const fixtures: FingerprintFixtures = {
                     }),
                 ),
         },
+        // A format is a function in `FormatRegistry`.
+        {
+            label: 'format',
+            schema: () => std(Type.String({ format: 'email' })),
+        },
+        {
+            label: 'format-nested',
+            schema: () =>
+                std(Type.Object({ a: Type.String({ format: 'email' }) })),
+        },
+        // The schema a reference names is given to the validator, not to the token.
+        { label: 'ref', schema: () => std(Type.Ref('User')) },
+        {
+            label: 'ref-nested',
+            schema: () => std(Type.Array(Type.Ref('User'), { $id: 'Users' })),
+        },
+        // A default that holds more than its own keys show.
+        {
+            label: 'default-instance',
+            schema: () => std(Type.Date({ default: new Date(0) })),
+        },
+        // A plain JSON Schema has no kind, so TypeBox gives it no meaning.
+        {
+            label: 'node-without-kind',
+            schema: () =>
+                std(
+                    Type.Object({
+                        a: { type: 'string' } as unknown as TSchema,
+                    }),
+                ),
+        },
         // Opaque kinds with no soundly-hashable structure.
         { label: 'any', schema: () => std(Type.Any()) },
         { label: 'unknown', schema: () => std(Type.Unknown()) },
@@ -220,6 +261,9 @@ const fixtures: FingerprintFixtures = {
     ],
 };
 
+const token = (schema: TSchema): string | null =>
+    typeboxFingerprinter.fingerprint(std(schema) as never).token;
+
 describe('@stitchapi/fingerprint-typebox', () => {
     it('passes the conformance contract', () => {
         const r = conformance.fingerprint(typeboxFingerprinter, fixtures);
@@ -236,12 +280,83 @@ describe('@stitchapi/fingerprint-typebox', () => {
     });
 
     it('separates infinite bounds', () => {
-        const token = (maximum: number): string | null =>
-            typeboxFingerprinter.fingerprint(
-                std(Type.Number({ maximum })) as never,
-            ).token;
-        expect(token(Infinity)).not.toBeNull();
-        expect(token(-Infinity)).not.toBe(token(Infinity));
+        const max = (maximum: number): string | null =>
+            token(Type.Number({ maximum }));
+        expect(max(Infinity)).not.toBeNull();
+        expect(max(-Infinity)).not.toBe(max(Infinity));
+    });
+
+    it('gives an ordinary nested schema a stable token', () => {
+        enum Role {
+            Admin = 'admin',
+            User = 'user',
+        }
+        const make = (): TSchema =>
+            Type.Object({
+                id: Type.String({ minLength: 1 }),
+                role: Type.Enum(Role),
+                tags: Type.Array(Type.String()),
+                nick: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+                limit: Type.Number({ default: 10 }),
+                address: Type.Object(
+                    { geo: Type.Tuple([Type.Number(), Type.Number()]) },
+                    { additionalProperties: false },
+                ),
+                labels: Type.Record(Type.String(), Type.String()),
+            });
+        expect(token(make())).not.toBeNull();
+        expect(token(make())).toBe(token(make()));
+    });
+
+    it('separates a default from another, and from none', () => {
+        const limit = (options?: object): string | null =>
+            token(Type.Object({ limit: Type.Number(options) }));
+        expect(limit({ default: 10 })).not.toBeNull();
+        expect(limit({ default: 10 })).not.toBe(limit({ default: 20 }));
+        expect(limit({ default: 10 })).not.toBe(limit());
+    });
+
+    // `Value.Clean` keeps the properties of the first member that matches.
+    it('separates the order of union members', () => {
+        const a = Type.Object({ a: Type.String() });
+        const b = Type.Object({ a: Type.String(), b: Type.String() });
+        const value = { a: 'x', b: 'y' };
+        const clean = (schema: TSchema): unknown =>
+            Value.Clean(schema, { ...value });
+        const [first, second] = [Type.Union([a, b]), Type.Union([b, a])];
+        expect(clean(first)).not.toEqual(clean(second));
+        expect(token(first)).not.toBeNull();
+        expect(token(second)).not.toBe(token(first));
+    });
+
+    it('follows a reference to a schema it can see', () => {
+        const tree = (value: TSchema): TSchema =>
+            Type.Recursive(
+                (This) => Type.Object({ value, nodes: Type.Array(This) }),
+                { $id: 'Tree' },
+            );
+        expect(token(tree(Type.String()))).not.toBeNull();
+        expect(token(tree(Type.String()))).toBe(token(tree(Type.String())));
+        expect(token(tree(Type.Number()))).not.toBe(token(tree(Type.String())));
+
+        const team = (name: TSchema): TSchema =>
+            Type.Module({
+                User: Type.Object({ name }),
+                Team: Type.Object({ lead: Type.Ref('User') }),
+            }).Import('Team');
+        expect(token(team(Type.String()))).not.toBeNull();
+        expect(token(team(Type.Number()))).not.toBe(token(team(Type.String())));
+    });
+
+    it('reads a property by any name', () => {
+        const names = ['format', '$ref', 'required', '~standard', 'default'];
+        const tokens = names.map((name) =>
+            token(Type.Object({ [name]: Type.Optional(Type.String()) })),
+        );
+        expect(tokens).not.toContain(null);
+        expect(new Set([...tokens, token(Type.Object({}))]).size).toBe(
+            names.length + 1,
+        );
     });
 
     it('abstains (null) on an opaque transform but fingerprints its base shape', () => {

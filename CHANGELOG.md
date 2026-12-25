@@ -68,6 +68,31 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): a fingerprint strategy abstains on whatever it does not recognise.** A schema
+  type, a definition key, a check or an option that a `@stitchapi/fingerprint-*` package does not
+  know gives no token, and a schema without a token is not cached by default. To keep caching such a
+  schema, set `cache.fingerprint` to a version string that you bump when the schema changes, or to
+  `{ fallback: 'revalidate' }`. Now without a token:
+    - `@stitchapi/fingerprint-typebox`: a `format`, a `$ref` to a schema outside the one being read,
+      and an option that is not plain data, such as a `Date` default. A `pattern` in place of a
+      `format` keeps the token.
+    - `@stitchapi/fingerprint-effect`: a wrapper made with `onExcessProperty: 'error'`, and a property
+      named by a symbol.
+    - `@stitchapi/fingerprint-arktype`: an `onFail` handler, and an alias that resolves to no single
+      type.
+    - `@stitchapi/fingerprint-valibot`: `v.cache`.
+    - `@stitchapi/fingerprint-zod`: a subclass of a Zod class, and a check with its own `when`.
+- **Every cached response is fetched again once after the upgrade.** Each fingerprint package has a new
+  format tag (`zfp3`, `vfp3`, `afp2`, `efp3`, `tbfp3`), and core quotes each part of a cache
+  generation (`cache.fingerprint`, `pick`, the transform tag). There is nothing to change. A token now
+  covers:
+    - `@stitchapi/fingerprint-zod`: the Zod major, so a schema moved from Zod 3 to Zod 4 gets another
+      token, and the values Zod accepts for a numeric enum.
+    - `@stitchapi/fingerprint-valibot`: a default that is plain data, which used to turn caching off,
+      and the values Valibot accepts for a numeric enum.
+    - `@stitchapi/fingerprint-arktype`: a property default that is a plain value, which used to turn
+      caching off, and the type behind each alias of a cyclic type.
+    - `@stitchapi/fingerprint-typebox`: the kind of each node.
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and
@@ -294,8 +319,8 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `bypass: streaming response`. It emitted nothing. The stream is still not cached.
 - **Schema fingerprints no longer give two different schemas one token.** A cache kept serving
   entries validated against the old schema after a change the walker did not read. An abstaining
-  schema is not cached unless `cache.fingerprint` opts in. The `zfp2`, `vfp2`, `efp2` and `tbfp2`
-  format tags mean entries cached under these four packages are fetched again once. Fixed per package:
+  schema is not cached unless `cache.fingerprint` opts in. Entries cached under these packages are
+  fetched again once. Fixed per package:
     - `@stitchapi/fingerprint-zod`: array lengths and set sizes on Zod 3; coercing dates and bigints
       on Zod 3; number and bigint formats (`z.int()`, `z.int64()`, …), URL and JWT options,
       `partialRecord`, `looseRecord`, `xor`, `exactOptional` and `.refine` on an enum, `any` or

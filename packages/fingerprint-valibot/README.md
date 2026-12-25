@@ -9,9 +9,13 @@ It walks Valibot's plain-object representation — `.type`, `.entries`, and the
 `.pipe` action chain — into a canonical structural descriptor hashed into an
 opaque, synchronous token. The token changes iff the schema's validation/shape
 semantics change. It is an **allowlist**: it abstains (returns `token: null`) on
-anything it can't soundly capture —
-`transformation` actions, `check`/`custom`/`raw_*` actions, function-valued
-requirements, injected defaults, and `v.fallback` / `v.fallbackAsync`.
+anything it can't soundly capture:
+
+- transformations, `check`, `custom` and `raw_*` actions, and a requirement that is a
+  function.
+- a default made by a function. A default that is plain data is part of the token.
+- `v.fallback`, `v.fallbackAsync` and `v.cache`.
+- a schema type, a schema key or an action this version of the package doesn't know.
 
 An abstain means **the response is not cached** by default: every call goes to
 the server. To cache it anyway, set `cache.fingerprint` to a version string that

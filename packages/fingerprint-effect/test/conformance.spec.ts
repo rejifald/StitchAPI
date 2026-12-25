@@ -120,6 +120,10 @@ const fixtures: FingerprintFixtures = {
     ],
 };
 
+const token = (schema: S.Codec<unknown>): string | null =>
+    effectFingerprinter.fingerprint(S.toStandardSchemaV1(schema) as never)
+        .token;
+
 describe('@stitchapi/fingerprint-effect', () => {
     it('passes the fingerprint conformance contract', () => {
         const report = conformance.fingerprint(effectFingerprinter, fixtures);
@@ -137,12 +141,82 @@ describe('@stitchapi/fingerprint-effect', () => {
 
     // The first matching member decides which keys survive the decode.
     it('separates the order of overlapping union members', () => {
-        const token = (schema: unknown): string | null =>
-            effectFingerprinter.fingerprint(std(() => schema)()).token;
         const a = S.Struct({ a: S.String });
         const b = S.Struct({ a: S.String, b: S.String });
         expect(token(S.Union([a, b]))).not.toBeNull();
         expect(token(S.Union([b, a]))).not.toBe(token(S.Union([a, b])));
+    });
+
+    it('gives an ordinary nested schema a stable token', () => {
+        const make = () =>
+            S.Struct({
+                id: S.String,
+                role: S.Literals(['admin', 'user']),
+                tags: S.Array(S.String),
+                nick: S.optional(S.NullOr(S.String)),
+                size: S.BigInt,
+                level: S.Enum({ Low: 0, High: 1 }),
+                contact: S.Union([
+                    S.Struct({ email: S.String }),
+                    S.Struct({ phone: S.String }),
+                ]),
+                geo: S.Tuple([S.Number, S.Number]),
+                labels: S.Record(S.String, S.Struct({ text: S.String })),
+                raw: S.Unknown,
+            });
+        expect(token(make())).not.toBeNull();
+        expect(token(make())).toBe(token(make()));
+    });
+
+    // The option belongs to the wrapper; the schema's own AST doesn't show it.
+    it.each([
+        ['struct', S.Struct({ a: S.Number })],
+        ['array', S.Array(S.Struct({ a: S.Number }))],
+        [
+            'optional field',
+            S.Struct({ a: S.optional(S.Struct({ b: S.String })) }),
+        ],
+        ['union member', S.Union([S.String, S.Struct({ a: S.Number })])],
+        ['record value', S.Record(S.String, S.Struct({ a: S.Number }))],
+    ])('abstains on another `onExcessProperty`, on a %s', (_name, schema) => {
+        const strict = S.toStandardSchemaV1(schema, {
+            parseOptions: { onExcessProperty: 'error' },
+        });
+        expect(token(schema as S.Codec<unknown>)).not.toBeNull();
+        expect(
+            effectFingerprinter.fingerprint(strict as never).token,
+        ).toBeNull();
+    });
+
+    it('keeps the token under the default parse options', () => {
+        const schema = S.Struct({ a: S.Number });
+        const explicit = S.toStandardSchemaV1(schema, {
+            parseOptions: { errors: 'first', onExcessProperty: 'ignore' },
+        });
+        expect(effectFingerprinter.fingerprint(explicit as never).token).toBe(
+            token(schema),
+        );
+    });
+
+    it('abstains on a symbol property', () => {
+        expect(
+            token(S.Struct({ [Symbol('id')]: S.String }) as S.Codec<unknown>),
+        ).toBeNull();
+    });
+
+    it('never ignores a key it does not know on a node', () => {
+        const schema = S.toStandardSchemaV1(S.Struct({ a: S.Number }));
+        const ast = Object.assign(
+            Object.create(Object.getPrototypeOf(schema.ast)) as object,
+            schema.ast,
+            { newConstraint: 1 },
+        );
+        expect(
+            effectFingerprinter.fingerprint({
+                '~standard': schema['~standard'],
+                ast,
+            } as never).token,
+        ).toBeNull();
     });
 
     it('abstains (null) on an opaque refinement but fingerprints its base type', () => {
