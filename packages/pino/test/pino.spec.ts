@@ -361,4 +361,25 @@ describe('pino standard err serializer over a StitchError', () => {
         expect(out).not.toContain('hsecret893');
         expect(out).not.toContain('Ada');
     });
+
+    // The serializer joins the message and stack of every `cause`, and `cause` is the original error.
+    test('`err.toJSON()` is the form that leaves the cause out', async () => {
+        const { default: pino } = await import('pino');
+        const { stitch } = await import('stitchapi');
+        const lines: string[] = [];
+        const logger = pino({}, { write: (s: string) => void lines.push(s) });
+        const { error } = await stitch({
+            url: 'https://api.test/x',
+            headers: { 'x-api-key': 'ksecret893' },
+            trace: false,
+            adapter: async () => {
+                throw new Error('refused ksecret893');
+            },
+        }).safe();
+        logger.error({ err: error!.toJSON() });
+        expect(lines[0]).toContain('refused REDACTED');
+        expect(lines[0]).not.toContain('ksecret893');
+        logger.error({ err: error });
+        expect(lines[1]).toContain('refused REDACTED: refused ksecret893');
+    });
 });

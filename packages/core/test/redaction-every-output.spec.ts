@@ -4,7 +4,7 @@
 // `redaction-names.spec.ts`.
 import { StitchError, fileSink, graphql, loggerSink, stitch } from '../src';
 import type { Adapter, AdapterRequest, AuthStrategy, Stitch } from '../src';
-import { apiKey, bearer, oauth2 } from '../src/auth';
+import { apiKey, basic, bearer, oauth2 } from '../src/auth';
 import { toMermaid } from '../src/diagram';
 import { createMcpServer } from '../src/mcp';
 import type { JsonRpcMessage } from '../src/mcp';
@@ -62,17 +62,25 @@ const answer =
         sent.push(req);
         return { status, headers: {}, body, url: req.url };
     };
-// A transport that puts the whole request in its message, URL, headers and all.
+// A transport that puts the whole request in its message, URL, headers and all, and every value of the
+// URL once more with no name beside it.
 const quoting: Adapter = async (req) => {
     sent.push(req);
+    const { password, searchParams } = new URL(req.url);
+    const bare = [
+        password,
+        decodeURIComponent(password),
+        ...searchParams.values(),
+    ];
     throw new TypeError(
-        `request to ${req.url} failed: ${JSON.stringify(req.headers)} "${req.headers['authorization']}" is an invalid header value`,
+        `request to ${req.url} failed: ${JSON.stringify(req.headers)} "${req.headers['authorization']}" is an invalid header value (${bare.join(' ')})`,
     );
 };
 // A strategy of the caller's own, whose header name says nothing about what it holds.
 const own: AuthStrategy = {
     apply(req, ctx) {
         req.headers['x-acme'] = secret('own-header');
+        req.url += `&member=${secret('own-pair')}`;
         ctx.emit('auth', `signed for https://h.test/?token=${secret('emit')}`);
     },
 };
@@ -144,6 +152,11 @@ const stitches: Record<string, Stitch> = {
         auth: bearer(secret('bearer')),
         adapter: quoting,
         retry: { attempts: 2, backoff: { curve: 'fixed', base: 1 } },
+    }),
+    keyed: stitch({
+        ...base,
+        auth: apiKey({ in: 'query', name: 'acme', secret: secret('api-key') }),
+        adapter: quoting,
     }),
     own: stitch({ ...base, auth: own, adapter: quoting }),
     drifting: stitch({
@@ -230,7 +243,7 @@ beforeAll(async () => {
             input: { variables: { password: secret('variable') } },
         });
         const server = createMcpServer(stitches);
-        for (const name of ['refused', 'broken', 'own', 'rejecting'])
+        for (const name of ['refused', 'broken', 'keyed', 'own', 'rejecting'])
             await callTool(server, 'run_stitch', {
                 name,
                 input: { ...input, body },
@@ -341,6 +354,7 @@ describe('no secret of a call reaches an output that is safe to log', () => {
             'bearer',
             'api-key',
             'own-header',
+            'own-pair',
         ])
             expect(wire).toContain(secret(where));
         expect(wire).toContain(enc(secret('path param')));
@@ -381,6 +395,99 @@ describe('no secret of a call reaches an output that is safe to log', () => {
         // What the validator wrote, for a caller that reads it on purpose.
         const { issues } = rejected.cause as { issues: { message: string }[] };
         expect(issues[0]!.message).toContain(secret('body'));
+    });
+});
+
+describe('a message that repeats a value of the call bare', () => {
+    const failing =
+        (message: string): Adapter =>
+        async () => {
+            throw new Error(message);
+        };
+    const S = 'k y!té-99';
+    const spellings = [S, enc(S), String(new URLSearchParams({ S })).slice(2)];
+
+    test('an API key reads the same from a query as from a header', async () => {
+        for (const where of ['query', 'header'] as const) {
+            const call = stitch({
+                url: 'https://api.test/x?page=2024',
+                auth: apiKey({ in: where, name: 'appid', secret: S }),
+                adapter: failing(`bad key ${spellings.join(' ')} on page 2024`),
+            });
+            expect((await call.safe()).error?.message).toBe(
+                'bad key REDACTED REDACTED REDACTED on page 2024',
+            );
+        }
+    });
+
+    test('a GraphQL server that quotes the key of the URL', async () => {
+        const call = graphql({
+            url: 'https://api.test/graphql',
+            document: '{ a }',
+            auth: apiKey({ in: 'query', name: 'appid', secret: S }),
+            adapter: answer(200, { errors: [{ message: `no key ${S}` }] }),
+        });
+        expect((await call.safe()).error?.message).toBe(
+            'GraphQL: no key REDACTED',
+        );
+    });
+
+    test('a password in the URL or in a Basic header, and not the user name', async () => {
+        const inUrl = stitch({
+            url: 'https://admin:pw%40word@api.test/x',
+            adapter: failing('admin refused with pw@word'),
+        });
+        expect((await inUrl.safe()).error?.message).toBe(
+            'admin refused with REDACTED',
+        );
+        const inHeader = stitch({
+            url: 'https://api.test/x',
+            auth: basic({ user: 'admin', pass: S }),
+            adapter: failing(`login refused for admin:${S}`),
+        });
+        expect((await inHeader.safe()).error?.message).toBe(
+            'login refused for admin:REDACTED',
+        );
+    });
+
+    test('a user name with no password beside it is the credential', async () => {
+        const call = stitch({
+            url: 'https://api.test/x',
+            auth: basic({ user: 'sk-live-77', pass: '' }),
+            adapter: failing('unknown account sk-live-77'),
+        });
+        expect((await call.safe()).error?.message).toBe(
+            'unknown account REDACTED',
+        );
+    });
+
+    test('a body field that throws when it is read does not replace the failure', async () => {
+        const body = {
+            get lazy(): string {
+                throw new Error('not loaded');
+            },
+            password: 'hunter22',
+        };
+        const call = stitch({
+            url: 'https://api.test/x',
+            method: 'POST',
+            adapter: failing('refused hunter22'),
+        });
+        expect((await call.safe({ body })).error?.message).toBe(
+            'refused REDACTED',
+        );
+    });
+
+    test('a long text body costs little to look through', async () => {
+        const call = stitch({
+            url: 'https://api.test/x',
+            method: 'POST',
+            adapter: failing('refused'),
+        });
+        const body = 'plain words, '.repeat(400_000);
+        const from = process.cpuUsage();
+        expect((await call.safe({ body })).error?.message).toBe('refused');
+        expect(process.cpuUsage(from).user / 1000).toBeLessThan(500);
     });
 });
 

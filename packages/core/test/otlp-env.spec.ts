@@ -5,6 +5,10 @@
 // one empty batch and reads what the request carried — no collector, no network.
 import { otlp } from '../src/otlp';
 
+import { createServer } from 'node:http';
+import type { Server, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 const ENV = [
     'OTEL_EXPORTER_OTLP_ENDPOINT',
     'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
@@ -211,6 +215,50 @@ describe('a send that fails is reported once', () => {
 
         expect(warn).toHaveBeenCalledTimes(1);
         expect(String(warn.mock.calls[0]![0])).toContain('HTTP 401');
+    });
+
+    it('a redirect is not followed: the headers stay with the collector, and one line says so', async () => {
+        const warn = vi
+            .spyOn(console, 'warn')
+            .mockImplementation(() => undefined);
+        vi.unstubAllGlobals(); // the real `fetch`, between two local servers
+        const reached: string[] = [];
+        const listen = async (
+            answer: (res: ServerResponse) => void,
+        ): Promise<{ url: string; server: Server }> => {
+            const server = createServer((req, res) => {
+                reached.push(
+                    `${req.headers.host} ${String(req.headers['x-team'])}`,
+                );
+                answer(res);
+            });
+            await new Promise<void>((ready) =>
+                server.listen(0, '127.0.0.1', ready),
+            );
+            const { port } = server.address() as AddressInfo;
+            return { url: `http://127.0.0.1:${port}`, server };
+        };
+        const other = await listen((res) => res.end('{}'));
+        const collector = await listen((res) =>
+            res.writeHead(307, { location: `${other.url}/v1/traces` }).end(),
+        );
+        try {
+            await otlp
+                .exporter({
+                    endpoint: collector.url,
+                    headers: { 'x-team': 'T1' },
+                })
+                .export([], {});
+        } finally {
+            other.server.close();
+            collector.server.close();
+        }
+        expect(reached).toEqual([`${new URL(collector.url).host} T1`]);
+        expect(warn).toHaveBeenCalledTimes(1);
+        const line = String(warn.mock.calls[0]![0]);
+        expect(line).toContain(`${collector.url}/v1/traces`);
+        expect(line).toContain('a redirect, which is not followed');
+        expect(line).not.toContain('\n');
     });
 
     it('a header fetch refuses is reported rather than silently dropping every batch', async () => {

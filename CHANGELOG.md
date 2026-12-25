@@ -91,7 +91,8 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     - A number is redacted where the name ends in the word for the secret (`pin`, `otp`, `password`,
       `api_key`, `token`); a count (`max_tokens`) stays. Query and SWR keys of such an input change once.
     - An error message, a `retry` detail and an auth `info` detail read `REDACTED` where they repeat a
-      value the request holds under a secret name, if it is four characters or longer.
+      value the request holds under a secret name, if it is four characters or longer. That covers a key
+      or a password in the URL, a `Basic` password, and a header or query pair that auth added.
 - **BREAKING CHANGE (pre-GA): a hard drift finding names the rule that failed, not the validator's
   text.** That text can quote the response, and a finding goes to every sink. `detail` is the rule
   (`invalid_type: expected string`), absent when the validator names none. To migrate, read the text
@@ -110,6 +111,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **The console, `loggerSink`, `traceView` and `@stitchapi/sentry` write an event on one line.** A
   control character is written as its escape (`\n`, `\u001b`); a `format` of your own is logged as
   written. A GraphQL error message is one line too, and a surface's message is cut at 1000 characters.
+- **The OTLP exporter does not follow a redirect.** Its `headers` go to the configured endpoint and no
+  other host. If a collector answers with a redirect, the export warning says so: set the endpoint to
+  the final URL.
 - **The OTLP export warning names an error by its code or class** (`ECONNREFUSED`, `TypeError`), not
   by its message.
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**

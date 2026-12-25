@@ -1103,6 +1103,9 @@ function fromJson(text: string): unknown {
     }
 }
 
+// Text that is wholly `name=value` pairs, as a form body is.
+const FORM_TEXT = /^[^\s=&?#;{}\\]+=\S*\s*$/;
+
 // A string inside a value. JSON text is walked like the object it spells, and a string that is wholly
 // `name=value` text is read as a query. Anything else is text that may quote a URL. Text with nothing
 // to hide comes back as it was written.
@@ -1112,18 +1115,36 @@ function redactText(text: string, walk: (value: unknown) => unknown): string {
         const safe = JSON.stringify(walk(value));
         return safe === JSON.stringify(value) ? text : safe;
     }
-    return /^[^\s=&?#;{}\\]+=\S*\s*$/.test(text)
+    return FORM_TEXT.test(text)
         ? scrubUrl(`&${text}`).slice(1)
         : scrubUrl(text);
 }
 
+function attempt(step: () => void): void {
+    try {
+        step();
+    } catch {
+        /* what cannot be read cannot be compared either */
+    }
+}
+
+// The secret half of `user:password`, or the whole of it where there is no password.
+const passwordOf = (userinfo: string): string =>
+    /:(.+)/s.exec(userinfo)?.[1] ?? userinfo.replace(/:$/, '');
+
+// The `name=value` pairs of a request's URL, as they are written there.
+const pairsOf = (req?: AdapterRequest): string[] =>
+    /\?([^#]*)/.exec(req?.url ?? '')?.[1]?.split('&') ?? [];
+
 /**
  * `text` that someone else wrote about a request (a transport's message, a validator's, a vendor's),
- * without the credentials it may quote: every URL is scrubbed, and every value the request holds
- * under a secret name reads `REDACTED` wherever the text repeats it. `input` is what the caller
- * passed, `req` what was sent, and `base` the request before auth ran: a header auth added or
- * changed is a credential whatever its name. The value goes in the form it has, as JSON quotes it and
- * as a URL spells it. One shorter than four characters is left: too much ordinary text would match it.
+ * without the credentials it may quote. Every URL is scrubbed, and so is every value this call must
+ * not show, wherever the text repeats it bare. One rule names those values, whichever way they
+ * travel: what `input` or the sent `req` holds under a secret name, in a header, the URL's query, a
+ * param or a body; the password in the URL or in a `Basic` header; and, whatever its name, a header
+ * or a query pair that auth added or changed (`base` is the request before auth ran). A value goes
+ * in the form it has, as JSON quotes it and as a form or a URL spells it. One shorter than four
+ * characters is left: too much ordinary text would match it.
  */
 export function scrubText(
     text: string,
@@ -1133,19 +1154,23 @@ export function scrubText(
 ): string {
     const held: string[] = [];
     const quote = (s: string): string => JSON.stringify(s).slice(1, -1);
+    const add = (s: string): void => {
+        if (s.length < 4) return;
+        // As it is, as JSON quotes it (twice, for a body that was JSON text already), as a form
+        // spells it, and as a URL does (which half a surrogate pair cannot be).
+        const form = String(new URLSearchParams({ s })).slice(2);
+        held.push(s, quote(s), quote(quote(s)), form);
+        attempt(() => held.push(encodeURIComponent(s), encodeUnreserved(s)));
+    };
     const hold = (value: unknown): void => {
         const v = String(value).trim();
-        // Also without its scheme word (`Bearer …`).
-        for (const s of [v, v.replace(/^\S+\s+/, '')])
-            if (s.length > 3)
-                try {
-                    // As it is, as JSON quotes it (twice, for a body that was JSON text already), and
-                    // as a URL spells it.
-                    held.push(s, quote(s), quote(quote(s)));
-                    held.push(encodeUnreserved(s));
-                } catch {
-                    /* half a surrogate pair: no URL can hold it */
-                }
+        const bare = v.replace(/^\S+\s+/, ''); // without its scheme word (`Bearer …`)
+        add(v);
+        add(bare);
+        if (/^basic\s/i.test(v)) {
+            const bytes = Uint8Array.from(atob(bare), (c) => c.charCodeAt(0));
+            add(passwordOf(new TextDecoder().decode(bytes)));
+        }
     };
     // The objects being read, so one that holds itself ends.
     const open = new Set<unknown>();
@@ -1158,8 +1183,7 @@ export function scrubText(
             const json = fromJson(value);
             if (taint) hold(value);
             else if (json) read(json, flag);
-            else
-                // A form body, already encoded.
+            else if (FORM_TEXT.test(value))
                 for (const [k, v] of new URLSearchParams(value))
                     if (flag(k, v)) hold(v);
         } else if (
@@ -1168,11 +1192,15 @@ export function scrubText(
             !open.has(value)
         ) {
             open.add(value);
-            for (const [k, v] of Object.entries(value as object)) {
-                const hit = flag(k, v);
-                if (hit && secretNumber(k, v)) hold(v);
-                read(v, flag, taint || hit);
-            }
+            // One at a time: a field that throws when it is read must not hide the others, nor
+            // replace the failure `text` is about.
+            for (const k of Object.keys(value as object))
+                attempt(() => {
+                    const v = (value as Record<string, unknown>)[k];
+                    const hit = flag(k, v);
+                    if (hit && secretNumber(k, v)) hold(v);
+                    read(v, flag, taint || hit);
+                });
             open.delete(value);
         }
     };
@@ -1183,6 +1211,16 @@ export function scrubText(
         (k, v) => isSecretHeader(k) || (!!sent?.[k] && v !== base?.headers[k]),
     );
     read([params, body, variables, req?.body], isSecretPayloadKey);
+    // The URL by the same two rules: a pair with a secret name, or one that auth added.
+    const before = pairsOf(base);
+    for (const pair of pairsOf(req))
+        for (const [k, v] of new URLSearchParams(pair))
+            if (isSecretHeader(k) || !before.includes(pair)) {
+                hold(v);
+                hold(pair.slice(pair.indexOf('=') + 1));
+            }
+    const userinfo = /\/\/([^/?#]*)@/.exec(req?.url ?? '')?.[1];
+    if (userinfo) hold(decodePart(passwordOf(userinfo)));
     // Longest first: a value that contains another is replaced whole.
     held.sort((a, b) => b.length - a.length);
     for (const s of held) text = text.replaceAll(s, URL_REDACTED);

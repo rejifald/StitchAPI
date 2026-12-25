@@ -279,7 +279,7 @@ own error message, and with `apiKey({ in: 'query' })` that URL carries the key. 
 engine scrubs it before the `error` event is built, so a `.message` that quotes a
 URL — absolute, schemeless or relative — (and the `retry` progress `detail` that quotes the same
 text) reads `?api_key=REDACTED` for every sink, a custom one included. A value the
-request holds under a secret name — a header auth added, a `password` in the body —
+request holds under a secret name — a header or a query pair auth added, a `password` in the body or the URL —
 reads `REDACTED` wherever that text repeats it. A value **shorter than four
 characters** is left in such text, because it would match too much ordinary text; in
 its own field it is redacted at any length. The `start` event's raw `url` is a

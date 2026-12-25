@@ -73,8 +73,8 @@ included) are left out, because they are unredacted upstream data; a
 `RateLimitError` adds `retryAfter`. Read `err.body` and `err.url` directly when
 you mean to.
 
-A value the request holds under a secret name (an `authorization` header, a
-`password` variable) reads `REDACTED` in `message` even where the text repeats it
+A value the request holds under a secret name (an `authorization` header, an API key
+or a password in the URL, a `password` variable) reads `REDACTED` in `message` even where the text repeats it
 bare, the text of a schema that rejected the input included. What that does **not**
 cover: a credential the request did not hold under a secret name, a value shorter
 than four characters (it would match too much ordinary text), and `err.cause`, the
@@ -83,7 +83,9 @@ original error.
 `body` and `url` (and a `RateLimitError`'s `response`) are **non-enumerable** properties:
 `err.body` and `err.url` still read them, but `Object.keys`, `for…in`, spread and structural
 serializers do not see them. That includes pino's `err` serializer, which copies an error's own
-enumerable fields, so `logger.error({ err })` writes no response body and no raw URL.
+enumerable fields: `logger.error({ err })` writes no response body and no `url` field. It does join
+the message and stack of `err.cause`, the original error, which is not scrubbed. Log the scrubbed
+view instead: `logger.error({ err: err.toJSON() })`.
 
 If you read the [event stream](/docs/concepts/event-stream) instead of awaiting,
 the same failure arrives as an `error` event carrying

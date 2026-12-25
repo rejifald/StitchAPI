@@ -457,17 +457,19 @@ const KB = 1024;
 // Trimmed first (it began at 21.72 / 18.90). The step leaves about 0.1 KB on purpose: a change that
 // lands beside this one adds about 0.02 KB to both. The advertised figures stay at ~22 / ~19 kB.
 //
-// Budgets raised for one redaction rule in every output (21.80→23.10 / 18.95→20.20 / auth 5.55→5.80
-// / otlp 3.30→3.70 KB; measured 23.00 / 20.12 / 5.73 / 3.59 against 21.73 / 18.92 / 5.53 / 3.23). All
+// Budgets raised for one redaction rule in every output (21.80→23.30 / 18.95→20.45 / auth 5.55→5.80
+// / otlp 3.30→3.80 KB; measured 23.21 / 20.34 / 5.73 / 3.69 against 21.73 / 18.92 / 5.53 / 3.23). All
 // of it runs on the core path: the engine scrubs a message where it builds the event, and
 // `import { stitch }` holds the console and JSONL sinks. By ablation on that import, in gzip bytes:
-// the pass that takes the request's own secret values out of an error message is ~310, the rule name
+// the pass that takes the request's own secret values out of an error message (headers, URL, params,
+// body, in each spelling) is ~540, the rule name
 // a drift finding carries ~70, userinfo with an apostrophe in it ~70, JSON and form text inside a
 // payload ~60, one-line output ~45, a numeric secret ~35, a URL encoded inside a URL ~35, a secret
 // path param ~35 and its copy in `input.params` ~20; the rest is the longer name list and the call
-// sites. Trimmed first (it began at 23.06 / 20.20): the fixed header list folded into the name rule,
+// sites. Trimmed first: the fixed header list folded into the name rule,
 // one walker serves the sinks and `__config`, and nested URLs are decoded where they were matched in
-// every encoded spelling. `auth` and `otlp` bundle `scrubUrl` and the name rule. About 0.1 KB of
+// every encoded spelling. `auth` and `otlp` bundle `scrubUrl` and the name rule, and
+// `otlp` refuses a redirect. About 0.1 KB of
 // headroom each.
 //
 // The ADVERTISED figures MOVE with these: the whole entry rounds to 23 and `import { stitch }` to 20,
@@ -480,14 +482,14 @@ const SCENARIOS = [
     {
         name: 'stitchapi — whole entry',
         code: `export * from './index.mjs';`,
-        budget: 23.1 * KB,
+        budget: 23.3 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'import { stitch }',
         code: `export { stitch } from './index.mjs';`,
-        budget: 20.2 * KB,
+        budget: 20.45 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
@@ -506,7 +508,7 @@ const SCENARIOS = [
     {
         name: 'stitchapi/otlp — whole surface',
         code: `export * from './otlp.mjs';`,
-        budget: 3.7 * KB,
+        budget: 3.8 * KB,
     },
     // `cache`: the whole cache engine (key derivation, the in-flight coalescer, the controller), paid only by a
     // stitch with a `cache` block, `seam.invalidate()`, or an explicit `stitchapi/cache` import. This is the

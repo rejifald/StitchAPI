@@ -49,7 +49,9 @@ On the input side, a value the schema's text quotes reads `REDACTED` when the in
 holds it under a secret name (`password`, `api_key`, a numeric `pin`). A value
 shorter than four characters is left, and so is one under an ordinary name: a
 `refine` message that quotes an email puts it in `err.message`. The issues as the
-validator wrote them are on `err.cause.issues`.
+validator wrote them are on `err.cause.issues`. The match is by value, so an ordinary
+word sent under a secret name goes from the text too: for `{ pageToken: 'string' }`,
+"expected a string" reads "expected a REDACTED".
 
 On the response side, a finding holds no text of the validator's. Its rule comes
 from the fields a validator sets beside the text: Zod's `code` and `expected`, a
