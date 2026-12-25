@@ -8,7 +8,14 @@ import type {
     StitchStore,
     ThrottleOptions,
 } from './types';
-import { hex, now, parseDuration, parseRate, systemClock } from './util';
+import {
+    abortReason,
+    hex,
+    now,
+    parseDuration,
+    parseRate,
+    systemClock,
+} from './util';
 
 // How long a fleet-wide concurrency slot is held before it lapses, when `throttle.lease` says
 // nothing. Comfortably above a normal buffered call (streaming holds no slot at all — ADR 0005
@@ -161,11 +168,20 @@ export function chainThrottle(throttles: Throttle[]): Throttle {
             // Thread the acquire options (e.g. `rateOnly` for streaming) to EVERY gate, so a
             // streaming member skips the concurrency slot on both the seam bucket and its own
             // local throttle while still charging each rate gate (ADR 0005 Decision 12).
-            for (const t of throttles) {
-                const r = await t.acquire(key, opts);
-                waited += r.waited;
-                // Each gate announces its own per-process fallback once; keep every one.
-                if (r.note) notes.push(r.note);
+            const held: Throttle[] = [];
+            try {
+                for (const t of throttles) {
+                    const r = await t.acquire(key, opts);
+                    held.push(t);
+                    waited += r.waited;
+                    // Each gate announces its own per-process fallback once; keep every one.
+                    if (r.note) notes.push(r.note);
+                }
+            } catch (error) {
+                // A later gate rejected: the earlier ones' slots go back, newest first.
+                if (!opts?.rateOnly)
+                    for (const t of held.reverse()) t.release(key);
+                throw error;
             }
             return { waited, note: notes.join('; ') };
         },
@@ -306,11 +322,17 @@ export function createStoreThrottle(
     // Resolves to whether the caller was actually BLOCKED — i.e. it went round the poll loop at
     // least once. The first `lease` call is a store round-trip whose duration is not a wait on
     // anyone; only a retry means a slot was genuinely held elsewhere.
-    const takeLease = async (key: string): Promise<boolean> => {
+    const takeLease = async (
+        key: string,
+        signal?: AbortSignal,
+    ): Promise<boolean> => {
         if (concurrency == null || !leases) return false;
         const token = hex(8);
         let polled = false;
         for (;;) {
+            // The caller may be gone (#693); a `Clock` whose `sleep` ignores the signal must not
+            // poll on either.
+            if (signal?.aborted) throw abortReason(signal);
             if (
                 await leases.lease(
                     key,
@@ -330,7 +352,7 @@ export function createStoreThrottle(
                 return polled;
             }
             polled = true;
-            await clock.sleep(Math.random() * LEASE_POLL_MS);
+            await clock.sleep(Math.random() * LEASE_POLL_MS, signal);
         }
     };
 
@@ -352,7 +374,8 @@ export function createStoreThrottle(
                 // round-trip, and an uncontended one that happens to straddle a millisecond
                 // boundary would otherwise report `waited: 1` and fire a spurious `throttled`
                 // event — incidental store time, which is exactly what this must not count.
-                if (await takeLease(key)) waited = clock.now() - blockStart;
+                if (await takeLease(key, acqOpts?.signal))
+                    waited = clock.now() - blockStart;
             } else {
                 const blocked =
                     concurrency != null &&
@@ -361,89 +384,98 @@ export function createStoreThrottle(
                 if (blocked) waited = clock.now() - blockStart;
             }
         }
-        if (paced) {
-            const spacing = paced.per / paced.count; // ms between grants
-            // The instant this grant is due. Left at 0 on the in-process branch below, which does
-            // its own sleeping, so the wait computed from it is never positive there.
-            let at = 0;
-            if (store.reserve) {
-                // The GCRA cell (ADR 0024). One atomic read-compute-write over a shared cursor
-                // gives the fleet what neither half of the fallback below can: the cursor carries
-                // continuously (so no window boundary to restart at) and it is shared (so a worker
-                // joining mid-window paces against every other worker, not just itself). Every
-                // process reads one line of state, so there is no origin to agree on and no stale
-                // slot to inherit — the two shapes the counter-based schedule kept tripping over.
-                // TTL is a full window past the last reservation: `per >= spacing` always, so it
-                // outlives any gap short enough to still need pacing, and a key idle longer than
-                // that should restart from the present anyway.
-                at = await store.reserve(
-                    `rl:${key}`,
-                    spacing,
-                    clock.now(),
-                    paced.per + 100,
-                );
-            } else if (store.increment) {
-                // Fallback for a store with no `reserve` — an eventually-consistent backend, or any
-                // implementation predating ADR 0024. Correct per process and bounded, but a fleet
-                // drifts to N× mid-window; the comments below are the full account of why.
-                //
-                // Even-spaced pacing over the shared counter (mirrors createThrottle's `spacing`):
-                // the atomic increment hands each caller a unique slot N in the window, and slot N
-                // is scheduled at windowStart + (N-1)·spacing. Slot count+1 lands exactly at the
-                // next windowStart, so grants stay one `spacing` apart across the boundary — no
-                // fixed-window burst. No re-check loop: each caller owns a distinct, non-colliding
-                // slot.
-                const windowStart =
-                    Math.floor(clock.now() / paced.per) * paced.per;
-                // Track the window we minted a key for; when it rolls over, DELETE the previous
-                // window's `rl:` key eagerly instead of waiting for its TTL to expire (the store's
-                // own sweep is opportunistic). Without this, a long-lived rate-limited seam leaves
-                // a dead key per window in the backend until something else happens to evict it.
-                const s = stateFor(key);
-                if (s.lastWindow !== undefined && s.lastWindow < windowStart)
-                    await store.set(`rl:${key}:${s.lastWindow}`, undefined);
-                s.lastWindow = windowStart;
-                const n = await store.increment(
-                    `rl:${key}:${windowStart}`,
-                    paced.per + 100,
-                );
-                // The slot is a FLOOR on the grant, not the grant time itself. A process that joins
-                // mid-window finds every slot up to `n` already scheduled in the PAST, and granting
-                // each of those the moment it is claimed drains them in one tick — a burst of up to
-                // `count-1` calls with no spacing at all, scaling with the window length: `'2/s'`
-                // and `'120/m'` declare the same 500ms spacing, but one leaves a single elapsed
-                // slot to drain and the other leaves 119. That is a cold start (a rolling deploy, a
-                // new worker, a lambda), not the sustained-overload edge described above. So pace
-                // on the same local cursor the in-process limiter keeps and take the LATER of the
-                // two: the shared counter still allocates slots across the fleet, while no single
-                // process ever grants two calls closer than `spacing`. The bound is PER-PROCESS,
-                // and that is the whole of what it buys — a stale slot paces nobody, so while the
-                // stale prefix lasts only each process's own cursor holds the line and N workers
-                // emit at N× the declared rate. At a window boundary the slots are in the future
-                // and the fleet does pace on one budget. That residue is what `store.reserve`
-                // closes above, which is why this path runs only when the backend cannot offer the
-                // cell.
-                at = Math.max(
-                    clock.now(),
-                    s.nextGrantAt ?? 0,
-                    windowStart + (n - 1) * spacing,
-                );
-                s.nextGrantAt = at + spacing;
-            } else {
-                // Neither verb (#882): no shared slot exists, so there is nothing to floor on and
-                // no `rl:` key to mint. The limiter a store-less stitch runs does the pacing and
-                // sleeps itself — rate-only, so it never takes the concurrency slot that was
-                // handled above even though it was handed the same options — and the result is
-                // announced once through `note`.
-                inProcess ??= createThrottle(opts, clock);
-                waited += (await inProcess.acquire(key, { rateOnly: true }))
-                    .waited;
+        try {
+            if (paced) {
+                const spacing = paced.per / paced.count; // ms between grants
+                // The instant this grant is due. Left at 0 on the in-process branch below, which does
+                // its own sleeping, so the wait computed from it is never positive there.
+                let at = 0;
+                if (store.reserve) {
+                    // The GCRA cell (ADR 0024). One atomic read-compute-write over a shared cursor
+                    // gives the fleet what neither half of the fallback below can: the cursor carries
+                    // continuously (so no window boundary to restart at) and it is shared (so a worker
+                    // joining mid-window paces against every other worker, not just itself). Every
+                    // process reads one line of state, so there is no origin to agree on and no stale
+                    // slot to inherit — the two shapes the counter-based schedule kept tripping over.
+                    // TTL is a full window past the last reservation: `per >= spacing` always, so it
+                    // outlives any gap short enough to still need pacing, and a key idle longer than
+                    // that should restart from the present anyway.
+                    at = await store.reserve(
+                        `rl:${key}`,
+                        spacing,
+                        clock.now(),
+                        paced.per + 100,
+                    );
+                } else if (store.increment) {
+                    // Fallback for a store with no `reserve` — an eventually-consistent backend, or any
+                    // implementation predating ADR 0024. Correct per process and bounded, but a fleet
+                    // drifts to N× mid-window; the comments below are the full account of why.
+                    //
+                    // Even-spaced pacing over the shared counter (mirrors createThrottle's `spacing`):
+                    // the atomic increment hands each caller a unique slot N in the window, and slot N
+                    // is scheduled at windowStart + (N-1)·spacing. Slot count+1 lands exactly at the
+                    // next windowStart, so grants stay one `spacing` apart across the boundary — no
+                    // fixed-window burst. No re-check loop: each caller owns a distinct, non-colliding
+                    // slot.
+                    const windowStart =
+                        Math.floor(clock.now() / paced.per) * paced.per;
+                    // Track the window we minted a key for; when it rolls over, DELETE the previous
+                    // window's `rl:` key eagerly instead of waiting for its TTL to expire (the store's
+                    // own sweep is opportunistic). Without this, a long-lived rate-limited seam leaves
+                    // a dead key per window in the backend until something else happens to evict it.
+                    const s = stateFor(key);
+                    if (
+                        s.lastWindow !== undefined &&
+                        s.lastWindow < windowStart
+                    )
+                        await store.set(`rl:${key}:${s.lastWindow}`, undefined);
+                    s.lastWindow = windowStart;
+                    const n = await store.increment(
+                        `rl:${key}:${windowStart}`,
+                        paced.per + 100,
+                    );
+                    // The slot is a FLOOR on the grant, not the grant time itself. A process that joins
+                    // mid-window finds every slot up to `n` already scheduled in the PAST, and granting
+                    // each of those the moment it is claimed drains them in one tick — a burst of up to
+                    // `count-1` calls with no spacing at all, scaling with the window length: `'2/s'`
+                    // and `'120/m'` declare the same 500ms spacing, but one leaves a single elapsed
+                    // slot to drain and the other leaves 119. That is a cold start (a rolling deploy, a
+                    // new worker, a lambda), not the sustained-overload edge described above. So pace
+                    // on the same local cursor the in-process limiter keeps and take the LATER of the
+                    // two: the shared counter still allocates slots across the fleet, while no single
+                    // process ever grants two calls closer than `spacing`. The bound is PER-PROCESS,
+                    // and that is the whole of what it buys — a stale slot paces nobody, so while the
+                    // stale prefix lasts only each process's own cursor holds the line and N workers
+                    // emit at N× the declared rate. At a window boundary the slots are in the future
+                    // and the fleet does pace on one budget. That residue is what `store.reserve`
+                    // closes above, which is why this path runs only when the backend cannot offer the
+                    // cell.
+                    at = Math.max(
+                        clock.now(),
+                        s.nextGrantAt ?? 0,
+                        windowStart + (n - 1) * spacing,
+                    );
+                    s.nextGrantAt = at + spacing;
+                } else {
+                    // Neither verb (#882): no shared slot exists, so there is nothing to floor on and
+                    // no `rl:` key to mint. The limiter a store-less stitch runs does the pacing and
+                    // sleeps itself — rate-only, so it never takes the concurrency slot that was
+                    // handled above even though it was handed the same options — and the result is
+                    // announced once through `note`.
+                    inProcess ??= createThrottle(opts, clock);
+                    waited += (await inProcess.acquire(key, { rateOnly: true }))
+                        .waited;
+                }
+                const wait = at - clock.now();
+                if (wait > 0) {
+                    await clock.sleep(wait);
+                    waited += wait;
+                }
             }
-            const wait = at - clock.now();
-            if (wait > 0) {
-                await clock.sleep(wait);
-                waited += wait;
-            }
+        } catch (error) {
+            // The slot is already taken and nothing will release a rejected acquire.
+            if (!acqOpts?.rateOnly) release(key);
+            throw error;
         }
         const r = { waited, note };
         note = ''; // once per throttle, not per call

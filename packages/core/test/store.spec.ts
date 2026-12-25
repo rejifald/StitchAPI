@@ -2,11 +2,11 @@
 // state shared across separate stitches (simulating two workers sharing Redis); the default
 // in-memory store keeps them independent. The middle block proves the OTHER axis — `vault`, the
 // backend secrets go to, split from `store` by visibility rather than by backend (ADR 0002 §4).
-import { memoryStore, stitch } from '../src';
+import { memoryStore, seam, stitch } from '../src';
 import type { Clock, Stitch, StitchStore } from '../src';
 import { cookieSession, env } from '../src/auth';
 import { createThrottle } from '../src/resilience';
-import { createStoreThrottle } from '../src/store';
+import { chainThrottle, createStoreThrottle } from '../src/store';
 import type { Throttle } from '../src/store';
 import { manualClock } from '../src/test-clock';
 import { startMockServer } from './support/mock-server';
@@ -717,5 +717,178 @@ describe('Pluggable store — throttle', () => {
         // stream pinned the slot, this acquire would have blocked for the whole lease.
         const normal = await t.acquire('svc');
         expect(normal.waited).toBe(0);
+    });
+});
+
+// #693 — the lease poll ends with the call that started it, and an acquire that rejects, for any
+// reason, holds nothing.
+describe('Pluggable store — an abandoned acquire', () => {
+    // `memoryStore` with a `lease` the test controls.
+    const leasing = (lease: NonNullable<StitchStore['lease']>) => {
+        const inner = memoryStore();
+        const spies = {
+            lease: vi.fn(lease),
+            release: vi.fn((key: string, token: string) =>
+                inner.release!(key, token),
+            ),
+        };
+        return { store: { ...inner, ...spies }, inner, ...spies };
+    };
+    const polling = async (clock: ReturnType<typeof manualClock>) => {
+        await vi.waitFor(() => {
+            expect(clock.pending()).toBe(1);
+        });
+    };
+
+    test('an abort ends the poll: no timer stays armed and no further lease call', async () => {
+        const clock = manualClock();
+        const { store, lease } = leasing(async () => false);
+        const call = stitch({
+            baseUrl: server.url,
+            path: '/x',
+            store,
+            clock,
+            throttle: { concurrency: 1 },
+        });
+        const ac = new AbortController();
+        const reason = new Error('caller gave up');
+        // `Promise.resolve` starts the lazy call now, so it can be aborted mid-wait.
+        const p = Promise.resolve(call({ signal: ac.signal }));
+        await polling(clock);
+        ac.abort(reason);
+        await expect(p).rejects.toThrow('caller gave up');
+
+        expect(clock.pending()).toBe(0);
+        const calls = lease.mock.calls.length;
+        await clock.advance('1s');
+        expect(lease).toHaveBeenCalledTimes(calls);
+    });
+
+    test('`timeout.total` ends the poll the same way', async () => {
+        const clock = manualClock();
+        const { store, lease } = leasing(async () => false);
+        const call = stitch({
+            baseUrl: server.url,
+            path: '/x',
+            store,
+            clock,
+            throttle: { concurrency: 1 },
+            timeout: { total: 100 },
+        });
+        await expect(call()).rejects.toThrow('timed out after 100ms');
+
+        expect(clock.pending()).toBe(0);
+        const calls = lease.mock.calls.length;
+        await clock.advance('1s');
+        expect(lease).toHaveBeenCalledTimes(calls);
+    });
+
+    test('a lease granted after the abort is released once, and the next caller gets the slot', async () => {
+        server.route('GET', '/x', { body: { ok: true } });
+        let grant = (): void => undefined;
+        const held = new Promise<void>((resolve) => {
+            grant = resolve;
+        });
+        const { store, inner, lease, release } = leasing(async (...args) => {
+            await held;
+            return inner.lease!(...args);
+        });
+        const call = stitch({
+            baseUrl: server.url,
+            path: '/x',
+            store,
+            throttle: { concurrency: 1 },
+        });
+        const ac = new AbortController();
+        const reason = new Error('caller gave up');
+        // `Promise.resolve` starts the lazy call now, so it can be aborted mid-wait.
+        const p = Promise.resolve(call({ signal: ac.signal }));
+        await vi.waitFor(() => {
+            expect(lease).toHaveBeenCalledTimes(1);
+        });
+        ac.abort(reason);
+        await expect(p).rejects.toThrow('caller gave up');
+        grant();
+        await vi.waitFor(() => {
+            expect(release).toHaveBeenCalledTimes(1);
+        });
+        expect(release.mock.calls[0]![1]).toBe(lease.mock.calls[0]![1]);
+
+        await expect(call()).resolves.toEqual({ ok: true });
+    });
+
+    test('in a seam, an abort while the member gate polls gives the shared slot back', async () => {
+        server.route('GET', '/x', { body: { ok: true } });
+        const clock = manualClock();
+        // The shared bucket leases for real; a member's own gate is always full.
+        const { store, inner } = leasing(async (key, ...rest) =>
+            key.startsWith('seam:') ? inner.lease!(key, ...rest) : false,
+        );
+        const api = seam({
+            baseUrl: server.url,
+            store,
+            clock,
+            throttle: { concurrency: 1 },
+        });
+        const gated = api.stitch({
+            path: '/x',
+            throttle: { concurrency: 1 },
+        });
+        const open = api.stitch('/x');
+        const ac = new AbortController();
+        const reason = new Error('caller gave up');
+        // `Promise.resolve` starts the lazy call now, so it can be aborted mid-wait.
+        const p = Promise.resolve(gated({ signal: ac.signal }));
+        await polling(clock);
+        ac.abort(reason);
+        await expect(p).rejects.toThrow('caller gave up');
+
+        await expect(open()).resolves.toEqual({ ok: true });
+    });
+
+    test.each([
+        ['reserve', true],
+        ['reserve', false],
+        ['increment', true],
+        ['increment', false],
+    ] as const)(
+        'a throwing `%s` gives the slot back (lease verbs: %s)',
+        async (verb, leases) => {
+            const store: StitchStore = { ...memoryStore() };
+            if (verb === 'increment') delete store.reserve;
+            if (!leases) {
+                delete store.lease;
+                delete store.release;
+            }
+            vi.spyOn(store, verb).mockRejectedValueOnce(
+                new Error('store down'),
+            );
+            const t = createStoreThrottle(
+                { concurrency: 1, rate: '100/s' },
+                store,
+                // Every sleep is a real macrotask, never a bare resolve: a leaked slot then
+                // fails on the test timeout instead of spinning the lease poll in microtasks.
+                {
+                    ...manualClock(),
+                    sleep: () => new Promise((r) => setTimeout(r, 1)),
+                },
+            );
+            await expect(t.acquire('svc')).rejects.toThrow('store down');
+            await t.acquire('svc');
+            t.release('svc');
+        },
+    );
+
+    test('a rejected rate-only acquire releases nothing', async () => {
+        // A rate-only acquire holds no slot, so a release here would free somebody else's.
+        const release = vi.fn();
+        const chain = chainThrottle([
+            { acquire: async () => ({ waited: 0 }), release },
+            { acquire: () => Promise.reject(new Error('down')), release },
+        ]);
+        await expect(chain.acquire('svc', { rateOnly: true })).rejects.toThrow(
+            'down',
+        );
+        expect(release).not.toHaveBeenCalled();
     });
 });

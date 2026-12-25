@@ -1196,9 +1196,12 @@ export interface ThrottleOptions {
  * Options for one throttle `acquire`. `rateOnly` charges the rate limiter but takes NO concurrency
  * slot — for streaming surfaces (`sse`/`stream`), whose long-lived connection must not pin a slot
  * (ADR 0005 Decision 12). A rate-only acquire is NOT paired with a `release` (nothing was held).
+ * `signal` aborts when the caller gives up (its own abort, or `timeout.total`), so a gate that
+ * polls for a slot can stop. An acquire that rejects, for any reason, holds nothing.
  */
 export interface AcquireOptions {
     rateOnly?: boolean;
+    signal?: AbortSignal;
 }
 export interface TimeoutOptions {
     /**
