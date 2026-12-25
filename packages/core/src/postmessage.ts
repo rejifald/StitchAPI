@@ -578,7 +578,7 @@ export interface WindowChannelOptions {
      *
      * The binding survives the frame navigating or reloading: that keeps the same `WindowProxy`.
      * A REMOUNT does not — a new `<iframe>` element is a new window — so pass a thunk over the
-     * element (`() => frame.contentWindow!`) when it can be replaced. A thunk is resolved on
+     * element (`() => frame.contentWindow`) when it can be replaced. A thunk is resolved on
      * every post and every inbound message. While it resolves to nothing (`null` before an
      * `<iframe>` is attached, `undefined` from an unmounted ref), nothing is accepted, and a
      * `request` or `emit` fails with an error that says so.
