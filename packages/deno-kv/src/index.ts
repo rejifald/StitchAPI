@@ -117,6 +117,24 @@ function asLeases(value: unknown): Record<string, number> {
     return out;
 }
 
+// How long a semaphore entry stays past its longest-lived holder. The per-token expiries are what
+// free a slot, so an entry that goes late costs a few stored bytes, while one that goes early frees
+// slots still in use. A day is generous on purpose: the token expiries are on the CALLER's clock,
+// which can be injected or skewed, and `release` is not told what that clock reads.
+const LEASE_ENTRY_GRACE_MS = 24 * 60 * 60_000;
+
+/**
+ * The `expireIn` for a semaphore entry holding `held`, as seen at `now`. Every write needs one,
+ * because Deno KV's `set` replaces the entry's expiry along with its value: sized by the longest
+ * holder rather than by the lease being written, and minimal once nobody is left.
+ */
+function leaseEntryExpireIn(held: Record<string, number>, now: number): number {
+    const expiries = Object.values(held);
+    if (expiries.length === 0) return 1; // Deno KV rejects 0
+    const remaining = Math.max(0, Math.max(...expiries) - now);
+    return Math.ceil(remaining) + LEASE_ENTRY_GRACE_MS;
+}
+
 /** A value is a live {@link CounterWindow} iff it's a `{ n, deadline }` object. */
 function asWindow(value: unknown): CounterWindow | null {
     if (value == null || typeof value !== 'object') return null;
@@ -388,7 +406,7 @@ export function denoKvStore(
                 const res = await kv
                     .atomic()
                     .check({ key: kk, versionstamp: entry.versionstamp })
-                    .set(kk, held, { expireIn: ttl * 2 })
+                    .set(kk, held, { expireIn: leaseEntryExpireIn(held, at) })
                     .commit();
                 if (res.ok) return got;
                 if (backoff && attempt < attempts) {
@@ -408,10 +426,14 @@ export function denoKvStore(
                 // needs no commit at all.
                 if (!(token in held)) return;
                 delete held[token];
+                // The last token out leaves an empty record to lapse at once, rather than a delete:
+                // `DenoAtomicOperation` has no `delete`, and one outside the check could drop a
+                // lease another isolate has just taken.
+                const expireIn = leaseEntryExpireIn(held, Date.now());
                 const res = await kv
                     .atomic()
                     .check({ key: kk, versionstamp: entry.versionstamp })
-                    .set(kk, held)
+                    .set(kk, held, { expireIn })
                     .commit();
                 if (res.ok) return;
                 if (backoff && attempt < attempts) {

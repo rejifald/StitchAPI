@@ -919,15 +919,16 @@ export function cookieSession(opts: CookieSessionOptions): AuthStrategy {
         step: 'apply' | 'refresh',
         status: number,
         headers: Record<string, string>,
+        clock: AuthContext['clock'],
     ): AuthFailureResult => {
         if (status === 429) {
-            // Omit `retryAfter` entirely when the header is absent/unparseable —
+            // Omit `retryAfter` entirely when the header gives no usable wait —
             // `exactOptionalPropertyTypes` forbids setting an optional prop to `undefined`.
             return compact({
                 step,
                 status,
                 category: 'rate-limited',
-                retryAfter: parseRetryAfter(headers['retry-after']),
+                retryAfter: parseRetryAfter(headers['retry-after'], clock),
             });
         }
         if (refreshMatch(status))
@@ -998,7 +999,12 @@ export function cookieSession(opts: CookieSessionOptions): AuthStrategy {
             const failure: AuthFailureResult =
                 status === undefined
                     ? { step, category: 'network', error }
-                    : classify(step, status, e.response?.headers ?? {});
+                    : classify(
+                          step,
+                          status,
+                          e.response?.headers ?? {},
+                          ctx.clock,
+                      );
             await report(ctx, false, status, failure);
             // Re-throw so the caller sees the original error exactly as before these hooks existed.
             throw error;
@@ -1030,7 +1036,9 @@ export function cookieSession(opts: CookieSessionOptions): AuthStrategy {
             ctx,
             captured,
             status,
-            captured ? undefined : classify(step, status, res.headers),
+            captured
+                ? undefined
+                : classify(step, status, res.headers, ctx.clock),
         );
     };
 

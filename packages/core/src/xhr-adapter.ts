@@ -14,6 +14,7 @@
 // strip.) Same protection fetchAdapter reconstructs by hand on Node, where the platform doesn't.
 import { decodeResponseBody, encodeRequestBody } from './http-adapter';
 import type { Adapter, AdapterRequest, AdapterResult } from './types';
+import { abortReason } from './util';
 
 /** The byte-progress shape XHR emits (a structural subset of the DOM `ProgressEvent`). */
 export interface XhrProgress {
@@ -32,6 +33,8 @@ export interface XhrLike {
     onload: (() => void) | null;
     onerror: (() => void) | null;
     onabort: (() => void) | null;
+    /** React Native reports a native timeout here, and not to `onerror`. */
+    ontimeout?: (() => void) | null;
     onprogress: ((e: XhrProgress) => void) | null;
     open(method: string, url: string, async: boolean): void;
     setRequestHeader(name: string, value: string): void;
@@ -124,8 +127,13 @@ export function xhrAdapter(XHR?: XhrLikeCtor): Adapter {
             xhr.onerror = () => {
                 reject(new Error('xhrAdapter: network error'));
             };
+            xhr.ontimeout = xhr.onerror;
             xhr.onabort = () => {
-                reject(new Error('xhrAdapter: aborted'));
+                reject(
+                    req.signal?.aborted
+                        ? abortReason(req.signal)
+                        : new Error('xhrAdapter: aborted'),
+                );
             };
 
             if (req.signal) {
@@ -134,7 +142,7 @@ export function xhrAdapter(XHR?: XhrLikeCtor): Adapter {
                 // is set), so `onabort` would never run and the cancelled request would be sent
                 // anyway. Reject and return so `send()` below never fires.
                 if (req.signal.aborted) {
-                    reject(new Error('xhrAdapter: aborted'));
+                    reject(abortReason(req.signal));
                     return;
                 }
                 req.signal.addEventListener(

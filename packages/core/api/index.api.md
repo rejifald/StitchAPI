@@ -13,6 +13,7 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 ```ts
 interface AcquireOptions {
     rateOnly?: boolean;
+    signal?: AbortSignal;
 }
 ```
 
@@ -332,7 +333,7 @@ type GraphqlOnlyOnGraphqlSurface<C> = AnyLayer<Layers<C>, {
     document: unknown;
 }> extends true ? GraphqlSurfaceSomewhere<C> : AnyLayer<Layers<C>, {
     operationName: unknown;
-}> extends true ? GraphqlSurfaceSomewhere<C> : unknown;
+}> extends true ? OperationNameWithoutDocument<C> : unknown;
 ```
 
 ### `HookContext`
@@ -1231,6 +1232,7 @@ interface XhrLike {
     onload: (() => void) | null;
     onerror: (() => void) | null;
     onabort: (() => void) | null;
+    ontimeout?: (() => void) | null;
     onprogress: ((e: XhrProgress) => void) | null;
     open(method: string, url: string, async: boolean): void;
     setRequestHeader(name: string, value: string): void;
@@ -1720,6 +1722,18 @@ interface NestedEnvelopes {
 type NormalizedSlot = ShorthandSlot | ToggleSlot | SlotsWhere<{
     normalized: true;
 }>;
+```
+
+### `OperationNameWithoutDocument`
+
+```ts
+type OperationNameWithoutDocument<C> = AnyLayer<Layers<C>, {
+    kind: {
+        id: 'graphql';
+    };
+}> extends true ? {
+    operationName?: ConfigError<'`operationName` names an operation inside `document`, and no layer supplies one — add `document`'>;
+} : GraphqlSurfaceSomewhere<C>;
 ```
 
 ### `OutputOf`

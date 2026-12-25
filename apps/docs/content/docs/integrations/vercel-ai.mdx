@@ -73,6 +73,21 @@ userinfo and its secret query values (`?api_key=REDACTED`), and the model never 
 a key you put in a URL with `apiKey({ in: 'query' })`. A key in a header is still the
 better placement. See [Errors & pitfalls](/docs/errors).
 
+## Limiting a result's size
+
+A tool result goes into the model's context whole. Set `result` to refuse one that
+is too large:
+
+```ts
+stitchTool(listUsers, { inputSchema, result: '64kb' }); // ≡ result: { max: '64kb' }
+```
+
+Size is measured in UTF-8 bytes of the text the model would receive (a string raw,
+anything else as JSON). Over the limit `execute` rejects, naming the size and the
+limit and telling the model to narrow the input, so the AI SDK reports a tool
+error. Nothing is truncated, and the call has already run by then. There is no
+limit by default.
+
 ## `stitchExecute`
 
 If you'd rather compose the tool yourself — e.g. with `ai`'s own `tool()` for tighter
