@@ -194,4 +194,37 @@ describe('xhrAdapter (ADR 0005 Decision 9)', () => {
         // The cancelled request must never go out.
         expect(RealAbortXHR.last?.sentFlag).toBe(false);
     });
+
+    describe("abort surfaces the signal's reason", () => {
+        const call = (signal: AbortSignal) =>
+            xhrAdapter(asCtor)({
+                url: 'http://h/u',
+                method: 'GET',
+                headers: {},
+                signal,
+            });
+
+        test('mid-flight', async () => {
+            const ac = new AbortController();
+            const reason = new Error('user navigated away');
+            const p = call(ac.signal); // FakeXHR answers on a microtask
+            ac.abort(reason);
+            await expect(p).rejects.toBe(reason);
+        });
+
+        test('already aborted', async () => {
+            const reason = new Error('user navigated away');
+            await expect(call(AbortSignal.abort(reason))).rejects.toBe(reason);
+        });
+
+        test('an AbortError when no reason was given', async () => {
+            await expect(call(AbortSignal.abort())).rejects.toMatchObject({
+                name: 'AbortError',
+            });
+            const ac = new AbortController();
+            const p = call(ac.signal);
+            ac.abort();
+            await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+        });
+    });
 });

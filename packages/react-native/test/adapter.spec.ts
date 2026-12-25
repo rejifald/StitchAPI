@@ -181,6 +181,77 @@ describe('rnStreamAdapter — streaming branch', () => {
     });
 });
 
+// Real XHR abort semantics: nothing fires before send(); in flight, readyState goes
+// to DONE and `readystatechange` fires BEFORE `abort`.
+class RealAbortXhr extends FakeStreamingXhr {
+    sendCalls = 0;
+    override send(body?: string | null): void {
+        this.sendCalls += 1;
+        super.send(body);
+    }
+    override abort(): void {
+        if (this.sendCalls === 0) return;
+        this.status = 0;
+        this.responseText = '';
+        this.readyState = 4;
+        this.onreadystatechange?.();
+        this.onabort?.();
+    }
+}
+
+describe.each([
+    ['abort event only', FakeStreamingXhr],
+    ['real XHR event order', RealAbortXhr],
+])('rnStreamAdapter — abort (%s)', (_name, Xhr) => {
+    const start = (signal: AbortSignal) =>
+        rnStreamAdapter({ XHR: ctorReturning(new Xhr()) })(
+            streamReq({ signal }),
+        );
+
+    test('rejects with the reason of a mid-flight abort', async () => {
+        const ac = new AbortController();
+        const reason = new Error('user navigated away');
+        const p = start(ac.signal);
+        ac.abort(reason);
+        await expect(p).rejects.toBe(reason);
+    });
+
+    test('errors the body stream with the reason after the headers', async () => {
+        const xhr = new Xhr();
+        const ac = new AbortController();
+        const reason = new Error('user navigated away');
+        const resP = rnStreamAdapter({ XHR: ctorReturning(xhr) })(
+            streamReq({ signal: ac.signal }),
+        );
+        xhr.emitHeaders();
+        const res = await resP;
+        ac.abort(reason);
+        await expect(
+            drain(res.body as ReadableStream<Uint8Array>),
+        ).rejects.toBe(reason);
+    });
+
+    test('rejects with an AbortError when no reason was given', async () => {
+        const ac = new AbortController();
+        const p = start(ac.signal);
+        ac.abort();
+        await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+        await expect(start(AbortSignal.abort())).rejects.toMatchObject({
+            name: 'AbortError',
+        });
+    });
+});
+
+test('rnStreamAdapter never sends an already aborted request', async () => {
+    const xhr = new RealAbortXhr();
+    const reason = new Error('user navigated away');
+    const p = rnStreamAdapter({ XHR: ctorReturning(xhr) })(
+        streamReq({ signal: AbortSignal.abort(reason) }),
+    );
+    expect(xhr.sendCalls).toBe(0);
+    await expect(p).rejects.toBe(reason);
+});
+
 describe('rnStreamAdapter — unary branch', () => {
     test('delegates non-streaming requests to the unary adapter', async () => {
         const seen: AdapterRequest[] = [];

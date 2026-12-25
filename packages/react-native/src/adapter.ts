@@ -172,7 +172,21 @@ function streamViaXhr(
             else pendingError = err;
         };
 
+        // The signal's own reason when it caused the abort, as `fetchAdapter` surfaces it. The
+        // same check as core's `abortReason`, which the `stitchapi` peer does not export.
+        const abortError = (): Error => {
+            if (!req.signal?.aborted)
+                return new Error('rnStreamAdapter: request aborted');
+            const reason: unknown = req.signal.reason;
+            return reason instanceof Error
+                ? reason
+                : new Error('the operation was aborted');
+        };
+
         xhr.onreadystatechange = (): void => {
+            // A real `abort()` moves to DONE and fires this BEFORE `onabort`; settling or
+            // closing here would pass the cancelled request off as an empty response.
+            if (req.signal?.aborted) return;
             if (xhr.readyState >= XHR_HEADERS_RECEIVED) settle();
             pump();
             if (xhr.readyState >= XHR_DONE) closeStream();
@@ -191,7 +205,7 @@ function streamViaXhr(
             else errorStream(err);
         };
         xhr.onabort = (): void => {
-            const err = new Error('rnStreamAdapter: request aborted');
+            const err = abortError();
             if (!settled) reject(err);
             else errorStream(err);
         };
@@ -201,15 +215,18 @@ function streamViaXhr(
         }
 
         if (req.signal) {
-            if (req.signal.aborted) xhr.abort();
-            else
-                req.signal.addEventListener('abort', () => {
-                    try {
-                        xhr.abort();
-                    } catch {
-                        /* request already finished */
-                    }
-                });
+            // Before send(), abort() fires no event and the request would still go out.
+            if (req.signal.aborted) {
+                reject(abortError());
+                return;
+            }
+            req.signal.addEventListener('abort', () => {
+                try {
+                    xhr.abort();
+                } catch {
+                    /* request already finished */
+                }
+            });
         }
 
         xhr.send(body ?? null);

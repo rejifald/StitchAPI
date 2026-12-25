@@ -14,6 +14,7 @@
 // strip.) Same protection fetchAdapter reconstructs by hand on Node, where the platform doesn't.
 import { decodeResponseBody, encodeRequestBody } from './http-adapter';
 import type { Adapter, AdapterRequest, AdapterResult } from './types';
+import { abortReason } from './util';
 
 /** The byte-progress shape XHR emits (a structural subset of the DOM `ProgressEvent`). */
 export interface XhrProgress {
@@ -125,7 +126,11 @@ export function xhrAdapter(XHR?: XhrLikeCtor): Adapter {
                 reject(new Error('xhrAdapter: network error'));
             };
             xhr.onabort = () => {
-                reject(new Error('xhrAdapter: aborted'));
+                reject(
+                    req.signal?.aborted
+                        ? abortReason(req.signal)
+                        : new Error('xhrAdapter: aborted'),
+                );
             };
 
             if (req.signal) {
@@ -134,7 +139,7 @@ export function xhrAdapter(XHR?: XhrLikeCtor): Adapter {
                 // is set), so `onabort` would never run and the cancelled request would be sent
                 // anyway. Reject and return so `send()` below never fires.
                 if (req.signal.aborted) {
-                    reject(new Error('xhrAdapter: aborted'));
+                    reject(abortReason(req.signal));
                     return;
                 }
                 req.signal.addEventListener(

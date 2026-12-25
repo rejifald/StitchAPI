@@ -6,7 +6,8 @@
 //   const getUser = stitch({ url: '…/users/{id}', adapter: axiosAdapter(axios) });
 //
 // Body encoding (json/form/multipart) and response parsing reuse the same helpers as
-// fetchAdapter, so behavior is identical across transports. The client is asked for raw
+// fetchAdapter. The transport's behaviour is axios's own, though: redirects, the reported
+// `url` and the default content type of a POST without a body can differ. The client is asked for raw
 // bytes (responseType 'arraybuffer') and told never to throw on non-2xx — the engine
 // decides what a given status means.
 import { compact } from './compact';
@@ -21,6 +22,7 @@ import type {
     AdapterRequest,
     AdapterResult,
 } from './types';
+import { abortReason } from './util';
 
 /** The byte-progress event axios passes to `onUploadProgress`/`onDownloadProgress` — the subset the
  *  adapter reads (axios's `AxiosProgressEvent` carries more, e.g. `rate`/`estimated`). */
@@ -65,6 +67,7 @@ export interface AxiosLike {
  * Wrap an axios-compatible `client` (typically the default `axios` export or an
  * `axios.create()` instance) as a stitch {@link Adapter}. `defaults` are merged under every
  * request — e.g. `{ proxy, httpsAgent, timeout }` — and are overridden by per-call values.
+ * Options pass through to the client unchecked, so a misspelled one is silently ignored.
  */
 export function axiosAdapter(
     client: AxiosLike,
@@ -106,7 +109,7 @@ export function axiosAdapter(
             };
         };
 
-        const res = await client.request(
+        const sent = client.request(
             compact({
                 ...defaults,
                 url: req.url,
@@ -127,6 +130,10 @@ export function axiosAdapter(
                 beforeRedirect: makeBeforeRedirect(req.url, headers),
             }),
         );
+        // axios rejects a cancelled request with its own `CanceledError`; surface the reason.
+        const res = await sent.catch((error: unknown) => {
+            throw req.signal?.aborted ? abortReason(req.signal) : error;
+        });
 
         const resHeaders = normalizeHeaders(res.headers);
         const contentTypeResp = resHeaders['content-type'] ?? '';
