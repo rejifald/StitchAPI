@@ -10,9 +10,9 @@
 // validation/shape semantics it fully captures, and ABSTAINS (`token: null`) on
 // anything else — opaque `check`/`custom`/`transform`/`brand` pipe actions, any
 // action whose `requirement` is a function (hidden, unserialisable logic), an
-// injected `default`, or any unknown node. Abstain is sound: the response is
-// then not cached by default (or is re-validated on hit, when the caller opts
-// in), rather than trusted to a token that might collide across
+// injected `default` or `fallback`, or any unknown node. Abstain is sound: the
+// response is then not cached by default (or is re-validated on hit, when the
+// caller opts in), rather than trusted to a token that might collide across
 // semantically-different schemas.
 //
 // `valibot` is a PEER dependency and is never imported here — the strategy reads
@@ -90,11 +90,14 @@ function action(a: unknown): string {
     return `${type}${req}`;
 }
 
-// Describe a sorted list of pipe actions (order-independent for stability).
-function actions(pipe: readonly unknown[]): string {
-    // pipe[0] is the base schema (already described by the caller); the rest are
-    // validation/transformation actions.
-    return pipe.slice(1).map(action).sort().join(',');
+// Describe every ACTION of a pipe. `pipe[0]` is the base schema, described by the
+// caller, but it can be piped itself (`v.pipe(v.pipe(a, b), c)`): Valibot keeps
+// those actions on the inner schema's own `.pipe`, and they run too.
+function actions(pipe: readonly unknown[]): string[] {
+    const [base, ...rest] = pipe;
+    const inner = (base as AnyRec | undefined)?.['pipe'];
+    const nested = Array.isArray(inner) ? actions(inner) : [];
+    return [...nested, ...rest.map(action)];
 }
 
 // A wrapper (optional/nullable/nullish/exact_optional) carries a `default`
@@ -217,16 +220,18 @@ function schemaBody(s: AnyRec, type: string): string {
 function describe(schema: unknown): string {
     if (!schema || typeof schema !== 'object') throw ABSTAIN;
     const s = schema as AnyRec;
-    if (s['kind'] !== 'schema') throw ABSTAIN;
+    // `v.fallback` / `v.fallbackAsync` replace a failing value with their own, as
+    // Zod's `.catch` does, and it can be a function. Test for the PROPERTY: a
+    // fallback of `undefined` changes the output too.
+    if (s['kind'] !== 'schema' || 'fallback' in s) throw ABSTAIN;
     const type = s['type'];
     if (typeof type !== 'string') throw ABSTAIN;
     const base = schemaBody(s, type);
     // A piped schema sets `.type` to the BASE type and lists actions in `.pipe`.
     const pipe = s['pipe'];
-    if (Array.isArray(pipe) && pipe.length > 1) {
-        return `${base}|p[${actions(pipe)}]`;
-    }
-    return base;
+    const acts = Array.isArray(pipe) ? actions(pipe) : [];
+    // Sorted, so the order actions were written in does not matter.
+    return acts.length ? `${base}|p[${acts.sort().join(',')}]` : base;
 }
 
 /**
@@ -243,9 +248,9 @@ export const valibotFingerprinter: SchemaFingerprinter = {
     range: '^1.0.0',
     fingerprint(schema) {
         try {
-            // `vfp1` tags the descriptor format: bump it to force a one-time,
+            // `vfp2` tags the descriptor format: bump it to force a one-time,
             // safe re-fingerprint if the descriptor scheme ever changes.
-            const token = hash(`vfp1|${describe(schema)}`);
+            const token = hash(`vfp2|${describe(schema)}`);
             return { token, strength: 'strong' };
         } catch {
             // ABSTAIN sentinel or any unexpected introspection failure → abstain.

@@ -172,6 +172,19 @@ describe('@stitchapi/fingerprint-zod', () => {
         expect(zodFingerprinter.range).toContain('3.24');
     });
 
+    it('separates a coercing date or bigint from a strict one', () => {
+        const token = (schema: unknown): string | null =>
+            zodFingerprinter.fingerprint(schema as never).token;
+        for (const [strict, coercing] of [
+            [z.date(), z.coerce.date()],
+            [z.bigint(), z.coerce.bigint()],
+            [z4.date(), z4.coerce.date()],
+            [z4.bigint(), z4.coerce.bigint()],
+        ]) {
+            expect(token(coercing)).not.toBe(token(strict));
+        }
+    });
+
     it('abstains (null) on an opaque refine but fingerprints its base shape', () => {
         const base = zodFingerprinter.fingerprint(z.string() as never);
         const refined = zodFingerprinter.fingerprint(

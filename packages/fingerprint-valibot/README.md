@@ -11,7 +11,7 @@ opaque, synchronous token. The token changes iff the schema's validation/shape
 semantics change. It is an **allowlist**: it abstains (returns `token: null`) on
 anything it can't soundly capture —
 `transformation` actions, `check`/`custom`/`raw_*` actions, function-valued
-requirements, and injected defaults.
+requirements, injected defaults, and `v.fallback` / `v.fallbackAsync`.
 
 An abstain means **the response is not cached** by default: every call goes to
 the server. To cache it anyway, set `cache.fingerprint` to a version string that

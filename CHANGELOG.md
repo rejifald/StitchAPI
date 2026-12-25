@@ -265,6 +265,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A Valibot fallback, a nested Valibot pipe and a coercing Zod 3 date or bigint no longer share a
+  token with a different schema.** `@stitchapi/fingerprint-valibot` did not read `v.fallback`, so two
+  schemas that differed only in it had one token and stale entries were served after the change. It
+  now abstains, so such a schema is not cached unless `cache.fingerprint` opts in. It also reads the
+  actions of a pipe nested in a pipe. `@stitchapi/fingerprint-zod` now tells `z.coerce.date()` and
+  `z.coerce.bigint()` from their strict forms on Zod 3. Both format tags moved (`vfp2`, `zfp2`), so
+  entries cached under these two packages are fetched again once.
 - **A hard drift finding under an array names the element that failed.**
   ([#703](https://github.com/rejifald/StitchAPI/issues/703)) An `output` rejection collapsed the
   index into `path` (`data[].status`) and kept nothing else. The finding now carries `sample`

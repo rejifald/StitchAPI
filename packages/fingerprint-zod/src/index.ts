@@ -52,6 +52,11 @@ function literal(v: unknown): string {
 
 const key = (k: string): string => JSON.stringify(k);
 
+// Both majors expose coercion as `def.coerce` on the primitive node. It changes
+// what inputs are accepted and what comes out — `z.coerce.number()` parses `"1"`,
+// `z.number()` rejects it — so it MUST fold into the descriptor.
+const coerceTag = (def: any): string => (def.coerce ? ';coerce' : '');
+
 // ---- Zod 3 (`_def` + `typeName`) ------------------------------------------
 
 function v3Checks(checks: unknown): string {
@@ -85,11 +90,11 @@ function v3(def: any): string {
         case 'ZodNumber':
             return `num[${v3Checks(def.checks)}${def.coerce ? ';coerce' : ''}]`;
         case 'ZodBigInt':
-            return `bigint[${v3Checks(def.checks)}]`;
+            return `bigint[${v3Checks(def.checks)}${coerceTag(def)}]`;
         case 'ZodBoolean':
             return `bool${def.coerce ? '[coerce]' : ''}`;
         case 'ZodDate':
-            return `date[${v3Checks(def.checks)}]`;
+            return `date[${v3Checks(def.checks)}${coerceTag(def)}]`;
         case 'ZodOptional':
             return `opt(${describe(def.innerType)})[${v3Checks(def.checks)}]`;
         case 'ZodNullable':
@@ -159,12 +164,6 @@ function v4Checks(checks: unknown): string {
         .join(',');
 }
 
-// Zod 4 exposes coercion as `def.coerce` on the primitive node (v3 does the
-// same). It changes what inputs are accepted — `z.coerce.number()` parses
-// `"1"`, `z.number()` rejects it — so it MUST fold into the descriptor, matching
-// the v3 branches.
-const v4Coerce = (def: any): string => (def.coerce ? ';coerce' : '');
-
 // Zod 4 lifts string formats to their own nodes: `z.email()` is a `string` node
 // with `def.format` set (and often `def.pattern`, a RegExp), NOT a check in
 // `def.checks`. Reading only `def.checks` collapses `z.email()`/`z.uuid()`/…
@@ -215,15 +214,15 @@ function v4(def: any): string {
             return `obj{${fields.join(',')};cat=${catchall}}[${v4Checks(def.checks)}]`;
         }
         case 'string':
-            return `str[${v4Checks(def.checks)}${v4StringFormat(def)}${v4Coerce(def)}]`;
+            return `str[${v4Checks(def.checks)}${v4StringFormat(def)}${coerceTag(def)}]`;
         case 'number':
-            return `num[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `num[${v4Checks(def.checks)}${coerceTag(def)}]`;
         case 'bigint':
-            return `bigint[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `bigint[${v4Checks(def.checks)}${coerceTag(def)}]`;
         case 'boolean':
-            return `bool[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `bool[${v4Checks(def.checks)}${coerceTag(def)}]`;
         case 'date':
-            return `date[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `date[${v4Checks(def.checks)}${coerceTag(def)}]`;
         case 'optional':
             return `opt(${describe(def.innerType)})[${v4Checks(def.checks)}]`;
         case 'nullable':
@@ -296,9 +295,9 @@ export const zodFingerprinter: SchemaFingerprinter = {
     range: '^3.24.0 || ^4.0.0',
     fingerprint(schema) {
         try {
-            // `zfp1` tags the descriptor format: bump it to force a one-time,
+            // `zfp2` tags the descriptor format: bump it to force a one-time,
             // safe re-fingerprint if the descriptor scheme ever changes.
-            const token = hash(`zfp1|${describe(schema)}`);
+            const token = hash(`zfp2|${describe(schema)}`);
             return { token, strength: 'strong' };
         } catch {
             // ABSTAIN sentinel or any unexpected introspection failure → abstain.

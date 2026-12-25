@@ -204,7 +204,8 @@ Two things change what you see once
 - **A schema that its fingerprint strategy abstains on is not cached**, unless
   `cache.fingerprint` opts in, with a version string or with
   `{ fallback: 'revalidate' }`. With Zod this includes `.catch` and `.transform`, the two
-  spellings that tolerate a new enum value.
+  spellings that tolerate a new enum value. With Valibot the same goes for
+  `v.fallback` and `v.transform`.
 
 See [Reference → Config types](/docs/reference/config-types) for the full
 `DriftOptions` and `DriftFinding` tables.

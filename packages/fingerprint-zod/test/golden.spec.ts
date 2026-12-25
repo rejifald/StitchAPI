@@ -2,7 +2,7 @@
 //
 // Tokens are cache keys. This file pins the exact token each representative schema
 // hashes to today, so a walker change that moves ANY token fails here until the
-// `zfp1` tag in `src/index.ts` is bumped AND `golden.json` is regenerated
+// `zfp2` tag in `src/index.ts` is bumped AND `golden.json` is regenerated
 // (`UPDATE_GOLDEN=1 pnpm --filter @stitchapi/fingerprint-zod test`). The tag is
 // hashed into every token, so the pin covers the tag as well as the walker.
 import { zodFingerprinter } from '../src';
@@ -26,6 +26,8 @@ const schemas: Record<string, () => unknown> = {
     tuple: () => z.tuple([z.string(), z.number()]),
     enum: () => z.enum(['a', 'b']),
     array: () => z.array(z.string()),
+    date: () => z.date(),
+    'date-coerce': () => z.coerce.date(),
     'refined-abstains': () => z.object({ a: z.number() }).refine(() => true),
 };
 
@@ -38,6 +40,7 @@ const distinct: [string, string][] = [
     ['string-min2', 'string-min3'],
     ['user', 'user-name-optional'],
     ['string', 'number'],
+    ['date', 'date-coerce'],
 ];
 
 describe('Zod golden tokens', () => {
