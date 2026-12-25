@@ -68,6 +68,15 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): `@stitchapi/shell` takes from a call only the arguments you made room for.** The
+  new `args` option holds the fixed part of the command line. With `args`, a call may add operands, and an
+  element that starts with `-` is refused. With an `input.body` schema, whatever the schema accepts goes
+  through. With neither, a call adds nothing, and a missing `body` means no arguments. Migrate by moving the
+  fixed part: `shell('git', { args: ['status', '--porcelain'], env })`.
+- **`@stitchapi/shell`: cached results are kept apart by `cwd` and `env`,** a failed run's message names the
+  command and its exit only, and the child's stdin is closed at start. `cache.keyOf` beside `cwd` or `env`
+  is a `StitchConfigError`, because such a key cannot tell them apart.
+
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and

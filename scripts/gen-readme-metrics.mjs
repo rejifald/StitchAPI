@@ -337,7 +337,7 @@ const TABLE_DESCRIPTIONS = {
     pino: 'The stitch event stream as structured Pino logs',
     sentry: 'Stitch events as Sentry breadcrumbs, with error capture',
     // Surfaces
-    shell: 'Run a static local command as a stitch (injection-proof)',
+    shell: 'Run a static local command as a stitch',
     download: 'Batch file downloads with FIFO concurrency, cancel, and ETA',
     // Cache fingerprint adapters
     'fingerprint-arktype': 'Cache-fingerprint strategy for ArkType schemas',

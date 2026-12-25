@@ -23,6 +23,7 @@ interface ShellBufferOptions {
 /** @experimental */
 interface ShellOptions extends Partial<Omit<StitchConfig, 'kind' | 'wire' | 'adapter'>> {
     command: string;
+    args?: string[];
     cwd?: string;
     env?: Record<string, string>;
     decode?: 'text' | 'json';

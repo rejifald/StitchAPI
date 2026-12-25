@@ -751,14 +751,17 @@ const { text } = await chat({
 });
 ```
 
-`shell` ships as the separate `@stitchapi/shell` peer package. It runs a _static_ command (bound at construction, never from call input) and resolves to its stdout; the call passes the argument vector as the `body`, and the subprocess env is fail-closed (empty unless you name what's needed):
+`shell` ships as the separate `@stitchapi/shell` peer package. It runs a _static_ command (bound at construction, never from call input) and resolves to its stdout. The fixed arguments go in `args`; a call may add operands as its `body`, or whatever an `input.body` schema accepts, and the subprocess env is fail-closed (empty unless you name what's needed):
 
 ```ts
 import { shell } from '@stitchapi/shell';
 
-const git = shell('git', { env: { PATH: process.env.PATH! } });
+const gitStatus = shell('git', {
+    args: ['status', '--porcelain'],
+    env: { PATH: process.env.PATH! },
+});
 
-const status = await git({ body: ['status', '--porcelain'] }); // stdout string
+const changes = await gitStatus(); // stdout string
 ```
 
 ### postMessage
@@ -973,7 +976,7 @@ StitchAPI ships thin, peer-dependency integration packages — server frameworks
 <tr><td><a href="packages/pino"><code>@stitchapi/pino</code></a></td><td>The stitch event stream as structured Pino logs</td></tr>
 <tr><td><a href="packages/sentry"><code>@stitchapi/sentry</code></a></td><td>Stitch events as Sentry breadcrumbs, with error capture</td></tr>
 <tr><th colspan="2">Surfaces</th></tr>
-<tr><td><a href="packages/shell"><code>@stitchapi/shell</code></a></td><td>Run a static local command as a stitch (injection-proof)</td></tr>
+<tr><td><a href="packages/shell"><code>@stitchapi/shell</code></a></td><td>Run a static local command as a stitch</td></tr>
 <tr><th colspan="2">Cache fingerprint adapters</th></tr>
 <tr><td><a href="packages/fingerprint-arktype"><code>@stitchapi/fingerprint-arktype</code></a></td><td>Cache-fingerprint strategy for ArkType schemas</td></tr>
 <tr><td><a href="packages/fingerprint-effect"><code>@stitchapi/fingerprint-effect</code></a></td><td>Cache-fingerprint strategy for Effect Schema</td></tr>

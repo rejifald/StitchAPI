@@ -4,18 +4,22 @@
 // hook — the command runs INSIDE the resilience chain, so `retry` / `throttle` / `circuit` /
 // `timeout` / `signal` / `trace` all apply to a subprocess exactly as they do to an HTTP call.
 //
-// SECURITY — injection is impossible by CONSTRUCTION, not by escaping (the "structural, not
-// advisory" bar that rejected host-inferred bearer tokens in #6):
+// SECURITY — what the library guarantees, and what stays with the author:
 //   • the executable is STATIC, bound at construction (`shell(command)` / `shell({ command })`),
 //     NEVER taken from call input;
 //   • arguments are an ARRAY of strings passed straight to `execFile` — there is NO shell
-//     (`shell: true` is never set, no `/bin/sh -c`), so `;` `|` `$()` backticks `*` `>` are inert
-//     data, never interpreted;
+//     (`shell: true` is never set, no `/bin/sh -c`), so `;` `|` `$()` backticks `*` `>` reach the
+//     program as plain text;
 //   • nothing is interpolated — each argv element is one process argument, verbatim;
+//   • no shell does not make every argument harmless: a program acts on its own options and
+//     subcommands. So the call may add to the command line only as far as the author bounded it:
+//     through an `input.body` schema, or as operands (no leading `-`) after the fixed `args`;
 //   • the subprocess env is FAIL-CLOSED (empty by default) so a secret in `process.env` can't leak
 //     into a child — pass exactly what's needed (incl. `PATH` for a bare command name, or use an
 //     absolute command path).
-import { execFile } from 'node:child_process';
+import { type ExecException, execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { resolve as resolvePath } from 'node:path';
 import { compact, size, stitch } from 'stitchapi';
 import type {
     AdapterRequest,
@@ -37,6 +41,7 @@ const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
  *  second public name for the `buffer` envelope. */
 interface ShellDefaults {
     command: string;
+    args: string[];
     cwd?: string;
     env?: Record<string, string>;
     decode: 'text' | 'json';
@@ -52,9 +57,63 @@ function resolveMaxBuffer(buffer: ShellOptions['buffer']): number {
     return size.parse(max) ?? DEFAULT_MAX_BUFFER;
 }
 
-// Run the static command with the call's argv. The ONLY input is the argv array (`req.body`);
-// every element must already be a string (the array boundary + `execFile` make injection
-// structurally impossible). A non-zero exit maps to status 500 with `{ exitCode, stdout, stderr }`
+function configError(message: string): Error {
+    const e = new Error(`shell: ${message}`);
+    e.name = 'StitchConfigError';
+    return e;
+}
+
+const isStringArray = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.every((a) => typeof a === 'string');
+
+const NOT_STRINGS =
+    'arguments must be a string[] passed as the call `body` (e.g. `run({ body: ["main"] })`).';
+
+// The full command line for one call: the fixed `args`, then what the call adds. Read from the
+// COMPOSED config, so an `input.body` schema counts wherever it was declared (a fragment as much
+// as the literal options), and `body` is already that schema's parsed value. It runs while the
+// request is built — before the resilience chain — so a refusal starts no process and is never
+// retried.
+function commandLine(
+    d: ShellDefaults,
+    cfg: Parameters<NonNullable<Surface['buildRequest']>>[0],
+    body: unknown,
+): string[] {
+    const argv = body === undefined ? [] : body;
+    if (!isStringArray(argv)) throw configError(NOT_STRINGS);
+    if (cfg.input?.body === undefined) {
+        if (argv.length > 0 && d.args.length === 0) {
+            throw configError(
+                'this stitch takes no call arguments. Declare `args` (the fixed part; the call then adds operands) or an `input: { body: schema }`.',
+            );
+        }
+        if (argv.some((a) => a.startsWith('-'))) {
+            throw configError(
+                'a call argument may not start with "-". Put a fixed option in `args`, or declare an `input: { body: schema }` for what the call may pass.',
+            );
+        }
+    }
+    return [...d.args, ...argv];
+}
+
+// What a failed run tells the caller and the trace sinks: the command and how it ended. Node's own
+// error carries the whole command line — in its message ("Command failed: … <args>\n<stderr>", or
+// the offending value for an argument it rejects) and as `cmd` / `spawnargs` properties — so none
+// of that object travels on. `name` and `code` do: retry and abort handling read them.
+function runError(command: string, error: unknown): Error {
+    const { name, code, signal, syscall } = error as ExecException;
+    let how = `failed (${String(code)})`;
+    if (signal) how = `was terminated by signal ${signal}`;
+    else if (name === 'AbortError') how = 'was aborted';
+    else if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
+        how = 'exceeded maxBuffer';
+    else if (syscall) how = `could not be spawned (${String(code)})`;
+    const safe = new Error(`shell: ${command} ${how}`);
+    safe.name = name;
+    return Object.assign(safe, compact({ code, signal }));
+}
+
+// Run the static command with the argv `commandLine` built (`req.body`). A non-zero exit maps to status 500 with `{ exitCode, stdout, stderr }`
 // so it surfaces as a StitchError (or an accepted result via `verdict.accept`); a spawn failure
 // (ENOENT) or an abort rejects, so the resilience chain sees a transport error.
 function runCommand(
@@ -62,16 +121,11 @@ function runCommand(
     req: AdapterRequest,
 ): Promise<AdapterResult> {
     const argv = req.body;
-    if (!Array.isArray(argv) || !argv.every((a) => typeof a === 'string')) {
-        const e = new Error(
-            'shell: arguments must be a string[] passed as the call `body` (e.g. `run({ body: ["status", "--porcelain"] })`).',
-        );
-        e.name = 'StitchConfigError';
-        return Promise.reject(e);
-    }
+    // Checked again here: a request hook can replace the body after it was built.
+    if (!isStringArray(argv)) return Promise.reject(configError(NOT_STRINGS));
     const url = `shell:${d.command}`;
     return new Promise<AdapterResult>((resolve, reject) => {
-        execFile(
+        const child = execFile(
             d.command,
             argv,
             compact({
@@ -110,7 +164,40 @@ function runCommand(
                 resolve({ status: 200, headers: {}, body, url });
             },
         );
+        // No input is ever written, so end it: a program that reads stdin sees EOF, not a wait.
+        child.stdin?.end();
+    }).catch((e: unknown) => {
+        // One exit for both failure paths: the callback's, and what `execFile` throws at once (an
+        // argument with a null byte, quoted in the message).
+        throw runError(d.command, e);
     });
+}
+
+// `cwd` and `env` decide what a command reads but are no part of the call, so a cached stitch puts
+// a digest of them on its pseudo-endpoint, which the key is derived from: one shared store then
+// keeps two directories or environments apart. A digest, so no value is written into a key or a
+// trace. A `cache.keyOf` replaces the request in the key, digest included, so it is refused beside
+// a `cwd` or `env`.
+function cacheUrl(
+    d: ShellDefaults,
+    cfg: Parameters<NonNullable<Surface['buildRequest']>>[0],
+    url: string,
+): string {
+    if (!cfg.cache) return url;
+    if (cfg.cache.keyOf && (d.cwd !== undefined || d.env !== undefined)) {
+        throw configError(
+            '`cache.keyOf` cannot be combined with `cwd` or `env`: its key would not tell them apart. Remove `keyOf`.',
+        );
+    }
+    const context = JSON.stringify([
+        resolvePath(d.cwd ?? '.'),
+        Object.entries(d.env ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)),
+    ]);
+    const digest = createHash('sha256').update(context).digest('hex');
+    // Ahead of any `#`: the key drops a fragment.
+    const [head = '', ...fragment] = url.split('#');
+    const joint = head.includes('?') ? '&' : '?';
+    return [`${head}${joint}context=${digest}`, ...fragment].join('#');
 }
 
 // The shell surface for one static command. `execute` replaces the transport (ADR 0008); the
@@ -120,7 +207,11 @@ function runCommand(
 function shellSurface(d: ShellDefaults): Surface {
     return {
         id: 'shell',
-        buildRequest: (_cfg, input, base) => ({ ...base, body: input.body }),
+        buildRequest: (cfg, input, base) => ({
+            ...base,
+            url: cacheUrl(d, cfg, base.url),
+            body: commandLine(d, cfg, input.body),
+        }),
         execute: (req) => runCommand(d, req),
     };
 }
@@ -180,6 +271,12 @@ export interface ShellOptions extends Partial<
     /** The executable — STATIC, bound at construction, NEVER from call input. An absolute path
      *  needs no `PATH`; a bare name (`'git'`) needs `env: { PATH: process.env.PATH }`. */
     command: string;
+    /** Fixed arguments, bound at construction and placed before the call's. With `args` set, a
+     *  call may add operands: an element that starts with `-` is refused. Declare an `input.body`
+     *  schema to decide yourself what a call may add, options included. With neither, a call may
+     *  add nothing. A program with a subcommand that runs other programs needs the subcommand
+     *  fixed here. */
+    args?: string[];
     /** Working directory for the subprocess (default: the process cwd). */
     cwd?: string;
     /** Subprocess environment. FAIL-CLOSED: empty by default — pass exactly what's needed; nothing
@@ -196,8 +293,9 @@ export interface ShellOptions extends Partial<
 
 /**
  * `shell(command, options?)` — a stitch that runs a static local command, its `stdout` the result.
- * The call supplies the argument vector as a `string[]` `body`; everything else (retry/throttle/
- * timeout/trace) is the usual StitchConfig. `T` is the result type (`string` for the default
+ * The command line is the fixed `args`, then the call's `string[]` `body`, which is accepted only as
+ * far as `args` or an `input.body` schema bounds it (see {@link ShellOptions.args}); everything
+ * else (retry/throttle/timeout/trace) is the usual StitchConfig. `T` is the result type (`string` for the default
  * `decode: 'text'`, your shape for `'json'`).
  *
  * Two spellings (CONTRACT.md P15): the positional shorthand names the required `command`, or pass
@@ -208,8 +306,11 @@ export interface ShellOptions extends Partial<
  * ```ts
  * import { shell } from '@stitchapi/shell';
  *
- * const git = shell('git', { env: { PATH: process.env.PATH! } });
- * const status = await git({ body: ['status', '--porcelain'] }); // stdout string
+ * const gitStatus = shell('git', {
+ *     args: ['status', '--porcelain'],
+ *     env: { PATH: process.env.PATH! },
+ * });
+ * const changes = await gitStatus(); // stdout string
  * ```
  *
  * @experimental
@@ -219,7 +320,7 @@ export function shell<T = string>(
     options?: AtLeastOne<Omit<ShellOptions, 'command'>>,
 ): Stitch<T>;
 /**
- * {@link shell} with the command inside the options object: `shell({ command: 'git', env })`.
+ * {@link shell} with the command inside the options object: `shell({ command: 'git', args, env })`.
  *
  * @experimental
  */
@@ -232,9 +333,11 @@ export function shell<T = string>(
         typeof commandOrOptions === 'string'
             ? { ...positionalOptions, command: commandOrOptions }
             : commandOrOptions;
-    const { command, cwd, env, decode, buffer, ...rest } = opts;
+    const { command, args, cwd, env, decode, buffer, ...rest } = opts;
     const d: ShellDefaults = {
         command,
+        // Copied: the caller's array stays theirs, and changing it later changes no command line.
+        args: [...(args ?? [])],
         decode: decode ?? 'text',
         maxBuffer: resolveMaxBuffer(buffer),
     };
