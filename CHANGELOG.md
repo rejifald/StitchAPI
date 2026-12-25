@@ -273,6 +273,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   is read, so a call whose `signal` is already aborted no longer gets a cache hit. An abort in the
   instant a `throttle.concurrency` slot was granted also gave that slot back twice, which let one call
   too many through.
+- **A `.stream()` reader that stops at a `throttled` event gives its slot back.** Under
+  `throttle.concurrency` it kept the slot for good, so with `concurrency: 1` every later call waited
+  for ever.
 - **Aborting one of several identical cached calls ends that call and no other.**
   ([#705](https://github.com/rejifald/StitchAPI/issues/705)) Concurrent identical calls on a stitch
   with `cache` share one request. A call that joined one ignored its own `signal` until the response

@@ -862,25 +862,25 @@ async function* attemptLoop(
         run.attempts = attempt;
         // Skip the throttle entirely in delegate mode — the outer gate paces the call, so acquiring
         // here would double-count against it (the bug this mode fixes).
-        if (!delegate)
-            yield* grantEvents(
-                await within(
-                    (gone) =>
-                        rt.throttle.acquire(
-                            key,
-                            compact({ rateOnly: live, signal: gone }),
-                        ),
-                    budget,
-                    baseReq.signal,
-                    // A limiter that ignores its signal still ends in a grant: hand it straight back.
-                    // A live open is rate-only (Decision 12) and holds no slot.
-                    () => {
-                        if (!live) rt.throttle.release(key);
-                    },
-                ),
-                attempt,
-            );
+        const grant = delegate
+            ? undefined
+            : await within(
+                  (gone) =>
+                      rt.throttle.acquire(
+                          key,
+                          compact({ rateOnly: live, signal: gone }),
+                      ),
+                  budget,
+                  baseReq.signal,
+                  // A limiter that ignores its signal still ends in a grant: hand it straight back.
+                  // A live open is rate-only (Decision 12) and holds no slot.
+                  () => {
+                      if (!live) rt.throttle.release(key);
+                  },
+              );
         try {
+            // Inside the `try`: a reader may stop at one of these, and the slot has to go back.
+            if (grant) yield* grantEvents(grant, attempt);
             const req = cloneReq(baseReq);
             if (auth) yield* await authStep((ctx) => auth.apply(req, ctx));
             await cfg.hooks?.onRequest?.({ name: nameOf(cfg), attempt, req });

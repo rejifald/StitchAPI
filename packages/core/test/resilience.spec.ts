@@ -180,6 +180,41 @@ test.each(['0', 'Tue, 14 Nov 2023 22:00:00 GMT'])(
     },
 );
 
+// ── 3e. A reader that stops at `throttled` gives its slot back ──────────────
+test('a stream reader that stops at the `throttled` event holds no slot', async () => {
+    const answers: (() => void)[] = [];
+    const call = stitch({
+        url: 'https://api.test/slots',
+        adapter: () =>
+            new Promise((resolve) =>
+                answers.push(() => {
+                    resolve({ status: 200, headers: {}, body: 'ok' });
+                }),
+            ),
+        throttle: { concurrency: 1 },
+    });
+    const first = Promise.resolve(call());
+    await vi.waitFor(() => {
+        expect(answers).toHaveLength(1);
+    });
+    const reading = (async () => {
+        for await (const ev of call.stream())
+            if (ev.type === 'progress' && ev.phase === 'throttled') return true;
+        return false;
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 20)); // a wait long enough to report
+    answers[0]?.();
+    await first;
+    expect(await reading).toBe(true);
+
+    const next = Promise.resolve(call());
+    await vi.waitFor(() => {
+        expect(answers).toHaveLength(2);
+    });
+    answers[1]?.();
+    await expect(next).resolves.toBe('ok');
+});
+
 // ── 4. Throttle rate spacing ───────────────────────────────────────────────
 test('throttle rate spaces sequential calls and emits throttled progress', async () => {
     server.route('GET', '/rate', { body: { ok: true } });
