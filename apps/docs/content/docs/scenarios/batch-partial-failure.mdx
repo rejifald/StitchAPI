@@ -34,13 +34,13 @@ hand back **the residue** — the caller needs the items, not just an error.
 
 ## The common solutions
 
-| Approach                    | Where it breaks                                                                                                                   |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| The client's built-in retry | Replays **all** items. Fixes 7 by re-writing 93 — duplicate side effects on a non-idempotent endpoint.                            |
-| Hand-rolled `while` loop    | Correct, and what most teams write. Lives outside the client, so timeout, circuit breaking and tracing stop seeing the real call. |
-| Vendor SDK helper           | Only where an SDK exists, and the policy is theirs — `streaming_bulk` retries `429` unless you set `retry_on_status`.             |
-| Check the status, move on   | The Logstash bug. Silent data loss, found later by absence.                                                                       |
-| One request per item        | Trivially retryable, at 100× the requests the batch endpoint existed to avoid.                                                    |
+| Approach                    | Where it breaks                                                                                                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The client's built-in retry | Replays **all** items. Fixes 7 by re-writing 93 — duplicate side effects on a non-idempotent endpoint.                                                               |
+| Hand-rolled `while` loop    | Correct, and what most teams write. Lives outside the client, so timeout, circuit breaking and tracing stop seeing the real call.                                    |
+| Vendor SDK helper           | Only where an SDK exists, and the policy is theirs — `streaming_bulk` retries nothing until you set `max_retries`, then only `429` unless you set `retry_on_status`. |
+| Check the status, move on   | The Logstash bug. Silent data loss, found later by absence.                                                                                                          |
+| One request per item        | Trivially retryable, at 100× the requests the batch endpoint existed to avoid.                                                                                       |
 
 ## What StitchAPI does
 

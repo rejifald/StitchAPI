@@ -72,8 +72,7 @@ bucket is nearly full and under-waits when it is empty.
 
 **4. The bucket is the _store's_, not yours.** `currentlyAvailable` reflects every app
 touching that shop. A third-party inventory app draining points makes your headroom drop
-between two of your own requests
-([Shopify/shopify-api-js#602](https://github.com/Shopify/shopify-api-js/issues/602)). No
+between two of your own requests. No
 amount of client-side bookkeeping can predict it — the budget must be re-read from every
 response, which makes purely _proactive_ pacing insufficient on its own.
 
@@ -84,7 +83,7 @@ on all four axes.
 ## Evidence this bites real projects
 
 - **Shopify SDK** — [`Shopify/shopify-api-js#602`](https://github.com/Shopify/shopify-api-js/issues/602):
-  `currentlyAvailable` drops unexpectedly, because it is the shop's global bucket.
+  three concurrent queries from one script lowered `currentlyAvailable` by more than their actual cost; closed as stale, with no cause given.
 - **Shopify community** — ["limits per query is 1000 but I have 10000 cost available"](https://community.shopify.com/t/graphql-admin-api-rate-limits-limits-per-query-is-1000-but-i-have-10000-cost-available/192109):
   the per-query ceiling and the bucket size are different limits, routinely conflated.
 - **Practitioner writeups** — [How Shopify's GraphQL rate limits actually work](https://dev.to/masadashraf/how-shopifys-graphql-rate-limits-actually-work-and-how-to-stop-getting-429d-3bnb)

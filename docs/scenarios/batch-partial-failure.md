@@ -73,7 +73,7 @@ Four supporting difficulties:
   statement of the failure mode: a 200 with per-item rejections, and the data is simply gone.
   Reported in 2014; the output plugin [now handles each rejected item](https://github.com/logstash-plugins/logstash-output-elasticsearch/blob/ab5b7cf10aeb/lib/logstash/plugin_mixins/elasticsearch/common.rb#L250-L312).
 - **elasticsearch-py** — [`#1004`](https://github.com/elastic/elasticsearch-py/issues/1004):
-  `streaming_bulk` retries `429` by default (`retry_on_status` changes that). A rejected item
+  `streaming_bulk` retries nothing until you set `max_retries` (default 0), then only `429` unless you set `retry_on_status`. A rejected item
   [carries its data only with `raise_on_error=True`](https://github.com/elastic/elasticsearch-py/blob/731e43f9a2e4/elasticsearch/helpers/actions.py#L321-L333), the default; with `False`, match
   results to your input yourself.
 - **GitLab** — [`gitlab#12372`](https://gitlab.com/gitlab-org/gitlab/-/issues/12372),
@@ -87,13 +87,13 @@ Four supporting difficulties:
 
 ## The common solutions, and what each costs
 
-| Approach                                                 | What it is                                            | Where it breaks                                                                                                                                 |
-| -------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Client's built-in retry**                              | `retry: { attempts: 3 }` on the batch call.           | Replays **all** items. Fixes the 7 by re-writing the 93. Wrong unit, and duplicate side effects.                                                |
-| **Hand-rolled `while` loop**                             | Read the residue, rebuild the request, sleep, repeat. | Correct, and what most teams end up with. Lives outside the HTTP client, so timeout, circuit breaking, and tracing no longer see the real call. |
-| **SDK helper** (`streaming_bulk`, AWS SDK batch writers) | The vendor does it for you.                           | Only where a vendor SDK exists, and the policy is theirs: elasticsearch-py retries `429` unless you set `retry_on_status`.                      |
-| **Ignore partial failure**                               | Check the HTTP status, move on.                       | The Logstash bug. Silent data loss, discovered later by absence.                                                                                |
-| **Split into single-item calls**                         | One request per record.                               | Correct and trivially retryable — at 100× the requests, which is what the batch endpoint existed to avoid.                                      |
+| Approach                                                 | What it is                                            | Where it breaks                                                                                                                                                           |
+| -------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Client's built-in retry**                              | `retry: { attempts: 3 }` on the batch call.           | Replays **all** items. Fixes the 7 by re-writing the 93. Wrong unit, and duplicate side effects.                                                                          |
+| **Hand-rolled `while` loop**                             | Read the residue, rebuild the request, sleep, repeat. | Correct, and what most teams end up with. Lives outside the HTTP client, so timeout, circuit breaking, and tracing no longer see the real call.                           |
+| **SDK helper** (`streaming_bulk`, AWS SDK batch writers) | The vendor does it for you.                           | Only where a vendor SDK exists, and the policy is theirs: elasticsearch-py retries nothing until you set `max_retries`, then only `429` unless you set `retry_on_status`. |
+| **Ignore partial failure**                               | Check the HTTP status, move on.                       | The Logstash bug. Silent data loss, discovered later by absence.                                                                                                          |
+| **Split into single-item calls**                         | One request per record.                               | Correct and trivially retryable — at 100× the requests, which is what the batch endpoint existed to avoid.                                                                |
 
 **Summary of the state of the art:** a loop that (1) reads the failed subset from a 200 body,
 (2) rebuilds the request from it, (3) waits with growing backoff, (4) separates retryable from
