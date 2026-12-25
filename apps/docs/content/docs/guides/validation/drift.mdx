@@ -55,6 +55,10 @@ The delta is the drift:
 | `change` | a value the schema coerced (`"42"` → `42`)    | `coerced`    | `warn`        |
 | `create` | a `.default()` fired because the field absent | `defaulted`  | `verbose`     |
 
+One response reports at most 100 findings. Past that, one more finding with an empty
+`path` counts the rest (`"4900 more findings"`) at the most serious level among
+them.
+
 Soft drift findings are **always non-fatal**. To make a change fatal, declare
 the field required in the schema — it will surface as `invalid` / `error` from
 validation, not drift.

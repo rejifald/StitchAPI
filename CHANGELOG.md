@@ -66,6 +66,14 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   stream fails; an `error` event used to be dropped in silence. The chunks that arrived stay
   cached. Without it, nothing changes.
 
+- **`stream.retain: false` reads a feed without keeping it.** On `stream`, `sse` and a postMessage
+  `events` subscription, each chunk is delivered as a `delta` and let go, and the final result is
+  `[]`. The default stays `true`: the result is the array of every chunk, for `await` and `.stream()`
+  alike. Set `false` on a feed with no end, or one too large to hold.
+- **`stitchapi/postmessage`: `events` takes `buffer`.** `buffer: 500` (or `{ messages: 500 }`) sets
+  how many messages may wait for a slow consumer. The default is 10,000. One more ends the
+  subscription with an error that names `buffer.messages`.
+
 ### Changed
 
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
@@ -286,6 +294,22 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `download()` or a seam's `.stitch()` / `.graphql()` now fails to type-check: drop one of the two. A
   `cache` inherited from a `seam()` or an `extends` fragment stays legal and still has no effect on a
   paginated stitch. Runtime behaviour is unchanged.
+- **BREAKING CHANGE (pre-GA): `output` and each `input` slot are taken whole from the last layer that
+  sets them.** `extends` and `seam()` share no part of an inherited schema with the one that replaces
+  it, the options of a `drift()` included. If a child's `output: drift(schema)` relied on an
+  inherited `ignore` or `level`, repeat those options in the child. The same now holds for `clock`
+  and a custom `trace` sink.
+- **BREAKING CHANGE (pre-GA, experimental `stitchapi/postmessage`): `respond` passes on what its
+  schemas return.** The handler gets the parsed `input` and the peer gets the parsed `output`:
+  coerced, defaulted, and without the keys the schema strips. Declare every key the other side reads,
+  or use a schema that passes unknown keys through.
+- **One response reports at most 100 drift or validation findings.** One more, with an empty `path`,
+  counts the rest at the most serious level among them. A violation of any size still fails the call.
+- **A stream ends when its `output` schema throws on a value**, as it does when the schema rejects one.
+  `sse.reconnect` does not reopen it. To skip a value instead, handle it in the schema.
+- **A trace sink gets a `done` event when a consumer stops reading a stream**, with `ok: false` unless
+  the result had arrived. The OTLP sink exports that run's spans at that moment, and holds at most
+  10,000 unfinished runs: one more exports the oldest with an error status.
 
 ### Fixed
 
@@ -476,6 +500,19 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **`stitchQueryFn` passes RTK Query's `signal` to the stitch.** (`@stitchapi/rtk-query`,
   [#879](https://github.com/rejifald/StitchAPI/issues/879)) Aborting a query used to leave its
   request running. Your own `input.signal` still works; either one aborts.
+
+- **The streaming decoders cost the same per byte however the body is cut.** `lines`, `ndjson`, `json`
+  and `sse` read each received character once, so a long line or value in many small chunks takes
+  time in proportion to its length.
+- **Comparing a body with its validated value skips the parts they share**, so `drift()` over a deep
+  body costs one visit per node.
+- **A validator that answers `ok: false` with no issues fails the call**, with one finding that reads
+  `validation failed`.
+- **`stitchapi/pipe`: `all`, `any` and `race` leave no listener on the caller's `signal`** once they
+  settle, whichever way they settle.
+- **`stitchapi/postmessage`: a withdrawn responder and an ended subscription are silent.** After
+  `respond`'s unsubscribe, a replacement or `close()`, a request in progress is not answered. An
+  `events` subscription stops receiving as soon as its consumer stops reading.
 
 ### Security
 

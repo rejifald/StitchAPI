@@ -1,9 +1,8 @@
 // Three behaviours of the `'json'` streaming tokenizer (src/json-stream.ts) that json-stream.spec.ts
 // leaves open. That suite proves chunk-split correctness exhaustively and that a *single*
 // never-closing value trips the buffer.chars guard — but not:
-//   1. that the cap is PER-VALUE, not cumulative: the sliding-window compaction drops each emitted
-//      value, so a long run of small complete values whose TOTAL dwarfs the cap streams fine. This
-//      is the whole reason compact()/base exist; without them this stream would false-trip the guard.
+//   1. that the cap is PER-VALUE, not cumulative: each value is released as it is
+//      emitted, so a long run of small complete values whose TOTAL dwarfs the cap streams fine.
 //   2. that this holds for a top-level ARRAY's elements too, not only for concatenated top-level
 //      values — the two shapes this decoder accepts must release memory alike (issue #659 §2).
 //   3. that a structurally-complete-but-INVALID slice surfaces its JSON.parse error (the documented
@@ -158,5 +157,42 @@ describe('json-stream: invalid-but-closed slices surface their parse error', () 
     test('a malformed scalar before a valid value still throws', async () => {
         // `01` (leading zero) closes when the following `{` begins, then JSON.parse('01') rejects.
         await expect(decode([enc.encode('01 {"ok":1}')])).rejects.toThrow();
+    });
+});
+
+// The cost of a value is its length, not its length times the number of chunks it came in. Counted in
+// the size of the strings the scanner reads, so the machine's speed does not matter.
+describe('json decoder — cost per byte', () => {
+    test('a value in many chunks: each character is read from its own chunk', async () => {
+        const text = JSON.stringify({ s: 'x'.repeat(5000), n: [1, 2, 3] });
+        const chunks = Array.from(text, (c) => enc.encode(c));
+        let longest = 0;
+        // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its receiver below
+        const { charCodeAt } = String.prototype;
+        const spy = vi
+            .spyOn(String.prototype, 'charCodeAt')
+            .mockImplementation(function (this: string, i) {
+                longest = Math.max(longest, this.length);
+                return charCodeAt.call(this, i);
+            });
+        let out: unknown[];
+        try {
+            out = await decode(chunks);
+        } finally {
+            spy.mockRestore();
+        }
+        expect(out).toEqual([JSON.parse(text)]);
+        expect(longest).toBe(1);
+    });
+
+    test('the cap counts the whole value in progress, however it is cut', async () => {
+        const chars = (s: string): Uint8Array[] =>
+            Array.from(s, (c) => enc.encode(c));
+        await expect(decode(chars('"' + 'x'.repeat(20)), 10)).rejects.toThrow(
+            /stream\.buffer\.chars cap \(10\)/,
+        );
+        await expect(
+            decode(chars('["abcd","efgh", 12345]'), 10),
+        ).resolves.toEqual(['abcd', 'efgh', 12345]);
     });
 });

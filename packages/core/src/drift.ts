@@ -17,7 +17,7 @@
 // One word for the concept, everywhere (CONTRACT.md P1): it is `level` on the option, on the
 // finding, and in every helper below. `severity` used to name the authoring half and `level` the
 // read-back half, which made one knob read as two.
-import { type Diff, diff } from './diff';
+import { type Diff, diff, kindOf } from './diff';
 import type {
     DriftFinding,
     DriftLevel,
@@ -80,12 +80,6 @@ const DEFAULT_LEVEL: Record<SoftDriftChange, SoftDriftLevel> = {
     coerced: 'warn',
     defaulted: 'verbose',
 };
-
-function kindOf(v: unknown): string {
-    if (v === null) return 'null';
-    if (Array.isArray(v)) return 'array';
-    return typeof v;
-}
 
 function detailFor(change: SoftDriftChange, d: Diff): string {
     if (change === 'coerced')

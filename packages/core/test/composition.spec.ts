@@ -1,4 +1,4 @@
-import { seam, stitch } from '../src';
+import { drift, seam, stitch } from '../src';
 import type { StitchEvent } from '../src';
 import { bearer, env, oauth2 } from '../src/auth';
 import { compose } from '../src/stitch';
@@ -429,4 +429,86 @@ test('an inherited auth still flows through when the child declares none', () =>
     });
     expect(resolved.auth?.name).toBe('oauth2');
     expect(typeof resolved.auth?.refresh).toBe('function');
+});
+
+// `output` and each `input` slot hold a schema, which is one object: the last layer that declares one
+// wins whole.
+describe('schemas are atomic slots', () => {
+    // A resolved validator names the schema it was made from.
+    const schemaOf = (slot: unknown) => (slot as { schema?: unknown }).schema;
+    const asked = z.object({ id: z.number() });
+    const narrowed = z.object({ id: z.number(), role: z.string() });
+
+    test('a child `output` validates alone, whatever kind of validator each layer has', () => {
+        const parent = asValidator(asked);
+        const child = asValidator(narrowed);
+        const resolved = compose({
+            extends: [{ output: parent }],
+            path: 'https://api.example.com/x',
+            output: child,
+        });
+        expect(schemaOf(resolved.output)).toBe(child);
+    });
+
+    test('a child `drift()` replaces an inherited one, options included', () => {
+        const child = drift(narrowed);
+        const resolved = compose({
+            extends: [{ output: drift(asked, { ignore: 'meta' }) }],
+            path: 'https://api.example.com/x',
+            output: child,
+        });
+        expect(resolved.output).toBe(child);
+    });
+
+    test('a child schema over an inherited `drift()` is the plain schema', async () => {
+        const s = stitch({
+            extends: [{ output: drift(asked) }],
+            path: 'https://api.example.com/x',
+            output: narrowed,
+            adapter: () =>
+                Promise.resolve({ status: 200, headers: {}, body: { id: 1 } }),
+        });
+        await expect(s()).rejects.toThrow(/contract/i);
+    });
+
+    test('a child `input` slot replaces that slot and inherits the others', async () => {
+        const sent: unknown[] = [];
+        const s = stitch({
+            extends: [
+                {
+                    input: {
+                        body: z.object({ a: z.string() }),
+                        query: z.object({ page: z.coerce.number() }),
+                    },
+                },
+            ],
+            path: 'https://api.example.com/x',
+            method: 'POST',
+            input: { body: z.object({ b: z.string() }) },
+            adapter: (req) => {
+                sent.push(req.body);
+                return Promise.resolve({ status: 200, headers: {}, body: 1 });
+            },
+        });
+        await s({ body: { b: 'ok' }, query: { page: 2 } });
+        expect(sent).toEqual([{ b: 'ok' }]);
+        await expect(
+            s({ body: { a: 'no' } as never, query: { page: 2 } }),
+        ).rejects.toThrow(/invalid body/);
+        await expect(
+            s({ body: { b: 'ok' }, query: { page: 'x' } }),
+        ).rejects.toThrow(/invalid query/);
+    });
+
+    test('an explicit `undefined` inherits', () => {
+        const parent = asValidator(asked);
+        const resolved = compose({
+            extends: [{ output: parent, input: { body: parent } }],
+            path: 'https://api.example.com/x',
+            output: undefined,
+            input: { body: undefined },
+        } as never);
+        expect(schemaOf(resolved.output)).toBe(parent);
+        expect(schemaOf(resolved.input?.body)).toBe(parent);
+    });
 });

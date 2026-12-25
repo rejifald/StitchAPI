@@ -1081,6 +1081,7 @@ type StreamDecode = 'bytes' | 'lines' | 'ndjson' | 'json';
 interface StreamOptions {
     decode?: StreamDecode;
     buffer?: number | AtLeastOne<StreamBufferOptions>;
+    retain?: boolean;
 }
 ```
 

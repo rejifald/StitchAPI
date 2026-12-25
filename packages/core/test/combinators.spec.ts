@@ -198,3 +198,48 @@ test('all: members run as sibling child runs of one parent (trace fan)', async (
     expect(a.ctx.parentSpanId).toBe(b.ctx.parentSpanId); // same parent — the group run
     expect(a.ctx.traceId).toBe(b.ctx.traceId); // one trace tree
 });
+
+// A long-lived signal shared by many calls (a page's, a server's shutdown) must not collect a
+// listener per call, however the group ends.
+describe('the caller signal keeps no listener once the group has settled', () => {
+    const counted = () => {
+        const { signal } = new AbortController();
+        const listening = new Set<EventListener>();
+        const add = signal.addEventListener.bind(signal);
+        const remove = signal.removeEventListener.bind(signal);
+        // A listener bound to a `signal` option is dropped when that one aborts.
+        signal.addEventListener = ((
+            type: string,
+            fn: EventListener,
+            opts?: AddEventListenerOptions,
+        ) => {
+            listening.add(fn);
+            opts?.signal?.addEventListener('abort', () => listening.delete(fn));
+            add(type, fn, opts);
+        }) as typeof signal.addEventListener;
+        signal.removeEventListener = ((type: string, fn: EventListener) => {
+            listening.delete(fn);
+            remove(type, fn);
+        }) as typeof signal.removeEventListener;
+        return { signal, listening: () => listening.size };
+    };
+
+    test.each([
+        ['all', () => all({ a: ok(1), b: ok(2) })],
+        ['all (array form)', () => all([ok(1), ok(2)])],
+        ['any', () => any([ok(1), ok(2)])],
+        ['race', () => race([ok(1), ok(2)])],
+    ])('%s: when it succeeds', async (_name, make) => {
+        const c = counted();
+        await make()({ signal: c.signal });
+        expect(c.listening()).toBe(0);
+    });
+
+    test('all: when a member fails', async () => {
+        const c = counted();
+        await expect(
+            all([boom(), ok(1)])({ signal: c.signal }),
+        ).rejects.toThrow();
+        expect(c.listening()).toBe(0);
+    });
+});

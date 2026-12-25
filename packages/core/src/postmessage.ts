@@ -72,11 +72,13 @@ import type { Surface } from './surface';
 import type {
     AdapterRequest,
     AdapterResult,
+    AtLeastOne,
     NoUnknownKeys,
     NoUnknownNestedKeys,
     Stitch,
     StitchConfig,
 } from './types';
+import { envelope } from './util';
 import { type Validator, toValidator } from './validator';
 
 // ---------------------------------------------------------------------------
@@ -177,17 +179,20 @@ interface Responder {
     reply: string;
 }
 
-// Run a validator against a value: `true` ⇒ it validates (drop on `false`). Async validators are
-// awaited. Anything that throws counts as a failure (fail-closed). No validator ⇒ always passes.
-async function passes(
+// Run a validator against a value and return the PARSED value, boxed (it may be `undefined`) — what
+// the schema coerced, defaulted and stripped, as the engine does for every other `input`/`output`.
+// `undefined` ⇒ it does not validate: drop it. Async validators are awaited. Anything that throws
+// counts as a failure (fail-closed). No validator ⇒ the value passes as it is.
+async function parsed(
     validator: Validator | undefined,
     value: unknown,
-): Promise<boolean> {
-    if (validator === undefined) return true;
+): Promise<{ value: unknown } | undefined> {
+    if (validator === undefined) return { value };
     try {
-        return (await validator.validate(value)).ok;
+        const r = await validator.validate(value);
+        return r.ok ? { value: r.value } : undefined;
     } catch {
-        return false;
+        return undefined;
     }
 }
 
@@ -264,7 +269,38 @@ export type EmitOptions = PostMessageVerbConfig & {
 export type EventsOptions = PostMessageVerbConfig & {
     /** Schema validating each inbound event payload (the collected/streamed value). */
     output?: StitchConfig['output'];
+    /**
+     * How many messages may wait for a consumer that reads slower than the peer posts —
+     * {@link EventsBufferOptions}, or its scalar: `buffer: 500` ≡ `buffer: { messages: 500 }`.
+     */
+    buffer?: number | AtLeastOne<EventsBufferOptions>;
 };
+
+/**
+ * Bounds on what an {@link PostMessageChannel.events} subscription holds for its consumer. The same
+ * envelope word as `stream.buffer`; what waits here is whole messages, so the count is of those.
+ *
+ * @experimental
+ */
+export interface EventsBufferOptions {
+    /**
+     * Max messages received but not yet read. One more ends the subscription with an error that names
+     * this cap, and the messages that were waiting are dropped. Default 10 000; `Infinity` turns the
+     * cap off.
+     */
+    messages?: number;
+}
+
+// `NoUnknownNestedKeys` for the one envelope `StitchConfig` does not have. Its key is fixed, like the
+// table's: a shape that depended on `C` would cost the callback slots their contextual types.
+interface NoUnknownBufferKeys<C> {
+    buffer?: C extends { buffer: infer B extends object }
+        ? NoUnknownKeys<B, EventsBufferOptions, 'EventsBufferOptions'>
+        : unknown;
+}
+
+// See {@link EventsBufferOptions.messages}.
+const DEFAULT_BUFFER_MESSAGES = 10_000;
 
 /**
  * Options for {@link PostMessageChannel.respond}. `input`/`output` are BARE schemas validating
@@ -274,9 +310,15 @@ export type EventsOptions = PostMessageVerbConfig & {
  * @experimental
  */
 export interface RespondOptions {
-    /** Schema validating the inbound request payload (a failure DROPS the request). */
+    /**
+     * Schema validating the inbound request payload (a failure DROPS the request). The handler gets
+     * the parsed value: coerced, defaulted, and without the keys the schema strips.
+     */
     input?: SchemaLike;
-    /** Schema validating the handler result (a failure suppresses the reply). */
+    /**
+     * Schema validating the handler result (a failure suppresses the reply). The parsed value is what
+     * is posted, so a key the schema strips never reaches the peer.
+     */
     output?: SchemaLike;
     /** The `type` the answer is posted under. Default `` `${type}-result` ``. */
     reply?: string;
@@ -327,18 +369,27 @@ export interface PostMessageChannel {
      * contract: a bad value is loud, not silently dropped). For a discrete event bus where one
      * malformed message should NOT end the subscription, omit `output` and validate each payload in
      * the consumer — drop the bad one, keep listening (an `onInvalid: 'drop'` mode is future work).
+     *
+     * The subscription ends, and stops receiving, when its consumer does: a `break` out of the loop, a
+     * violation, an abort, `close()`. Messages posted faster than they are read wait up to
+     * `opts.buffer`.
      */
     events<const C extends EventsOptions = EventsOptions>(
         type: string,
         opts?: C &
             NoUnknownKeys<C, EventsOptions, 'EventsOptions'> &
-            NoUnknownNestedKeys<C>,
+            NoUnknownNestedKeys<C> &
+            NoUnknownBufferKeys<C>,
     ): Stitch<OutputOf<C>[], InputOf<C>>;
     /**
      * Register a handler that ANSWERS inbound requests of `type` (the receiving side — e.g. an
      * iframe answering a `focus` request). Origin-gated, validates the inbound payload against
-     * `input`, runs `handler`, validates the result against `output`, posts
-     * `{ type: reply, id, payload: result }`. Returns an unsubscribe fn. NOT a stitch.
+     * `input`, runs `handler` on the parsed value, validates the result against `output`, posts the
+     * parsed result as `{ type: reply, id, payload }`. Returns an unsubscribe fn. NOT a stitch.
+     *
+     * One responder per `type`: registering another replaces it. Once a responder is unregistered or
+     * replaced, or the channel is closed, it answers nothing more: a request still being validated
+     * never reaches its handler, and a handler still running finishes but its result is not posted.
      *
      * `TIn`/`TOut` are caller-supplied handler types (the payload it receives, the result it
      * returns) — author ergonomics, each intentionally appearing once, so the no-unnecessary-type-
@@ -988,21 +1039,25 @@ function makeChannel(
     // Run a responder for one inbound request envelope (step 4 above), guarding both validation
     // boundaries. Async because schema validation + the handler may be async.
     async function answer(responder: Responder, env: Envelope): Promise<void> {
-        if (!(await passes(responder.input, env.payload))) return; // bad inbound → drop
+        // Every step below waits, and the application may withdraw the responder meanwhile. Asked
+        // again after each wait: `close()` empties the map, a replacement is a different object.
+        const withdrawn = (): boolean => responders.get(env.type) !== responder;
+        const input = await parsed(responder.input, env.payload);
+        if (!input || withdrawn()) return; // bad inbound → drop
         let result: unknown;
         try {
-            result = await responder.handler(env.payload);
+            result = await responder.handler(input.value);
         } catch {
             return; // a throwing handler does not reply (the requester times out)
         }
-        if (!(await passes(responder.output, result))) return; // off-contract → never post
-        if (closed) return;
+        const output = await parsed(responder.output, result);
+        if (!output || withdrawn()) return; // off-contract → never post
         try {
             transport.post(
                 compact({
                     type: responder.reply,
                     id: env.id,
-                    payload: result,
+                    payload: output.value,
                 }),
             );
         } catch {
@@ -1153,7 +1208,9 @@ function makeChannel(
         type: string,
         opts?: C,
     ): Stitch<OutputOf<C>[], InputOf<C>> {
-        const { output, ...rest } = (opts ?? {}) as EventsOptions;
+        const { output, buffer, ...rest } = (opts ?? {}) as EventsOptions;
+        const max =
+            envelope(buffer, 'messages')?.messages ?? DEFAULT_BUFFER_MESSAGES;
         const url = `postmessage:${type}`;
         // `execute` returns a live `ReadableStream` of PAYLOADS the channel feeds via an event
         // subscription (the inbound envelope's `payload` is extracted at enqueue), so a `delta` and
@@ -1168,47 +1225,51 @@ function makeChannel(
                     return Promise.reject(
                         new Error('postmessage: channel is closed'),
                     );
-                let sub: EventSub | undefined;
-                let onAbort: (() => void) | undefined;
-                let endStream: (() => void) | undefined;
+                const { signal } = req;
+                // Stop receiving: every way the subscription can end comes through here.
+                let release = (): void => undefined;
                 const body = new ReadableStream<unknown>({
                     start: (controller) => {
-                        sub = {
+                        const sub: EventSub = {
                             type,
                             // Extract the payload at enqueue: the delta + collected result are the
                             // payload, validated directly against `output`.
-                            enqueue: (envelope) => {
-                                controller.enqueue(envelope.payload);
+                            enqueue: (message) => {
+                                // `desiredSize` is the stream's high-water mark (1) less what waits.
+                                if (1 - (controller.desiredSize ?? 0) >= max) {
+                                    release();
+                                    controller.error(
+                                        new Error(
+                                            `postmessage: '${type}' events exceeded the buffer.messages cap (${String(
+                                                max,
+                                            )}); the peer posts faster than the subscription is read`,
+                                        ),
+                                    );
+                                } else controller.enqueue(message.payload);
                             },
                         };
-                        eventSubs.add(sub);
-                        // End the stream gracefully (resolving a pending await to what was collected)
-                        // and unsubscribe. Used by `close()` and on abort.
-                        endStream = () => {
-                            if (sub) eventSubs.delete(sub);
-                            liveStreams.delete(endStream as () => void);
+                        // End the stream gracefully (resolving a pending await to what was
+                        // collected). Used by `close()` and on a caller's or the engine's abort.
+                        const end = (): void => {
+                            release();
                             try {
                                 controller.close();
                             } catch {
                                 /* already closed */
                             }
                         };
-                        liveStreams.add(endStream);
-                        // Caller abort (and the engine's per-attempt signal) ends the stream.
-                        if (req.signal) {
-                            onAbort = () => endStream?.();
-                            if (req.signal.aborted) onAbort();
-                            else
-                                req.signal.addEventListener('abort', onAbort, {
-                                    once: true,
-                                });
-                        }
+                        release = () => {
+                            eventSubs.delete(sub);
+                            liveStreams.delete(end);
+                            signal?.removeEventListener('abort', end);
+                        };
+                        eventSubs.add(sub);
+                        liveStreams.add(end);
+                        if (signal?.aborted) end();
+                        else signal?.addEventListener('abort', end);
                     },
                     cancel: () => {
-                        if (sub) eventSubs.delete(sub);
-                        if (endStream) liveStreams.delete(endStream);
-                        if (onAbort && req.signal)
-                            req.signal.removeEventListener('abort', onAbort);
+                        release();
                     },
                 });
                 return Promise.resolve({
@@ -1229,6 +1290,9 @@ function makeChannel(
                         yield r.value;
                     }
                 } finally {
+                    // Unsubscribe on any exit path: a violation or a consumer's `break` ends this
+                    // generator while the subscription is still live. A no-op on an ended stream.
+                    await reader.cancel().catch(() => undefined);
                     reader.releaseLock();
                 }
             },

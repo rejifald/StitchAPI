@@ -10,6 +10,8 @@
 Escalated: [`issue-drafts/streaming-is-not-memory-bounded.md`](issue-drafts/streaming-is-not-memory-bounded.md)
 → #659. **Re-pinned 2026-08-15** after #665 fixed §2 (the `decode: 'json'` array buffering) —
 C3/C4/C6/C8 re-measured against the in-tree core; §1 (the engine accumulator) unchanged and open.
+**2026-12-25:** `stream: { retain: false }` turns the accumulator off (0.3 MB retained at 1,000 and
+at 100,000 rows). What follows about §1 describes the default.
 
 | Claim                               | Verdict                                     | Measured                                                                                                                                                                                                            |
 | ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

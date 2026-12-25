@@ -257,3 +257,43 @@ describe('diff — deeply nested mixed structure', () => {
         expect(result).toHaveLength(3);
     });
 });
+
+describe('diff — a part shared by both sides', () => {
+    test('the same object on both sides is not visited', () => {
+        let reads = 0;
+        const shared = new Proxy(
+            { a: 1, b: { c: 2 } },
+            {
+                ownKeys: (t) => {
+                    reads++;
+                    return Reflect.ownKeys(t);
+                },
+            },
+        );
+        expect(diff({ shared, v: 1 }, { shared, v: 2 })).toEqual([
+            { op: 'change', path: ['v'], oldValue: 1, value: 2 },
+        ]);
+        expect(reads).toBe(0);
+    });
+
+    test('each difference keeps its own path', () => {
+        const out = diff(
+            { a: { x: 1, y: 2 }, list: [{ k: 1 }, { k: 2 }, 3] },
+            { a: { x: 2, z: 3 }, list: [{ k: 9 }, { k: 8 }] },
+        );
+        expect(out.map((d) => [d.op, d.path.join('.')])).toEqual([
+            ['change', 'a.x'],
+            ['remove', 'a.y'],
+            ['create', 'a.z'],
+            ['change', 'list.0.k'],
+            ['change', 'list.1.k'],
+            ['remove', 'list.2'],
+        ]);
+    });
+
+    test('a key named like an Object.prototype member is compared as data', () => {
+        expect(diff({ toString: 1 }, {})).toEqual([
+            { op: 'remove', path: ['toString'], oldValue: 1 },
+        ]);
+    });
+});

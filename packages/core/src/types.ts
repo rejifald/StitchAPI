@@ -881,6 +881,14 @@ export interface StreamOptions {
      * `'1mb'`-style size).
      */
     buffer?: number | AtLeastOne<StreamBufferOptions>;
+    /**
+     * Whether the run keeps every chunk it delivers, for its final result. Default `true`: `await`
+     * resolves to the array of all chunks, and so does the `result` event of `.stream()`, so memory
+     * grows for as long as the server sends. `false` keeps none: each chunk is a `delta` and then the
+     * run is done with it, and the final result is `[]`. Use it with `.stream()` on a feed that has no
+     * end, or is too large to hold. Read for the `sse` surface too.
+     */
+    retain?: boolean;
 }
 /**
  * Bounds on what a streaming decoder may buffer. An envelope rather than a bare cap key so the

@@ -16,6 +16,7 @@
 //
 // Browser-first / bundle-frugal: `TextDecoder` + `ReadableStream` only — no `Buffer`, no `node:*`.
 // Reached solely through the `stream` subpath; `import { stitch }` pulls in none of it.
+import { carry } from './carry';
 
 /**
  * Default cap on the chars the `'json'` decoder will buffer for a single in-progress value before
@@ -56,13 +57,11 @@ export async function* jsonStream(
     const reader = stream.getReader();
     const decoder = new TextDecoder();
 
-    // All indices below are absolute positions into the logical character stream. `buf` is a sliding
-    // window of it: `buf[k]` is the char at absolute index `base + k`. We periodically drop an
-    // already-emitted prefix and bump `base`, so the window stays bounded by the current in-progress
-    // value, not the whole stream.
-    let buf = '';
-    let base = 0;
-    let scan = 0; // next absolute index to scan
+    // Each chunk is scanned exactly once, in the text just decoded. A value that spans chunks keeps its
+    // earlier text in `held`, which is read once, when the value closes: the work is
+    // proportional to the bytes received, however small the chunks are.
+    let text = '';
+    const held = carry();
 
     // Structural scan state, carried across chunk boundaries.
     let depth = 0; // nesting depth over {} / []
@@ -71,49 +70,36 @@ export async function* jsonStream(
     let unicodeLeft = 0; // remaining hex digits to consume in a \uXXXX escape
     let topIsArray = false; // the open top-level container (depth>=1) is an array
 
-    // Absolute start of the value/element currently being accumulated, or -1 when between values.
-    // At top level (depth 0, not in an array) this tracks a bare scalar/object/array start; inside a
-    // top-level array it tracks the current element's start. Exactly one is active at a time.
-    let valueStart = -1;
-    let elementStart = -1;
-
-    const at = (abs: number): number => buf.charCodeAt(abs - base);
-    const slice = (from: number, to: number): unknown =>
-        JSON.parse(buf.slice(from - base, to - base)) as unknown;
-
-    // Drop the window prefix before absolute index `upto` (must not be inside an in-progress value).
-    const compact = (upto: number): void => {
-        if (upto <= base) return;
-        buf = buf.slice(upto - base);
-        base = upto;
-    };
-
-    const guard = (): void => {
-        if (buf.length > maxBufferChars) {
-            throw new Error(
-                `json decoder: in-progress value exceeded the stream.buffer.chars cap (${String(
-                    maxBufferChars,
-                )}); a malformed or never-closing value was streamed`,
-            );
-        }
-    };
+    // Where the value in progress starts in `text` (0 when it began in an earlier chunk), or -1 when
+    // between values. At top level this is a bare scalar or an object; inside a top-level array it is
+    // the current element. The array itself is never a value in progress (see `[` below).
+    let start = -1;
 
     // Values emitted during the current scan pass, drained after each chunk so the generator yields
     // in order without re-entering the scanner mid-iteration.
     const pending: unknown[] = [];
 
+    // Whether a character here can start a value: at top level, or directly inside a top-level array.
+    const startsValue = (): boolean =>
+        depth === 0 || (depth === 1 && topIsArray);
+
+    // Close the value in progress just before index `end`.
+    const close = (end: number): void => {
+        const json = held.take(text.slice(start, end));
+        start = -1;
+        pending.push(JSON.parse(json) as unknown);
+    };
+
     try {
         for (;;) {
             const r = await reader.read();
             const done = r.done;
-            const text = done
+            text = done
                 ? decoder.decode() // flush any held-back multi-byte tail
                 : decoder.decode(r.value, { stream: true });
-            if (text.length > 0) buf += text;
 
-            const end = base + buf.length;
-            for (; scan < end; scan++) {
-                const c = at(scan);
+            for (let i = 0; i < text.length; i++) {
+                const c = text.charCodeAt(i);
 
                 if (inString) {
                     if (unicodeLeft > 0) {
@@ -132,10 +118,7 @@ export async function* jsonStream(
                     if (c === 0x22 /* " */) {
                         inString = false;
                         // A bare top-level STRING closes at its closing quote.
-                        if (depth === 0 && valueStart >= 0) {
-                            pending.push(slice(valueStart, scan + 1));
-                            valueStart = -1;
-                        }
+                        if (depth === 0) close(i + 1);
                     }
                     continue;
                 }
@@ -145,14 +128,9 @@ export async function* jsonStream(
                 if (c === 0x22 /* " */) {
                     // At top level a `"` opening a new value first CLOSES any bare scalar in
                     // progress (a number/keyword with no delimiter, e.g. `42"x"`).
-                    if (depth === 0 && valueStart >= 0) {
-                        pending.push(slice(valueStart, scan));
-                        valueStart = -1;
-                    }
+                    if (depth === 0 && start >= 0) close(i);
                     inString = true;
-                    if (depth === 0 && valueStart < 0) valueStart = scan;
-                    else if (depth === 1 && topIsArray && elementStart < 0)
-                        elementStart = scan;
+                    if (start < 0 && startsValue()) start = i;
                     continue;
                 }
 
@@ -160,21 +138,14 @@ export async function* jsonStream(
                     if (depth === 0) {
                         // A new container at top level closes any bare scalar in progress
                         // (e.g. `42{...}` — the number ends where the object begins).
-                        if (valueStart >= 0) {
-                            pending.push(slice(valueStart, scan));
-                        }
+                        if (start >= 0) close(i);
                         topIsArray = c === 0x5b;
                         // A top-level ARRAY is never sliced as a value — only its ELEMENTS are
                         // (see the emission rules above), so it records no start. Recording one
-                        // would floor `compact()` at the opening `[` for the array's whole
-                        // lifetime: nothing released, heap tracking the wire, quadratic scanning,
-                        // and a long array tripping its own buffer cap (#659). A top-level
-                        // OBJECT/scalar IS sliced whole, so it still keeps its start. `elementStart`
-                        // takes over as the floor while an element is mid-flight.
-                        valueStart = topIsArray ? -1 : scan;
-                    } else if (depth === 1 && topIsArray && elementStart < 0) {
-                        elementStart = scan;
-                    }
+                        // would hold the text from the opening `[` for the array's whole lifetime,
+                        // and a long array would trip its own buffer cap (#659).
+                        if (!topIsArray) start = i;
+                    } else if (start < 0 && startsValue()) start = i;
                     depth++;
                     continue;
                 }
@@ -184,69 +155,52 @@ export async function* jsonStream(
                     if (depth === 0) {
                         if (topIsArray) {
                             // A trailing scalar element with no comma after it still closes here.
-                            if (elementStart >= 0) {
-                                pending.push(slice(elementStart, scan));
-                                elementStart = -1;
-                            }
-                            // Nothing to reset: an array records no `valueStart` (see `[` above),
-                            // and its elements have all been emitted and released as they closed.
+                            if (start >= 0) close(i);
                         } else {
                             // Top-level object closes → emit the whole object.
-                            pending.push(slice(valueStart, scan + 1));
-                            valueStart = -1;
+                            close(i + 1);
                         }
-                    } else if (depth === 1 && topIsArray && elementStart >= 0) {
+                    } else if (depth === 1 && topIsArray && start >= 0) {
                         // A direct CONTAINER child of a top-level array just closed → emit it.
-                        pending.push(slice(elementStart, scan + 1));
-                        elementStart = -1;
+                        close(i + 1);
                     }
                     continue;
                 }
 
                 if (c === 0x2c /* , */) {
                     // A comma at depth 1 in a top-level array ends a scalar element in progress.
-                    if (depth === 1 && topIsArray && elementStart >= 0) {
-                        pending.push(slice(elementStart, scan));
-                        elementStart = -1;
-                    }
+                    if (depth === 1 && topIsArray && start >= 0) close(i);
                     continue;
                 }
 
                 if (isJsonWhitespace(c)) {
                     // Whitespace terminates a bare top-level SCALAR (number/keyword) with no delimiter.
-                    if (depth === 0 && valueStart >= 0) {
-                        pending.push(slice(valueStart, scan));
-                        valueStart = -1;
-                    }
+                    if (depth === 0 && start >= 0) close(i);
                     continue;
                 }
 
                 // Any other non-whitespace char (digits, -, t/f/n keyword chars).
-                if (depth === 0) {
-                    if (valueStart < 0) valueStart = scan; // start of a bare top-level scalar
-                } else if (depth === 1 && topIsArray && elementStart < 0) {
-                    elementStart = scan; // start of a scalar element inside a top-level array
-                }
+                // The first one starts a bare scalar, at top level or as an array element.
+                if (start < 0 && startsValue()) start = i;
             }
 
             // Emit everything found this pass, in order.
             for (const v of pending) yield v;
             pending.length = 0;
 
-            // Compact: drop everything before the earliest live position. When nothing is in
-            // progress, that's the scan cursor (we've consumed up to it); otherwise it's the start
-            // of the in-progress value/element. Sitting BETWEEN two elements of a top-level array
-            // counts as nothing in progress, so the window falls back to the cursor and the
-            // already-emitted elements are released — the array itself pins nothing.
-            const live =
-                valueStart >= 0
-                    ? valueStart
-                    : elementStart >= 0
-                      ? elementStart
-                      : scan;
-            compact(live);
-
-            guard();
+            // Keep only the text of the value still in progress. Between two values, or between two
+            // elements of a top-level array, nothing is held.
+            if (start >= 0) {
+                held.add(text.slice(start));
+                start = 0;
+                if (held.length > maxBufferChars) {
+                    throw new Error(
+                        `json decoder: in-progress value exceeded the stream.buffer.chars cap (${String(
+                            maxBufferChars,
+                        )}); a malformed or never-closing value was streamed`,
+                    );
+                }
+            }
             if (done) break;
         }
 
@@ -258,9 +212,7 @@ export async function* jsonStream(
                 'json decoder: stream ended with an incomplete JSON value',
             );
         }
-        if (valueStart >= 0) {
-            yield slice(valueStart, scan);
-        }
+        if (start >= 0) yield JSON.parse(held.take()) as unknown;
     } finally {
         // Cancel the body on any exit path (early `break` / error / normal end) so an abandoned
         // consumer proactively closes the connection; then release the lock. `.catch` swallows a

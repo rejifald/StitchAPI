@@ -2,6 +2,8 @@
 
 **Status:** ✅ **FILED** as [#659](https://github.com/rejifald/StitchAPI/issues/659)
 **Scenario:** [`large-response-memory`](../large-response-memory.md)
+**Update 2026-12-25:** §1 has an opt-out, `stream: { retain: false }`. The default still keeps every
+chunk.
 **Suggested template:** bug_report.yml · **Suggested labels:** `bug`, `stream`, `memory`
 
 > Two defects, both located to a specific line, both with a control proving the surrounding code

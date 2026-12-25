@@ -323,6 +323,11 @@ expectError(ch.emit('fire', { retry: 2, bogusPmKey: 1 }));
 
 ch.events('tick', { retry: 2 });
 expectError(ch.events('tick', { retry: 2, bogusPmKey: 1 }));
+ch.events('tick', { buffer: 500 });
+ch.events('tick', { buffer: { messages: 500 }, stream: { retain: false } });
+expectError(ch.events('tick', { buffer: { messages: 5, bogusPmKey: 1 } }));
+expectError(ch.events('tick', { buffer: {} }));
+expectError(ch.request('tick', { buffer: 500 }));
 
 // Each option bag names ITS OWN type in the message, so the three are not interchangeable: `reply`
 // belongs to `RequestOptions` only, and authoring it on `emit`/`events` is dead config.

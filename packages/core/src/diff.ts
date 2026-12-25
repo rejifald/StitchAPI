@@ -9,86 +9,56 @@ export interface Diff {
     oldValue?: unknown; // present for 'remove' and 'change'
 }
 
-type Kind = 'object' | 'array' | 'null' | 'primitive';
+type Key = string | number;
+type Container = Record<Key, unknown>;
 
-function kindOf(v: unknown): Kind {
+/** `typeof`, telling an array and `null` apart from an object. */
+export function kindOf(v: unknown): string {
     if (v === null) return 'null';
     if (Array.isArray(v)) return 'array';
-    if (typeof v === 'object') return 'object';
-    return 'primitive';
+    return typeof v;
 }
 
-function walk(
-    before: unknown,
-    after: unknown,
-    path: (string | number)[],
-    out: Diff[],
-): void {
-    const bk = kindOf(before);
-    const ak = kindOf(after);
+// An array has every index below its length, a hole included.
+const has = (c: Container, key: Key): boolean =>
+    Array.isArray(c)
+        ? (key as number) < c.length
+        : Object.prototype.hasOwnProperty.call(c, key);
 
-    if (bk === 'object' && ak === 'object') {
-        // Both are plain objects (non-null, non-array).
-        const bObj = before as Record<string, unknown>;
-        const aObj = after as Record<string, unknown>;
-        const bKeys = Object.keys(bObj);
-        const aKeys = Object.keys(aObj);
-
-        for (const key of bKeys) {
-            const nextPath = [...path, key];
-            if (!Object.prototype.hasOwnProperty.call(aObj, key)) {
-                out.push({ op: 'remove', path: nextPath, oldValue: bObj[key] });
-            } else {
-                walk(bObj[key], aObj[key], nextPath, out);
-            }
-        }
-
-        for (const key of aKeys) {
-            if (!Object.prototype.hasOwnProperty.call(bObj, key)) {
-                out.push({
-                    op: 'create',
-                    path: [...path, key],
-                    value: aObj[key],
-                });
-            }
-        }
+// `path` is one stack for the whole walk, copied only where a difference is recorded: an equal node
+// costs its visit, whatever its depth.
+function walk(before: unknown, after: unknown, path: Key[], out: Diff[]): void {
+    // A part of the body the schema passes through is the same object on both sides.
+    if (Object.is(before, after)) return;
+    const kind = kindOf(before);
+    // A changed leaf, or mismatched kinds (object↔array, object↔primitive, null↔anything, etc.):
+    // always a change — do NOT recurse.
+    if ((kind !== 'object' && kind !== 'array') || kind !== kindOf(after)) {
+        out.push({
+            op: 'change',
+            path: [...path],
+            oldValue: before,
+            value: after,
+        });
         return;
     }
-
-    if (bk === 'array' && ak === 'array') {
-        const bArr = before as unknown[];
-        const aArr = after as unknown[];
-        const maxLen = Math.max(bArr.length, aArr.length);
-
-        for (let i = 0; i < maxLen; i++) {
-            const nextPath = [...path, i];
-            if (i >= bArr.length) {
-                out.push({ op: 'create', path: nextPath, value: aArr[i] });
-            } else if (i >= aArr.length) {
-                out.push({ op: 'remove', path: nextPath, oldValue: bArr[i] });
-            } else {
-                walk(bArr[i], aArr[i], nextPath, out);
-            }
-        }
+    const b = before as Container;
+    const a = after as Container;
+    const visit = (key: Key): void => {
+        path.push(key);
+        if (!has(a, key))
+            out.push({ op: 'remove', path: [...path], oldValue: b[key] });
+        else if (!has(b, key))
+            out.push({ op: 'create', path: [...path], value: a[key] });
+        else walk(b[key], a[key], path, out);
+        path.pop();
+    };
+    if (kind === 'array') {
+        for (let i = 0; has(b, i) || has(a, i); i++) visit(i);
         return;
     }
-
-    // Leaf or mismatched kinds: emit a change if not equal.
-    if (bk === ak && bk === 'primitive') {
-        if (!Object.is(before, after)) {
-            out.push({ op: 'change', path, oldValue: before, value: after });
-        }
-        return;
-    }
-
-    // null === null
-    if (bk === 'null' && ak === 'null') {
-        return;
-    }
-
-    // Mismatched kinds (object↔array, object↔primitive, null↔anything, etc.)
-    // Always a change — do NOT recurse.
-    out.push({ op: 'change', path, oldValue: before, value: after });
+    for (const key of Object.keys(b)) visit(key);
+    for (const key of Object.keys(a)) if (!has(b, key)) visit(key);
 }
 
 export function diff(before: unknown, after: unknown): Diff[] {

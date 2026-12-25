@@ -195,6 +195,11 @@ interface OpenRun {
     sent: number; // requests sent in the current page (or the run) → `http.request.resend_count`
 }
 
+// How many unfinished runs a sink holds. Every run that ends, by itself or because its consumer
+// stops reading, sends `done` and is let go; one that is neither read on nor closed never does. Past
+// the cap the OLDEST is exported as it stands, with an error status that says so.
+const MAX_OPEN_RUNS = 10_000;
+
 const span = (
     name: string,
     kind: OtelSpan['kind'],
@@ -234,9 +239,9 @@ function fail(
     type?: string,
     message?: string,
 ): void {
+    const refused = http && (status ?? 0) >= 400;
     const restated =
-        http &&
-        (status ?? 0) >= 400 &&
+        refused &&
         (message === `HTTP ${status}` ||
             message === `status ${status}` ||
             message === 'refresh');
@@ -244,8 +249,7 @@ function fail(
         code: 'ERROR',
         message: restated ? undefined : message,
     });
-    s.attributes['error.type'] =
-        type ?? (http && (status ?? 0) >= 400 ? String(status) : '_OTHER');
+    s.attributes['error.type'] = type ?? (refused ? String(status) : '_OTHER');
 }
 
 // Close the attempt in flight at `at`. A received status becomes `http.response.status_code`. `ok`
@@ -313,14 +317,7 @@ function endPage(
  * without ids mints its own and correlates by stitch name (a tolerant stack).
  */
 function otlpSink(opts: OtlpOptions = {}): TraceSink {
-    const exporter =
-        opts.exporter ??
-        otlpHttpExporter(
-            compact({
-                endpoint: opts.endpoint,
-                headers: opts.headers,
-            }),
-        );
+    const exporter = opts.exporter ?? otlpHttpExporter(opts);
     const resource = otlpResource(opts.resource);
     // The semconv knob for what counts as a known method: a comma list, case-sensitive, replacing
     // the default. Read once with the sink, like the resource. An empty variable is unset.
@@ -332,13 +329,9 @@ function otlpSink(opts: OtlpOptions = {}): TraceSink {
     const runs = new Map<string, OpenRun[]>();
 
     // An export failure never breaks the event stream, but it is reported once (see `warnOnce`).
-    const emit = (spans: OtelSpan[]): void => {
+    const emit = async (spans: OtelSpan[]): Promise<void> => {
         try {
-            const r = exporter.export(spans, resource) as unknown;
-            if (r instanceof Promise)
-                r.catch((error: unknown) => {
-                    warnOnce('a custom exporter', error);
-                });
+            await (exporter.export(spans, resource) as unknown);
         } catch (error) {
             warnOnce('a custom exporter', error);
         }
@@ -414,6 +407,20 @@ function otlpSink(opts: OtlpOptions = {}): TraceSink {
                     sent: 0,
                 });
                 runs.set(key, stack);
+                // The oldest of one too many fails and ends here, as if its own events said so.
+                const [name] = runs.size > MAX_OPEN_RUNS ? runs.keys() : [];
+                if (name) {
+                    const over = {
+                        name,
+                        message: `over ${MAX_OPEN_RUNS} open runs`,
+                        ok: false,
+                        attempts: 0,
+                        elapsed: 0,
+                        at: event.at,
+                    };
+                    sink.handle({ type: 'error', ...over }, over);
+                    sink.handle({ type: 'done', ...over }, over);
+                }
                 return;
             }
             const r = stack[stack.length - 1];
@@ -547,10 +554,11 @@ function otlpSink(opts: OtlpOptions = {}): TraceSink {
                     // Drop the Map entry once its stack empties so `runs` doesn't grow one entry
                     // per unique run/span key over long uptime (each run id is seen once).
                     if (!stack.length) runs.delete(key);
-                    endAttempt(r, at, event.ok);
+                    // An attempt still in flight did not fail: its response was not read to the end.
+                    endAttempt(r, at, true);
                     endPage(r, at);
                     run.endUnixMs = at;
-                    emit([run, ...r.kids]);
+                    void emit([run, ...r.kids]);
                     break;
                 }
             }
@@ -566,7 +574,6 @@ function otlpSink(opts: OtlpOptions = {}): TraceSink {
     // this module exporting an internal.
     Object.defineProperty(sink, Symbol.for('stitch.otlp.openSpans'), {
         value: runs,
-        enumerable: false,
     });
     return sink;
 }
