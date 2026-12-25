@@ -128,4 +128,5 @@ jobs:
               if: steps.target.outputs.skip == 'false'
               env:
                   VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-              run: pnpm --filter @stitchapi/docs smoke:mcp "${{ steps.target.outputs.url }}"
+                  TARGET_URL: ${{ steps.target.outputs.url }}
+              run: pnpm --filter @stitchapi/docs smoke:mcp "$TARGET_URL"
