@@ -15,6 +15,7 @@ import { makeStitch } from './stitch';
 import { verdictOf } from './surface';
 import type { Surface, SurfaceOutcome } from './surface';
 import {
+    type NoCacheOnPaginate,
     type NoKindOnDownload,
     type NoRequestShapeOnDownload,
     type NoUnknownConfigKeys,
@@ -182,6 +183,7 @@ export interface DownloadSeamApi {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             NoRequestShapeOnDownload<C> &
             NoKindOnDownload<C>,
     ) => Stitch<DownloadResult, InputOf<C>>;
@@ -207,6 +209,7 @@ const downloadStitch = <
         NoUnknownConfigKeys<C> &
         NoUnknownNestedKeys<C> &
         OneEndpointSpelling<C> &
+        NoCacheOnPaginate<C> &
         NoRequestShapeOnDownload<C> &
         NoKindOnDownload<C>,
 ): Stitch<DownloadResult, InputOf<C>> =>

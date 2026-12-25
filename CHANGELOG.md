@@ -262,6 +262,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   ([#879](https://github.com/rejifald/StitchAPI/issues/879)) A query that TanStack cancels now
   severs its request. In TanStack Query, using the signal also means that an unmount cancels a
   query nobody else observes.
+- **BREAKING CHANGE (pre-GA, types only): `cache` beside `paginate` is a compile error.**
+  ([#700](https://github.com/rejifald/StitchAPI/issues/700)) A paginated stitch never read or wrote
+  the cache, and nothing said so. Writing both in one config literal on `stitch()`, `graphql()`,
+  `download()` or a seam's `.stitch()` / `.graphql()` now fails to type-check: drop one of the two. A
+  `cache` inherited from a `seam()` or an `extends` fragment stays legal and still has no effect on a
+  paginated stitch. Runtime behaviour is unchanged.
 
 ### Fixed
 
