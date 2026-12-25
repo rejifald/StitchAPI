@@ -11,7 +11,7 @@ import type {
     AdapterResult,
     AtLeastOne,
 } from './types';
-import { abortReason, parseDuration } from './util';
+import { abortReason, parseDuration, sleep } from './util';
 
 /** One canned response. Omitted fields default sensibly (`status` 200, empty headers). */
 export interface MockResponse {
@@ -105,26 +105,6 @@ const matches = (req: AdapterRequest, m: MockMatch | undefined): boolean => {
 };
 
 const at = <T>(arr: T[], i: number): T => arr[Math.min(i, arr.length - 1)] as T;
-
-// An abortable delay: rejects the moment `signal` aborts, so a stitch `timeout` (which aborts the
-// per-attempt signal) cancels a slow mock response exactly as it would a real socket. Rejects with
-// the signal's reason — real `fetch` surfaces `signal.reason`, so a caller's custom abort must too.
-const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
-    new Promise((resolve, reject) => {
-        if (signal?.aborted) {
-            reject(abortReason(signal));
-            return;
-        }
-        const t = setTimeout(resolve, ms);
-        signal?.addEventListener(
-            'abort',
-            () => {
-                clearTimeout(t);
-                reject(abortReason(signal));
-            },
-            { once: true },
-        );
-    });
 
 /**
  * Build a mock {@link Adapter} from one route or a list. The first route whose `method`+`match`

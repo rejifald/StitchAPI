@@ -61,6 +61,10 @@ configure — a store that supports it just does it.
     per-process concurrency, and says so once with a `throttle.per-process`
     `info` event.
 
+    The polling ends with the call: an abort, or `timeout.total` running out,
+    stops it, and the store is asked for no further slot. A call with neither
+    polls until a slot is granted.
+
 </Callout>
 
 <Callout type="info">

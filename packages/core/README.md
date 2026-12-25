@@ -122,7 +122,7 @@ StitchAPI is an independent open-source project, on npm since 2024. It is not af
 - **CLI, HTTP & MCP surfaces** - the definition your code imports is also runnable from the shell (`stitch run <name>` streams JSONL events), served over HTTP (`stitch serve`), or exposed to agents over MCP (`stitch mcp`) — the same stitch behind every front door.
 - **Typed URLs** - full [RFC 6570](https://datatracker.ietf.org/doc/html/rfc6570) URI templates (`{id}`, `{+path}`, `{?q,sort}`, explode `*`, prefix `:n`), and a `qs`-style query builder that serializes nested objects (`a[b]=c`) and arrays — both dependency-free.
 - **Pluggable transport** - `fetch` by default; drop in the shipped `axiosAdapter`, or any `Adapter` function, to route requests through axios or another HTTP client.
-- **Zero runtime dependencies** - `"dependencies": {}`; built on the platform's global `fetch`; tree-shakeable. The whole entry is **~21 kB min+gzip**; a typical `import { stitch }` trims to **~19 kB** — and with no transitive tree, that is the entire cost. The cache engine and the OTLP exporter load lazily, on first use, and are not counted in either figure.
+- **Zero runtime dependencies** - `"dependencies": {}`; built on the platform's global `fetch`; tree-shakeable. The whole entry is **~22 kB min+gzip**; a typical `import { stitch }` trims to **~19 kB** — and with no transitive tree, that is the entire cost. The cache engine and the OTLP exporter load lazily, on first use, and are not counted in either figure.
 
 ## Documentation
 
@@ -164,7 +164,7 @@ const { stitch } = require("stitchapi");
 
 The runtime ships with zero dependencies. Schema validation is bring-your-own — pass a [Zod](https://zod.dev) schema or any [Standard Schema](https://standardschema.dev) validator ([Valibot](https://valibot.dev), [ArkType](https://arktype.io), …); none of them is bundled. The examples below use Zod for familiarity.
 
-**Bundle size.** The whole `stitchapi` entry is **~21 kB minified + gzipped** (58 kB raw, 19.3 kB brotli); because the package is side-effect-free and every surface beyond `http` lives behind its own subpath import, a typical `import { stitch }` tree-shakes to **~19 kB min+gzip**. With zero dependencies, that is the _whole_ cost — there is no transitive tree to install or audit. Those figures are what a code-splitting bundler (Vite, Rollup, webpack, esbuild `--splitting`) ships up front: the cache engine (`stitchapi/cache`, reached only by a stitch with a `cache` block) and the OTLP exporter (`stitchapi/otlp`, reached only when `STITCH_EXPORT=otlp` is set) load lazily, on first use, and are budgeted as their own entries in the size gate. A bundler that does not split dynamic imports inlines both chunks and ships them with the rest.
+**Bundle size.** The whole `stitchapi` entry is **~22 kB minified + gzipped** (59 kB raw, 19.6 kB brotli); because the package is side-effect-free and every surface beyond `http` lives behind its own subpath import, a typical `import { stitch }` tree-shakes to **~19 kB min+gzip**. With zero dependencies, that is the _whole_ cost — there is no transitive tree to install or audit. Those figures are what a code-splitting bundler (Vite, Rollup, webpack, esbuild `--splitting`) ships up front: the cache engine (`stitchapi/cache`, reached only by a stitch with a `cache` block) and the OTLP exporter (`stitchapi/otlp`, reached only when `STITCH_EXPORT=otlp` is set) load lazily, on first use, and are budgeted as their own entries in the size gate. A bundler that does not split dynamic imports inlines both chunks and ships them with the rest.
 
 ## Quick start
 
@@ -472,7 +472,7 @@ const listAnnouncements = stitch({
 });
 ```
 
-Concurrent identical in-flight calls in one process **coalesce** onto a single shared run (set `coalesce: false` to opt out). Caching is sound by construction: a stitch with an `output` schema caches only when that schema can be fingerprinted (a registered `@stitchapi/fingerprint-*` strategy) or you pin a `version` — otherwise it **refuses to cache** rather than risk serving a stale shape. Mark one-time tokens or compliance-bound data `sensitive: true` to opt a stitch out of the cache entirely.
+Concurrent identical in-flight calls in one process **coalesce** onto a single shared run (set `coalesce: false` to opt out). A caller that aborts leaves at once with its own reason and the others notice nothing, whichever of them made the request; the request itself is aborted only when the last caller leaves, and a caller without a `signal` never does. Caching is sound by construction: a stitch with an `output` schema caches only when that schema can be fingerprinted (a registered `@stitchapi/fingerprint-*` strategy) or you pin a `version` — otherwise it **refuses to cache** rather than risk serving a stale shape. Mark one-time tokens or compliance-bound data `sensitive: true` to opt a stitch out of the cache entirely.
 
 ## Auth as a boundary
 
@@ -639,7 +639,7 @@ const getUser = stitch({
 
 With no options, `fetchAdapter()` behaves exactly as before (no `dispatcher` key is set). An optional `fetch` override (`fetchAdapter({ fetch })`) swaps the global `fetch` for testing or custom runtimes. The `axiosAdapter` equivalent is axios's own `httpAgent` / `httpsAgent`, passed through its `defaults` — `axiosAdapter(axios, { httpsAgent })`.
 
-Body encoding (`json` / `form` / `multipart`), response parsing, and `set-cookie` handling are shared across transports, so swapping adapters doesn't change behavior. Any function matching the `Adapter` shape works — wrap `got`, a test double, or your own client the same way:
+Body encoding (`json` / `form` / `multipart`), response parsing, and `set-cookie` handling are shared across transports. The rest of the transport is each client's own, so redirects, the reported `url` and the default content type of a POST without a body can differ between adapters. Any function matching the `Adapter` shape works — wrap `got`, a test double, or your own client the same way:
 
 ```ts
 import type { Adapter } from 'stitchapi';
@@ -771,7 +771,8 @@ const status = await git({ body: ['status', '--porcelain'] }); // stdout string
 import { channel } from 'stitchapi/postmessage';
 
 const frame = channel.window({
-    target: iframe.contentWindow!,
+    // a thunk may resolve to nothing until the frame is mounted
+    target: () => iframe.contentWindow,
     // where messages go, and whom they may come from — one policy.
     // The bare origin is shorthand for `{ to: X, from: [X] }`.
     origins: 'https://app.example.com',
@@ -794,7 +795,7 @@ The namespace is not itself callable: the role belongs at the call site.
 
 When the one window you talk to may answer from more origins than you address it at — a popup that finishes a sign-in hop on another origin — widen the inbound half with the envelope form: `origins: { to: 'https://app.example.com', from: ['https://app.example.com', 'https://auth.example.com'] }`. That widens the origins accepted from `target`, never the set of windows.
 
-**A window channel accepts only from its own peer.** The origin gate is not the whole check there. `channel.window` also drops any event the user agent did not deliver (`isTrusted === false` — a script in the page can spell any `origin` it likes on a `new MessageEvent`), and any event whose `source` is not the `target` this channel posts to. The second check is the one that matters for a **same-origin** frame, where a third-party script — analytics, a tag manager, an extension content script — can call the real `window.postMessage` and arrive with an origin that is allow-listed by definition. The consequence is worth knowing: one channel per frame, which is what `target` always meant, and a channel will not receive from other frames that happen to share an allow-listed origin. That is also what keeps a page of same-origin frames apart — a gallery of `blob:` or single-CDN previews, one host channel per tile, where every tile's `ready` used to reach every channel. The binding survives the frame navigating or reloading, which keeps the same `WindowProxy`; a remounted `<iframe>` is a new window, so pass a thunk (`target: () => frame.contentWindow!`) when the element can be replaced. A thunk is resolved per message, and while it resolves to nothing the channel accepts nothing.
+**A window channel accepts only from its own peer.** The origin gate is not the whole check there. `channel.window` also drops any event the user agent did not deliver (`isTrusted === false` — a script in the page can spell any `origin` it likes on a `new MessageEvent`), and any event whose `source` is not the `target` this channel posts to. The second check is the one that matters for a **same-origin** frame, where a third-party script — analytics, a tag manager, an extension content script — can call the real `window.postMessage` and arrive with an origin that is allow-listed by definition. The consequence is worth knowing: one channel per frame, which is what `target` always meant, and a channel will not receive from other frames that happen to share an allow-listed origin. That is also what keeps a page of same-origin frames apart — a gallery of `blob:` or single-CDN previews, one host channel per tile, where every tile's `ready` used to reach every channel. The binding survives the frame navigating or reloading, which keeps the same `WindowProxy`; a remounted `<iframe>` is a new window, so pass a thunk (`target: () => frame.contentWindow`) when the element can be replaced. A thunk is resolved per message and may return `null` or `undefined`, so a frame that is not mounted yet needs no cast. While it resolves to nothing the channel accepts nothing, and `request` and `emit` fail with an error that says so.
 
 **Writing your own transport?** `subscribe(handler)` calls `handler(data, origin)`. Pass the peer's real origin as a string, or **`null`** to mean _this transport has no origin dimension_ — never `''`, which is an ordinary untrusted origin (it is `MessageEvent.origin`'s default, so it can arise by accident and must never be a trust signal). `null` is honoured only by `channel.private` / `channel.port`, which take no origin policy at all; on a channel built with `from`, a `null` origin **fails closed**, so a transport can never quietly widen a gate its caller set. And if the transport listens on a shared bus, such as a `Window`'s global `'message'` event, deliver only what its peer posts: check that `event.source` is the window you post to, as `channel.window` does. The origin gate cannot tell two same-origin frames apart.
 

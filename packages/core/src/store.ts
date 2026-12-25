@@ -8,7 +8,14 @@ import type {
     StitchStore,
     ThrottleOptions,
 } from './types';
-import { hex, now, parseDuration, parseRate, systemClock } from './util';
+import {
+    abortReason,
+    hex,
+    now,
+    parseDuration,
+    parseRate,
+    systemClock,
+} from './util';
 
 // How long a fleet-wide concurrency slot is held before it lapses, when `throttle.lease` says
 // nothing. Comfortably above a normal buffered call (streaming holds no slot at all — ADR 0005
@@ -161,11 +168,20 @@ export function chainThrottle(throttles: Throttle[]): Throttle {
             // Thread the acquire options (e.g. `rateOnly` for streaming) to EVERY gate, so a
             // streaming member skips the concurrency slot on both the seam bucket and its own
             // local throttle while still charging each rate gate (ADR 0005 Decision 12).
-            for (const t of throttles) {
-                const r = await t.acquire(key, opts);
-                waited += r.waited;
-                // Each gate announces its own per-process fallback once; keep every one.
-                if (r.note) notes.push(r.note);
+            const held: Throttle[] = [];
+            try {
+                for (const t of throttles) {
+                    const r = await t.acquire(key, opts);
+                    held.push(t);
+                    waited += r.waited;
+                    // Each gate announces its own per-process fallback once; keep every one.
+                    if (r.note) notes.push(r.note);
+                }
+            } catch (error) {
+                // A later gate rejected: the earlier ones' slots go back, newest first.
+                if (!opts?.rateOnly)
+                    for (const t of held.reverse()) t.release(key);
+                throw error;
             }
             return { waited, note: notes.join('; ') };
         },
@@ -306,11 +322,17 @@ export function createStoreThrottle(
     // Resolves to whether the caller was actually BLOCKED — i.e. it went round the poll loop at
     // least once. The first `lease` call is a store round-trip whose duration is not a wait on
     // anyone; only a retry means a slot was genuinely held elsewhere.
-    const takeLease = async (key: string): Promise<boolean> => {
+    const takeLease = async (
+        key: string,
+        signal?: AbortSignal,
+    ): Promise<boolean> => {
         if (concurrency == null || !leases) return false;
         const token = hex(8);
         let polled = false;
         for (;;) {
+            // The caller may be gone (#693); a `Clock` whose `sleep` ignores the signal must not
+            // poll on either.
+            if (signal?.aborted) throw abortReason(signal);
             if (
                 await leases.lease(
                     key,
@@ -330,37 +352,14 @@ export function createStoreThrottle(
                 return polled;
             }
             polled = true;
-            await clock.sleep(Math.random() * LEASE_POLL_MS);
+            await clock.sleep(Math.random() * LEASE_POLL_MS, signal);
         }
     };
 
-    async function acquire(
-        key: string,
-        acqOpts?: AcquireOptions,
-    ): Promise<{ waited: number }> {
+    // The rate half of `acquire`: charges the window, waits for the grant, and resolves to how long
+    // that took.
+    async function pace(key: string): Promise<number> {
         let waited = 0;
-        // A rate-only acquire (a streaming surface — ADR 0005 Decision 12) takes no concurrency
-        // slot (and so is never released); it still charges the rate window below.
-        if (!acqOpts?.rateOnly) {
-            // Only a real concurrency block counts as "waited" — not incidental store or
-            // scheduling time — so waited (and the 'throttled' event) is deterministic. With
-            // leases the store owns the count, so "did I have to wait" is measured rather than
-            // predicted: a lease granted on the first attempt blocked nobody.
-            const blockStart = clock.now();
-            if (leases) {
-                // Gate on "did it poll", not on "did the clock move". `lease` is a store
-                // round-trip, and an uncontended one that happens to straddle a millisecond
-                // boundary would otherwise report `waited: 1` and fire a spurious `throttled`
-                // event — incidental store time, which is exactly what this must not count.
-                if (await takeLease(key)) waited = clock.now() - blockStart;
-            } else {
-                const blocked =
-                    concurrency != null &&
-                    stateFor(key).inFlight >= concurrency;
-                await takeSlot(key);
-                if (blocked) waited = clock.now() - blockStart;
-            }
-        }
         if (paced) {
             const spacing = paced.per / paced.count; // ms between grants
             // The instant this grant is due. Left at 0 on the in-process branch below, which does
@@ -444,6 +443,44 @@ export function createStoreThrottle(
                 await clock.sleep(wait);
                 waited += wait;
             }
+        }
+        return waited;
+    }
+
+    async function acquire(
+        key: string,
+        acqOpts?: AcquireOptions,
+    ): Promise<{ waited: number }> {
+        let waited = 0;
+        // A rate-only acquire (a streaming surface — ADR 0005 Decision 12) takes no concurrency
+        // slot (and so is never released); it still charges the rate window below.
+        if (!acqOpts?.rateOnly) {
+            // Only a real concurrency block counts as "waited" — not incidental store or
+            // scheduling time — so waited (and the 'throttled' event) is deterministic. With
+            // leases the store owns the count, so "did I have to wait" is measured rather than
+            // predicted: a lease granted on the first attempt blocked nobody.
+            const blockStart = clock.now();
+            if (leases) {
+                // Gate on "did it poll", not on "did the clock move". `lease` is a store
+                // round-trip, and an uncontended one that happens to straddle a millisecond
+                // boundary would otherwise report `waited: 1` and fire a spurious `throttled`
+                // event — incidental store time, which is exactly what this must not count.
+                if (await takeLease(key, acqOpts?.signal))
+                    waited = clock.now() - blockStart;
+            } else {
+                const blocked =
+                    concurrency != null &&
+                    stateFor(key).inFlight >= concurrency;
+                await takeSlot(key);
+                if (blocked) waited = clock.now() - blockStart;
+            }
+        }
+        try {
+            waited += await pace(key);
+        } catch (error) {
+            // The slot is already taken and nothing will release a rejected acquire.
+            if (!acqOpts?.rateOnly) release(key);
+            throw error;
         }
         const r = { waited, note };
         note = ''; // once per throttle, not per call
