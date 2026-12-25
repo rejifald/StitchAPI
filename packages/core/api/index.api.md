@@ -13,6 +13,7 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 ```ts
 interface AcquireOptions {
     rateOnly?: boolean;
+    signal?: AbortSignal;
 }
 ```
 
@@ -1219,6 +1220,7 @@ interface XhrLike {
     onload: (() => void) | null;
     onerror: (() => void) | null;
     onabort: (() => void) | null;
+    ontimeout?: (() => void) | null;
     onprogress: ((e: XhrProgress) => void) | null;
     open(method: string, url: string, async: boolean): void;
     setRequestHeader(name: string, value: string): void;

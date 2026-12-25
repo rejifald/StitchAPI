@@ -131,7 +131,7 @@ test('an in-flight abort rejects via onabort', async () => {
     const ac = new AbortController();
     const p = xhrAdapter(asCtor)(req({ signal: ac.signal }));
     ac.abort(); // → adapter's listener → xhr.abort() → onabort → reject
-    await expect(p).rejects.toThrow(/aborted/);
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
 });
 
 test('a caller-supplied content-type is preserved (not overridden by the body type)', async () => {
