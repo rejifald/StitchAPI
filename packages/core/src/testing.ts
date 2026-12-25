@@ -180,9 +180,10 @@ function asJsonObject(body: unknown, label: string): Record<string, unknown> {
  * - **pacing** (`reserve`, ADR 0024) — the GCRA cell's arithmetic, atomicity
  *   and key isolation.
  * - **lease** (`lease` + `release`, ADR 0025) — the semaphore's cap, release,
- *   renewal, expiry, idempotent release, atomicity and key isolation. Checked
- *   only when BOTH verbs are present, since the contract pairs them — a store
- *   with just one of the two is itself a violation.
+ *   renewal, expiry, idempotent release, atomicity and key isolation, and that
+ *   neither a shorter lease nor a release cuts another holder's lease short.
+ *   Checked only when BOTH verbs are present, since the contract pairs them — a
+ *   store with just one of the two is itself a violation.
  *
  * A missing group is not a violation, so the report alone does not tell you a
  * verb went missing: a store that ships a capability should also assert it is
@@ -601,6 +602,56 @@ async function verifyStoreContract(
                         throw new Error(
                             `expected exactly 5 of 20 concurrent callers to win a slot, got ${won}`,
                         );
+                },
+            ],
+            [
+                'lease: a shorter lease on the key never frees a longer holder early',
+                async () => {
+                    // Stitches may share a key with different `throttle.lease` values, so a backend
+                    // that expires the whole entry must size that expiry by its LONGEST holder,
+                    // never by the last writer. Real time has to pass, because the entry lapses on
+                    // the backend's clock: twice the short ttl, plus slack, since keeping an entry
+                    // for `ttl * 2` is a common choice.
+                    const granted = k('sem-mixed');
+                    const refused = k('sem-mixed-full');
+                    const later = 1_000 + ttlMs; // every short lease below has lapsed by then
+                    await lease(granted, 'long', 2, 60_000, 1_000);
+                    await lease(granted, 'short', 2, ttlMs, 1_000);
+                    await lease(refused, 'long', 1, 60_000, 1_000);
+                    await lease(refused, 'short', 1, ttlMs, 1_000);
+                    await sleep(ttlMs * 2 + 50);
+                    expectDeepEqual(
+                        [
+                            await lease(granted, 'c', 2, 60_000, later),
+                            await lease(granted, 'd', 2, 60_000, later),
+                        ],
+                        [true, false],
+                        'two callers after a short lease lapsed beside a live 60s holder',
+                    );
+                    if (await lease(refused, 'c', 1, 60_000, later))
+                        throw new Error(
+                            'a refused short lease cut a live 60s holder loose',
+                        );
+                },
+            ],
+            [
+                'release: giving one slot back leaves the other holders in place',
+                async () => {
+                    // `now` here is far behind the wall clock, as it is under an injected `Clock`:
+                    // an entry expiry worked out as `expiry - Date.now()` is already in the past.
+                    const key = k('sem-rest');
+                    await lease(key, 'a', 2, 60_000, 1_000);
+                    await lease(key, 'b', 2, 60_000, 1_000);
+                    await free(key, 'a');
+                    await sleep(ttlMs + 50);
+                    expectDeepEqual(
+                        [
+                            await lease(key, 'c', 2, 60_000, 1_000),
+                            await lease(key, 'd', 2, 60_000, 1_000),
+                        ],
+                        [true, false],
+                        'two callers after one of two holders released',
+                    );
                 },
             ],
             [

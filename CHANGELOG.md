@@ -283,6 +283,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A fleet-wide `concurrency` cap holds when stitches share a key with different `throttle.lease`
+  values.** (`@stitchapi/deno-kv`, `@stitchapi/redis`) Each lease set the expiry of the whole
+  semaphore from its own duration, so a short one, under `pool: 'host'` say, could drop the slots
+  that longer calls still held. The entry now outlives its longest holder. On Deno KV a release also
+  wrote the entry with no expiry, which left a dead key behind for good; an emptied semaphore now
+  goes at once, and one whose holder crashed goes about a day after that lease ends.
+  `conformance.store` checks both rules on any store with `lease` and `release`.
 - **An abort or `timeout.total` now ends a wait on auth or on the store.** A token endpoint or a login
   that hung held a cancelled call, and one past its budget, for as long as it hung. The call now
   rejects at once, with the caller's own reason or the usual timeout error, and gives its throttle
