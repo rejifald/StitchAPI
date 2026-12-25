@@ -154,6 +154,11 @@ const fixtures: FingerprintFixtures = {
             schema: () => z4.string().transform((x) => x.length),
         },
         { label: 'v4-default', schema: () => z4.string().default('x') },
+        // A custom format is a predicate under a name.
+        {
+            label: 'v4-string-format',
+            schema: () => z4.stringFormat('id', () => true),
+        },
     ],
 };
 
@@ -183,6 +188,90 @@ describe('@stitchapi/fingerprint-zod', () => {
         ]) {
             expect(token(coercing)).not.toBe(token(strict));
         }
+    });
+
+    // Constraints Zod keeps on the def itself, outside `checks`. Each pair accepts
+    // or produces different values, so it must never share a token (an abstain,
+    // `null`, is as good as a different token).
+    it.each<[string, unknown, unknown]>([
+        [
+            'v3 array min',
+            z.array(z.string()).min(1),
+            z.array(z.string()).min(5),
+        ],
+        [
+            'v3 array max',
+            z.array(z.string()).max(1),
+            z.array(z.string()).max(5),
+        ],
+        [
+            'v3 array length',
+            z.array(z.string()).length(1),
+            z.array(z.string()).length(5),
+        ],
+        ['v3 set min', z.set(z.string()).min(1), z.set(z.string()).min(5)],
+        ['v3 set max', z.set(z.string()).max(1), z.set(z.string()).max(5)],
+        ['v3 set size', z.set(z.string()).size(1), z.set(z.string()).size(5)],
+        ['int', z4.number(), z4.int()],
+        ['int32', z4.int(), z4.int32()],
+        ['uint32', z4.int32(), z4.uint32()],
+        ['float32', z4.number(), z4.float32()],
+        ['float64', z4.float32(), z4.float64()],
+        ['int64', z4.bigint(), z4.int64()],
+        ['uint64', z4.int64(), z4.uint64()],
+        ['url hostname', z4.url(), z4.url({ hostname: /a/ })],
+        ['url protocol', z4.url(), z4.url({ protocol: /^https$/ })],
+        ['url normalize', z4.url(), z4.url({ normalize: true })],
+        ['jwt alg', z4.jwt(), z4.jwt({ alg: 'HS256' })],
+        [
+            'partialRecord',
+            z4.record(z4.enum(['a']), z4.string()),
+            z4.partialRecord(z4.enum(['a']), z4.string()),
+        ],
+        [
+            'looseRecord',
+            z4.record(z4.string(), z4.string()),
+            z4.looseRecord(z4.string(), z4.string()),
+        ],
+        [
+            'xor',
+            z4.union([z4.string(), z4.string()]),
+            z4.xor([z4.string(), z4.string()]),
+        ],
+        [
+            'exactOptional',
+            z4.string().optional(),
+            z4.exactOptional(z4.string()),
+        ],
+        ...(
+            [
+                ['enum', z4.enum(['a'])],
+                ['null', z4.null()],
+                ['undefined', z4.undefined()],
+                ['any', z4.any()],
+                ['unknown', z4.unknown()],
+                ['never', z4.never()],
+                ['void', z4.void()],
+                ['nan', z4.nan()],
+            ] as const
+        ).map(([name, schema]): [string, unknown, unknown] => [
+            `refined ${name}`,
+            schema,
+            (schema as z4.ZodType).refine(() => false),
+        ]),
+    ])('separates %s', (_name, a, b) => {
+        const token = (schema: unknown): string | null =>
+            zodFingerprinter.fingerprint(schema as never).token;
+        expect(token(a)).not.toBeNull();
+        expect(token(b)).not.toBe(token(a));
+    });
+
+    it('gives `nonempty` and `min(1)` one token on a Zod 3 array', () => {
+        const token = (schema: unknown): string | null =>
+            zodFingerprinter.fingerprint(schema as never).token;
+        expect(token(z.array(z.string()).nonempty())).toBe(
+            token(z.array(z.string()).min(1)),
+        );
     });
 
     it('abstains (null) on an opaque refine but fingerprints its base shape', () => {

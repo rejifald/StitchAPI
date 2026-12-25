@@ -10,6 +10,7 @@ import { zodFingerprinter } from '../src';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { z as z3 } from 'zod/v3';
 import * as z from 'zod/v4';
 
 const goldenPath = fileURLToPath(new URL('./golden.json', import.meta.url));
@@ -28,6 +29,12 @@ const schemas: Record<string, () => unknown> = {
     array: () => z.array(z.string()),
     date: () => z.date(),
     'date-coerce': () => z.coerce.date(),
+    int: () => z.int(),
+    int32: () => z.int32(),
+    bigint: () => z.bigint(),
+    int64: () => z.int64(),
+    'v3-array-min1': () => z3.array(z3.string()).min(1),
+    'v3-array-min5': () => z3.array(z3.string()).min(5),
     'refined-abstains': () => z.object({ a: z.number() }).refine(() => true),
 };
 
@@ -41,6 +48,10 @@ const distinct: [string, string][] = [
     ['user', 'user-name-optional'],
     ['string', 'number'],
     ['date', 'date-coerce'],
+    ['number', 'int'],
+    ['int', 'int32'],
+    ['bigint', 'int64'],
+    ['v3-array-min1', 'v3-array-min5'],
 ];
 
 describe('Zod golden tokens', () => {

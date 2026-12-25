@@ -13,9 +13,9 @@
 // indistinguishable from a plain string. We therefore walk every nested node and
 // ABSTAIN (return `token: null`) the moment we hit a part we cannot soundly
 // capture: a transform codec (detected by `Symbol(TypeBox.Transform)`), an opaque
-// Kind (`Function`/`Constructor`/`Unsafe`/`Undefined`/`Void`), or a node that
-// carries no JSON-Schema discriminator at all (`Any`/`Unknown`/`Unsafe`, which all
-// serialise to `{}`). Abstaining is always sound — the response is then not
+// or user-registered Kind (`Function`/`Unsafe`/a `TypeRegistry` kind/…), or a
+// node that carries no JSON-Schema discriminator at all (`Any`/`Unknown`/`Unsafe`,
+// which all serialise to `{}`). Abstaining is always sound — the response is then not
 // cached by default (or is re-validated on hit, when the caller opts in), rather
 // than trusted to a token that might collide across semantically-different
 // schemas. A false negative (same token, different contract)
@@ -40,19 +40,21 @@ const ABSTAIN = Symbol('abstain');
 const KIND = Symbol.for('TypeBox.Kind');
 const TRANSFORM = Symbol.for('TypeBox.Transform');
 
-// Kinds whose JSON Schema does NOT soundly capture their validation semantics:
-//  - Function/Constructor: `{ type: 'Function'|'Constructor', ... }` is not real
-//    JSON Schema; the callable contract isn't structurally hashable.
-//  - Unsafe: an escape hatch — arbitrary opaque shape.
-//  - Undefined/Void: validate `undefined`/nothing; not a cache-relevant shape and
-//    `Undefined` even serialises to a non-standard `{ type: 'undefined' }`.
-const OPAQUE_KINDS = new Set([
-    'Function',
-    'Constructor',
-    'Unsafe',
-    'Undefined',
-    'Void',
-]);
+// The built-in kinds whose JSON Schema captures their validation. A node of any
+// other kind abstains:
+//  - a kind registered in `TypeRegistry` is checked by the user's function, while
+//    its JSON can look exactly like a built-in's;
+//  - Function/Constructor: not real JSON Schema, so the callable contract isn't
+//    structurally hashable;
+//  - Unsafe: an escape hatch — arbitrary opaque shape;
+//  - Undefined/Void: validate `undefined`/nothing; not a cache-relevant shape.
+const KNOWN_KINDS = new Set(
+    (
+        'Any Array AsyncIterator BigInt Boolean Date Import Integer Intersect ' +
+        'Iterator Literal Never Not Null Number Object Promise Record Ref ' +
+        'RegExp String Symbol TemplateLiteral This Tuple Uint8Array Union Unknown'
+    ).split(' '),
+);
 
 // A node must carry at least one JSON-Schema discriminator to be representable.
 // `Any`/`Unknown`/`Unsafe` all serialise to `{}` (none of these present) → abstain.
@@ -81,7 +83,7 @@ function assertRepresentable(node: AnyRec): void {
         throw ABSTAIN;
     }
     const kind = node[KIND as unknown as string];
-    if (typeof kind === 'string' && OPAQUE_KINDS.has(kind)) throw ABSTAIN;
+    if (typeof kind !== 'string' || !KNOWN_KINDS.has(kind)) throw ABSTAIN;
     // No JSON-Schema discriminator → nothing structural to hash (Any/Unknown/Unsafe).
     if (!DISCRIMINATORS.some((d) => d in node)) throw ABSTAIN;
 }
@@ -149,9 +151,9 @@ export const typeboxFingerprinter: SchemaFingerprinter = {
     range: '^0.34.0',
     fingerprint(schema) {
         try {
-            // `tbfp1` tags the descriptor format: bump it to force a one-time,
+            // `tbfp2` tags the descriptor format: bump it to force a one-time,
             // safe re-fingerprint if the descriptor scheme ever changes.
-            const token = hash(`tbfp1|${describeRoot(schema)}`);
+            const token = hash(`tbfp2|${describeRoot(schema)}`);
             return { token, strength: 'strong' };
         } catch {
             // ABSTAIN sentinel or any unexpected introspection failure → abstain.

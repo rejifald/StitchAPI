@@ -67,6 +67,19 @@ const OPAQUE_ACTIONS = new Set([
     'transform',
 ]);
 
+// The keys of an action that `action` reads by name, or that don't decide what is
+// valid (`expects` and `message` word the error; `async` and `~run` carry it out).
+const ACTION_KEYS = new Set([
+    'kind',
+    'type',
+    'reference',
+    'async',
+    'expects',
+    'message',
+    'requirement',
+    '~run',
+]);
+
 // Describe one pipe ACTION (a validation/transformation step). Abstains on any
 // transformation, any opaque-typed action, or a function-valued requirement.
 function action(a: unknown): string {
@@ -87,7 +100,13 @@ function action(a: unknown): string {
         throw ABSTAIN;
     const req =
         'requirement' in act ? `=${stableJson(act['requirement'])}` : '';
-    return `${type}${req}`;
+    // Some actions take a parameter beside `requirement` (`locales` on the word
+    // actions). Fold in every other key, so a new one can't slip through.
+    const rest = Object.entries(act).filter(([k]) => !ACTION_KEYS.has(k));
+    const params = rest.length
+        ? `;${stableJson(Object.fromEntries(rest))}`
+        : '';
+    return `${type}${req}${params}`;
 }
 
 // Describe every ACTION of a pipe. `pipe[0]` is the base schema, described by the

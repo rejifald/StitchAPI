@@ -11,7 +11,7 @@
 // LOGIC is what this package proves.
 import { typeboxFingerprinter } from '../src';
 
-import { Type } from '@sinclair/typebox';
+import { Kind, Type } from '@sinclair/typebox';
 import type { TSchema } from '@sinclair/typebox';
 import { conformance } from 'stitchapi/testing';
 import type { FingerprintFixtures } from 'stitchapi/testing';
@@ -198,6 +198,25 @@ const fixtures: FingerprintFixtures = {
             schema: () => std(Type.Function([Type.String()], Type.Number())),
         },
         { label: 'unsafe', schema: () => std(Type.Unsafe({})) },
+        // A user-registered kind is checked by the function in `TypeRegistry`.
+        // Its JSON Schema can look exactly like a built-in's.
+        {
+            label: 'custom-kind',
+            schema: () =>
+                std(Type.Unsafe({ [Kind]: 'EvenLength', type: 'string' })),
+        },
+        {
+            label: 'custom-kind-nested',
+            schema: () =>
+                std(
+                    Type.Object({
+                        a: Type.Unsafe({
+                            [Kind]: 'EvenLength',
+                            type: 'string',
+                        }),
+                    }),
+                ),
+        },
     ],
 };
 

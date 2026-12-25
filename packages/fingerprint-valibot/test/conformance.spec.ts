@@ -240,6 +240,24 @@ describe('@stitchapi/fingerprint-valibot', () => {
         expect(valibotFingerprinter.range).toBe('^1.0.0');
     });
 
+    // The word actions keep their locale beside `requirement`.
+    it.each([
+        ['words', v.words],
+        ['minWords', v.minWords],
+        ['maxWords', v.maxWords],
+        ['notWords', v.notWords],
+    ])('separates `%s` by locale', (_name, action) => {
+        const token = (locale: string): string | null =>
+            valibotFingerprinter.fingerprint(
+                v.pipe(
+                    v.string(),
+                    (action as typeof v.words)(locale, 2),
+                ) as never,
+            ).token;
+        expect(token('en')).not.toBeNull();
+        expect(token('ja')).not.toBe(token('en'));
+    });
+
     it('reads the actions of a nested pipe', () => {
         const token = (schema: unknown): string | null =>
             valibotFingerprinter.fingerprint(schema as never).token;

@@ -13,7 +13,8 @@ token. The token changes iff the schema's validation/shape semantics change. It 
 an **allowlist**: it abstains (returns `token: null`) on anything it can't
 soundly capture — a `Type.Transform`
 codec (detected via its symbol, recursively, since it is invisible to
-`JSON.stringify`) and opaque kinds (`Function`/`Constructor`/`Unsafe`/…).
+`JSON.stringify`) and opaque or user-registered kinds (`Function`/`Constructor`/`Unsafe`/a
+`TypeRegistry` kind/…).
 
 An abstain means **the response is not cached** by default: every call goes to
 the server. To cache it anyway, set `cache.fingerprint` to a version string that

@@ -11,5 +11,11 @@
     "array": "4dfebd8534b2a2548ce8f38d07ab2fa0",
     "date": "feafec290c2f3e9d0702f6bc38721f88",
     "date-coerce": "d1af60f28d5dbf926e04669caa5c70fd",
+    "int": "3a147787ebd858bb5b78dec6850a01ce",
+    "int32": "511d40a1c107547b8de8de41f3878f44",
+    "bigint": "8be1b23e6081548f01897d74203ed1ab",
+    "int64": "2f384138130a157a3e3f2eb02b1a90c3",
+    "v3-array-min1": "76f46051c93655bb724253254a127afb",
+    "v3-array-min5": "a0d457c3944dab2185093710ccaf25b7",
     "refined-abstains": null
 }
