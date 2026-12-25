@@ -76,8 +76,10 @@ downloadAll(urls, {
 });
 ```
 
-An item that sets its own `auth` or `headers` always sends them. With credentials but no `baseUrl` in
-`defaults`, `trusted` is required: without it they are sent nowhere, and the batch warns. A custom
+An item that sets its own `auth` or `headers` always sends them, and one that sets either to `undefined`
+goes without the shared one. The `baseUrl` must be absolute, since a relative one names no origin. With
+credentials but no absolute `baseUrl` in `defaults`, `trusted` is required: without it they are sent
+nowhere, and the batch warns. A custom
 `adapter` or a hook that adds a credential is your own code, and this rule doesn't reach it.
 
 ## Control
@@ -140,12 +142,19 @@ Every item has three limits, so a slow or endless response can't hold a slot or 
 | Limit         | Default                    | Change it                                                    |
 | ------------- | -------------------------- | ------------------------------------------------------------ |
 | No new bytes  | `idle: '5m'`               | `idle: '30s'`, or `Infinity` for none                        |
-| Total time    | `timeout: { total: '1h' }` | your own `timeout`, on the item or under `defaults`          |
+| Total time    | `timeout: { total: '1h' }` | your own `timeout`, or `timeout: undefined` for none         |
 | Response size | `body: '1gb'`              | `body: '50mb'` (≡ `{ max: '50mb' }`), or `Infinity` for none |
 
 An item over `body` is aborted as soon as the declared or the received size passes the limit, and
 rejects with a `DownloadTooLargeError`, code `TOO_LARGE`, not retryable. The limit is per item, and up
 to `concurrency` items buffer at once.
+
+Set `timeout` on an item, or under `defaults` for the whole batch. `timeout: { total: Infinity }` doesn't
+lift the limit: a timer holds at most 24 days, and an item with a longer `total` fails at once. An item
+whose `timeout` is `undefined` has no limit on its total time, also when `defaults` sets one. (Where
+TypeScript's `exactOptionalPropertyTypes` rejects that, `'24d'` is the longest `total`.)
+
+The limits and `cancel` end a request through its `signal`, so a custom `adapter` has to honour it.
 
 ## Error classification
 

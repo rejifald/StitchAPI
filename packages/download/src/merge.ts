@@ -10,18 +10,26 @@ import { download } from 'stitchapi/download';
 /**
  * `cfg` with its `extends` fragments folded in, so that an endpoint or a credential that lives in a
  * fragment is seen too. Core composes; a stitch carries the full composed config on `__rawConfig`
- * (`__config` is the redacted view).
+ * (`__config` is the redacted view). Composing drops a field set to `undefined`, which here means
+ * "without the shared one", so those fields are put back.
  */
 export const flatConfig = (
     cfg: Partial<StitchConfig>,
 ): Partial<StitchConfig> =>
     cfg.extends === undefined
         ? cfg
-        : (
-              download(cfg) as unknown as {
-                  __rawConfig: Partial<StitchConfig>;
-              }
-          ).__rawConfig;
+        : {
+              ...Object.fromEntries(
+                  Object.entries<unknown>(cfg).filter(
+                      ([, v]) => v === undefined,
+                  ),
+              ),
+              ...(
+                  download(cfg) as unknown as {
+                      __rawConfig: Partial<StitchConfig>;
+                  }
+              ).__rawConfig,
+          };
 
 /** Scheme, host and port of a URL; `undefined` when it has no host. */
 const originOf = (url: string): string | undefined => {
@@ -47,18 +55,23 @@ export function checkShared(
     shared: Partial<StitchConfig>,
     trusted?: string | string[],
 ): void {
-    for (const url of [trusted ?? []].flat())
-        if (originOf(url) === undefined)
+    const list = [trusted ?? []].flat();
+    for (const url of list)
+        // No origin, or one with a wildcard, which would match nothing.
+        if (originOf(url)?.includes('*') !== false)
             throw new TypeError(
                 `bad trusted: ${JSON.stringify(url)} is not an origin like 'https://cdn.example.com'`,
             );
+    const base = shared.url ?? shared.baseUrl ?? '';
     if (
         (shared.auth ?? boundHeaders(shared)[0]) !== undefined &&
-        (shared.url ?? shared.baseUrl ?? trusted) === undefined
+        list.length === 0 &&
+        typeof base === 'string' &&
+        originOf(base) === undefined
     )
         console.warn(
-            '@stitchapi/download: `defaults` sets `auth` or `headers` but no `baseUrl`, so they are ' +
-                'sent to no origin. Set `defaults.baseUrl`, or list the origins in `trusted`.',
+            '@stitchapi/download: `defaults` sets `auth` or `headers` but no absolute `baseUrl`, so they ' +
+                'are sent to no origin. Set `defaults.baseUrl`, or list the origins in `trusted`.',
         );
 }
 
@@ -75,11 +88,11 @@ export function guardShared(
     own: Partial<StitchConfig>,
     trusted: string | string[] = [],
 ): { auth?: AuthStrategy } {
-    // An item's own `headers` replace the shared ones, so there are none left to hold back.
-    const names = own.headers ? [] : boundHeaders(shared);
-    if (names.length === 0 && (own.auth ?? shared.auth) === own.auth) return {};
+    // An item's own `headers` and `auth` replace the shared ones, also when they are `undefined`.
+    const names = 'headers' in own ? [] : boundHeaders(shared);
+    const auth = 'auth' in own ? own.auth : shared.auth;
+    if (names.length === 0 && auth === own.auth) return {};
 
-    const auth = own.auth ?? shared.auth;
     let applies = true;
     return {
         auth: {
@@ -91,7 +104,7 @@ export function guardShared(
                 ].map(originOf);
                 const origin = originOf(req.url);
                 const kept = origin !== undefined && home.includes(origin);
-                applies = kept || own.auth !== undefined;
+                applies = kept || 'auth' in own;
                 if (!kept)
                     req.headers = Object.fromEntries(
                         Object.entries(req.headers).filter(
@@ -119,7 +132,7 @@ const refs = new WeakMap<object, number>();
 let refCount = 0;
 
 const tokenOf = (field: string, value: unknown): unknown => {
-    if (field === 'headers')
+    if (field === 'headers' && value !== undefined)
         // Folded to one spelling per name, the later one winning, as the engine folds them.
         return Object.entries(
             Object.fromEntries(
@@ -161,8 +174,10 @@ export function shareKey(
             target === false ? { id: explicitId } : target,
             fields
                 .filter(
+                    // `undefined` counts where it turns a shared field off.
                     ([field, v]) =>
-                        v !== undefined && !NOT_COMPARED.test(field),
+                        (v !== undefined || field in shared) &&
+                        !NOT_COMPARED.test(field),
                 )
                 .map(([field, v]) => [field, tokenOf(field, v)])
                 .sort(),

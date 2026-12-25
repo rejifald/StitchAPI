@@ -124,6 +124,47 @@ describe('shared credentials stay on their origin', () => {
         ).toEqual({ 'x-api-key': 'MINE' });
     });
 
+    // `exactOptionalPropertyTypes` is on in this repo, and off for most callers.
+    const without = (field: string): DownloadRequest => ({
+        path: '/a',
+        [field]: undefined,
+    });
+
+    test('a field set to `undefined` goes without the shared one', async () => {
+        const accept = 'application/pdf';
+        const authorization = 'Bearer SHARED';
+        expect(await send(without('auth'))).toEqual({
+            'x-api-key': 'KEY',
+            accept,
+        });
+        expect(await send(without('headers'))).toEqual({ authorization });
+
+        // The same for an item with a fragment, and for the fragments of `defaults`.
+        const extended = {
+            ...(without('auth') as object),
+            extends: { retry: { attempts: 1 } },
+        };
+        expect(await send(extended)).toEqual({ 'x-api-key': 'KEY', accept });
+        const defaults = {
+            baseUrl: HOME,
+            extends: { auth: shared.auth },
+        };
+        expect(await send({ path: '/a' }, defaults)).toEqual({ authorization });
+        expect(await send(without('extends'), defaults)).toEqual({});
+    });
+
+    test('an item without the shared `auth` does not share a request that has it', async () => {
+        const { adapter, sent } = wire();
+        await downloadAll([{ path: '/a' }, without('auth')], {
+            dedupe: true,
+            defaults: { ...shared, adapter },
+        });
+        expect(sent.map((r) => r.headers['authorization'])).toEqual([
+            'Bearer SHARED',
+            undefined,
+        ]);
+    });
+
     test('a fragment under `defaults` is held to the same rule', async () => {
         const defaults = { extends: shared };
         expect(await send({ path: '/a' }, defaults)).toMatchObject({
@@ -175,12 +216,22 @@ describe('shared credentials stay on their origin', () => {
         expect(warn).toHaveBeenCalledTimes(1);
         await send(`${HOME}/a`, { auth }, { trusted: HOME });
         await send(`${HOME}/a`, { headers: { accept: '*/*' } });
+        await send({ path: '/a' }, { auth, baseUrl: () => HOME });
         expect(warn).toHaveBeenCalledTimes(1);
+
+        // A relative `baseUrl` has no origin, and an empty list names none.
+        expect(await send({ path: '/a' }, { auth, baseUrl: '/api' })).toEqual(
+            {},
+        );
+        expect(warn).toHaveBeenCalledTimes(2);
+        await send(`${HOME}/a`, { auth }, { trusted: [] });
+        expect(warn).toHaveBeenCalledTimes(3);
         warn.mockRestore();
 
-        expect(() => new DownloadManager({ trusted: 'api.test' })).toThrow(
-            /bad trusted/,
-        );
+        for (const trusted of ['api.test', 'https://*.api.test'])
+            expect(() => new DownloadManager({ trusted })).toThrow(
+                /bad trusted/,
+            );
     });
 });
 
@@ -532,11 +583,154 @@ describe('limits on one item', () => {
                     message: expect.stringMatching(/timed out/) as string,
                 },
             });
-            expect(await run({ timeout: { total: '2h' } })).toMatchObject({
-                error: { status: 503 },
-            });
+            const longer = { timeout: { total: '2h' } };
+            const none = {
+                timeout: undefined,
+            } as unknown as Partial<StitchConfig>;
+            for (const timeout of [longer, none])
+                expect(await run(timeout)).toMatchObject({
+                    error: { status: 503 },
+                });
+            // On the item, it lifts the one from `defaults` too.
+            now.mockReturnValue(start);
+            const [result] = await downloadAll(
+                [{ url: `${HOME}/a`, ...none }],
+                {
+                    defaults: {
+                        adapter: slow,
+                        retry: { attempts: 2 },
+                        timeout: '1m',
+                    },
+                },
+            );
+            expect(result).toMatchObject({ error: { status: 503 } });
         } finally {
             now.mockRestore();
         }
+    });
+});
+
+describe('a callback that throws does not stop the batch', () => {
+    // The scheduler lets the exception out where it runs: out of `add()` / `cancel()`, or as an
+    // unhandled rejection when a response settled the item.
+    const unhandled: unknown[] = [];
+    const collect = (err: unknown): void => {
+        unhandled.push(err);
+    };
+    let others: ((err: unknown, promise: Promise<unknown>) => void)[];
+    beforeEach(() => {
+        unhandled.length = 0;
+        others = process.listeners('unhandledRejection');
+        process.removeAllListeners('unhandledRejection');
+        process.on('unhandledRejection', collect);
+    });
+    afterEach(() => {
+        process.removeAllListeners('unhandledRejection');
+        for (const listener of others)
+            process.on('unhandledRejection', listener);
+    });
+    const oops = new Error('callback');
+    const url = `${HOME}/a`;
+
+    test.each([false, true])('onItemStart, dedupe: %s', async (dedupe) => {
+        const { adapter, sent } = wire();
+        const mgr = new DownloadManager({
+            concurrency: 1,
+            dedupe,
+            defaults: { adapter },
+            onItemStart: (id) => {
+                if (id === url) throw oops;
+            },
+        });
+        expect(() => mgr.add(url)).toThrow(oops);
+        const next = mgr.add({ url });
+        expect((await next.done).status).toBe('fulfilled');
+        await mgr.drained();
+        expect((await mgr.results()).map((r) => r.status)).toEqual([
+            'fulfilled',
+            'fulfilled',
+        ]);
+        expect(sent).toHaveLength(2);
+    });
+
+    test.each([false, true])('onItemSettled, dedupe: %s', async (dedupe) => {
+        const { adapter } = wire();
+        const mgr = new DownloadManager({
+            concurrency: 2,
+            dedupe,
+            defaults: { adapter },
+            onItemSettled: () => {
+                throw oops;
+            },
+        });
+        // Two that may share a request, and one that waits for a slot.
+        const handles = [url, url, `${HOME}/b`].map((u) => mgr.add(u));
+        const results = await Promise.all(handles.map((h) => h.done));
+        expect(results.map((r) => r.status)).toEqual([
+            'fulfilled',
+            'fulfilled',
+            'fulfilled',
+        ]);
+        await mgr.drained();
+        await tick();
+        expect(unhandled).toEqual([oops, oops, oops]);
+    });
+
+    test('onProgress', async () => {
+        const mgr = new DownloadManager({
+            concurrency: 1,
+            defaults: { adapter: wire().adapter },
+            onProgress: () => {
+                throw oops;
+            },
+        });
+        const handles = [url, `${HOME}/b`].map((u) => mgr.add(u));
+        for (const { done } of handles)
+            expect((await done).status).toBe('fulfilled');
+        await mgr.drained();
+        await tick();
+        expect(unhandled).toEqual([oops, oops]);
+    });
+
+    test('cancelling everything still reaches every item', async () => {
+        const mgr = new DownloadManager({
+            concurrency: 1,
+            defaults: { adapter: wire({ hold: true }).adapter },
+            onItemSettled: ({ id }) => {
+                if (id === 'b') throw oops;
+            },
+        });
+        const handles = ['a', 'b', 'c'].map((id) => mgr.add({ id, url }));
+        expect(() => {
+            mgr.cancel();
+        }).toThrow(oops);
+        for (const { done } of handles)
+            expect((await done).status).toBe('cancelled');
+        await mgr.drained();
+    });
+});
+
+describe('cancelling with an adapter that ignores `signal`', () => {
+    test('under `dedupe` every item settles at once and frees its slot', async () => {
+        const clock = manualClock(0);
+        const clear = vi.spyOn(clock, 'clearTimer');
+        const never: Adapter = () => new Promise(() => undefined);
+        const url = `${HOME}/a`;
+        const mgr = new DownloadManager({
+            clock,
+            concurrency: 2,
+            dedupe: true,
+            defaults: { adapter: wire().adapter },
+        });
+        const stuck = [1, 2].map(() => mgr.add({ url, adapter: never }));
+        const next = mgr.add(`${HOME}/b`);
+        await tick();
+        for (const handle of stuck) {
+            handle.cancel();
+            expect((await handle.done).status).toBe('cancelled');
+        }
+        expect(clear).toHaveBeenCalled(); // the idle timer of the abandoned request
+        expect((await next.done).status).toBe('fulfilled');
+        await mgr.drained();
     });
 });

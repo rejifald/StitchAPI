@@ -178,8 +178,14 @@ export class DownloadManager {
         // one just gave its slot up.
         const queued = this.#queue;
         this.#queue = [];
+        const thrown: unknown[] = [];
         for (const item of [...queued, ...this.#items.values()])
-            this.#cancelItem(item);
+            try {
+                this.#cancelItem(item);
+            } catch (err) {
+                thrown.push(err); // from a callback: the other items are cancelled all the same
+            }
+        if (thrown.length > 0) throw thrown[0];
     }
 
     /**
@@ -235,13 +241,13 @@ export class DownloadManager {
         const { id, flight } = item;
         if (item.result) return;
         if (flight?.items.size === 1) {
-            // The last one waiting on this request. The rejection settles the item, which is what
-            // frees its slot.
-            item.cancelled = true;
+            // The last one waiting on this request. Without `dedupe` the rejection settles the
+            // item, so its slot is freed when the request has ended.
+            item.cancelled = !this.#opts.dedupe;
             this.#abort(flight, new DownloadCancelledError());
-            return;
+            if (item.cancelled) return;
         }
-        // Still queued, or one of several sharing a request that goes on without it.
+        // Still queued, or a sharer, which never waits for the shared request to end.
         this.#queue = this.#queue.filter((queued) => queued !== item);
         this.#settle(item, { id, status: 'cancelled' });
     }
@@ -249,6 +255,7 @@ export class DownloadManager {
     // Let go of the key FIRST, so that no later duplicate joins a dying request.
     #abort(flight: Flight, reason: StitchError): void {
         this.#unregister(flight);
+        this.#clearIdle(flight);
         flight.ctrl.abort(reason);
     }
 
@@ -271,7 +278,7 @@ export class DownloadManager {
 
     #start(item: Item): void {
         const key = this.#opts.dedupe
-            ? shareKey(this.#shared, item.config, item.explicitId)
+            ? shareKey(this.#sharedFor(item), item.config, item.explicitId)
             : undefined;
         const joined = key === undefined ? undefined : this.#flights.get(key);
         const flight: Flight = joined ?? {
@@ -283,9 +290,15 @@ export class DownloadManager {
         flight.items.add(item);
         item.flight = flight;
         this.#active++;
-        this.#opts.onItemStart?.(item.id);
-        // A follower reuses the request in flight: nothing more goes on the wire for it.
-        if (!joined) void this.#launch(flight, item);
+        try {
+            this.#opts.onItemStart?.(item.id);
+        } finally {
+            // Also when the callback throws: the item holds a slot, and others may have joined it.
+            // A follower reuses the request in flight, and one that nobody waits on any more
+            // (cancelled in the callback) is not sent.
+            if (!joined && flight.items.size > 0)
+                void this.#launch(flight, item);
+        }
     }
 
     /** Send a flight's one request, and settle every item that still waits on it when it ends. */
@@ -320,17 +333,23 @@ export class DownloadManager {
         // finished request. Dedupe coalesces requests IN FLIGHT; it is not a cache.
         this.#unregister(flight);
         for (const item of [...flight.items])
-            this.#settle(
-                item,
-                item.cancelled
-                    ? { id: item.id, status: 'cancelled' }
-                    : resultOf(item.id),
-            );
+            // A promise each, so that a callback that throws is reported as an unhandled rejection
+            // and the next item still settles.
+            void new Promise<void>((resolve) => {
+                this.#settle(
+                    item,
+                    item.cancelled
+                        ? { id: item.id, status: 'cancelled' }
+                        : resultOf(item.id),
+                );
+                resolve();
+            });
     }
 
     #configFor(item: Item, flight: Flight): Partial<StitchConfig> {
         const own = flatConfig(item.config);
-        const inherited: Hooks = { ...this.#shared.hooks, ...own.hooks };
+        const shared = this.#sharedFor(item);
+        const inherited: Hooks = { ...shared.hooks, ...own.hooks };
         // Deliberately UNANNOTATED. The `hooks` config slot is `AtLeastOne<Hooks>` (P20, #507):
         // an all-optional `Hooks` annotation no longer satisfies it, because nothing in that type
         // proves a key is present. The inferred type does — `onError` is assigned right here, so it
@@ -346,11 +365,21 @@ export class DownloadManager {
         return {
             // The outer bound for an item whose config sets no `timeout` of its own.
             timeout: { total: '1h' },
-            ...this.#shared,
+            ...shared,
             ...own,
-            ...guardShared(this.#shared, own, this.#opts.trusted),
+            ...guardShared(shared, own, this.#opts.trusted),
             hooks,
         };
+    }
+
+    /** The `defaults` under an item: without their fragments when the item sets `extends: undefined`. */
+    #sharedFor({ config }: Item): Partial<StitchConfig> {
+        const { defaults } = this.#opts;
+        return defaults?.extends !== undefined &&
+            config.extends === undefined &&
+            'extends' in config
+            ? Object.assign({}, defaults, { extends: undefined })
+            : this.#shared;
     }
 
     #onProgress(flight: Flight, p: AdapterProgress): void {
@@ -421,9 +450,16 @@ export class DownloadManager {
         else this.#progress.dropped(item);
 
         item.resolve(result);
-        this.#opts.onItemSettled?.(result);
-        this.#emitProgress();
-        this.#pump();
+        // A callback that throws must not stop the queue.
+        try {
+            this.#opts.onItemSettled?.(result);
+        } finally {
+            try {
+                this.#emitProgress();
+            } finally {
+                this.#pump();
+            }
+        }
     }
 
     #emitProgress(): void {

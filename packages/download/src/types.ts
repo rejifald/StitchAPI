@@ -112,15 +112,21 @@ export interface BatchOptions {
      * `auth` and `headers` given here are sent only to the origin of the `baseUrl` (or `url`) given
      * here, and to the origins in {@link BatchOptions.trusted}. An item that resolves anywhere else is
      * requested without them, apart from `accept`, `accept-language`, `content-language` and
-     * `content-type`. What an item sets itself always goes with that item.
+     * `content-type`. What an item sets itself always goes with that item, and a field it sets to
+     * `undefined` turns the shared one off. The `baseUrl` must be absolute: a relative one names no
+     * origin. A thunk is read again to find the origin, so if it changes hosts between reads, a
+     * request to the earlier host goes without the shared `auth` and `headers`.
      *
      * With no `timeout` here or on the item, an item gets `timeout: { total: '1h' }`.
+     * `timeout: undefined`, here or on the item, means no limit. `{ total: Infinity }` does not: a
+     * timer holds at most 24 days, and an item with a longer `total` fails at once.
      */
     defaults?: Partial<StitchConfig>;
     /**
      * More origins that may receive the `auth` and `headers` of {@link BatchOptions.defaults}:
      * `'https://cdn.example.com'`, or a list. Scheme, host and port must all match; any path is
-     * ignored. There is no wildcard. Needed when `defaults` carries credentials and no `baseUrl`.
+     * ignored. There is no wildcard. Needed when `defaults` carries credentials and no absolute
+     * `baseUrl`.
      */
     trusted?: string | string[];
     /**

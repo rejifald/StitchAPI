@@ -82,7 +82,7 @@ function bareName(name: string | undefined): string | undefined {
         ?.replace(/\p{Cc}/gu, '')
         .split(/[\\/]/)
         .pop()
-        ?.replace(/^(?:[a-z]:)+/i, '')
+        ?.replace(/^(?:\s*[a-z]:)+/i, '')
         .trim();
     return bare === undefined || /^[.\s]*$/.test(bare) ? undefined : bare;
 }
