@@ -33,6 +33,8 @@ export interface XhrLike {
     onload: (() => void) | null;
     onerror: (() => void) | null;
     onabort: (() => void) | null;
+    /** React Native reports a native timeout here, and not to `onerror`. */
+    ontimeout?: (() => void) | null;
     onprogress: ((e: XhrProgress) => void) | null;
     open(method: string, url: string, async: boolean): void;
     setRequestHeader(name: string, value: string): void;
@@ -125,6 +127,7 @@ export function xhrAdapter(XHR?: XhrLikeCtor): Adapter {
             xhr.onerror = () => {
                 reject(new Error('xhrAdapter: network error'));
             };
+            xhr.ontimeout = xhr.onerror;
             xhr.onabort = () => {
                 reject(
                     req.signal?.aborted

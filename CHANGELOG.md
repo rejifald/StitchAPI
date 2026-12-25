@@ -275,7 +275,8 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   (`@stitchapi/react-native`) `XMLHttpRequest` reaches `DONE` before it reports an error, so a
   network failure resolved as an empty `status: 0` response, or closed a half-received body as if it
   were whole. The call now rejects, or the body stream errors, on a native timeout too.
-  `reader.cancel()` also stops throwing on the already cancelled stream.
+  `reader.cancel()` also stops throwing on the already cancelled stream. `xhrAdapter`, which handles
+  its unary calls, no longer hangs on a native timeout: it rejects as on a network error.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the

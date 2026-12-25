@@ -1,7 +1,7 @@
 // The xhrAdapter (ADR 0005 Decision 9): a browser-only, zero-dep Adapter whose reason to exist
 // over fetchAdapter is UPLOAD progress (fetch can't report bytes sent). Driven here by an
 // injected fake XMLHttpRequest, since vitest runs in node (no XMLHttpRequest global).
-import { xhrAdapter } from '../src';
+import { stitch, xhrAdapter } from '../src';
 import type { AdapterProgress } from '../src/types';
 import type { XhrLikeCtor, XhrProgress } from '../src/xhr-adapter';
 
@@ -193,6 +193,26 @@ describe('xhrAdapter (ADR 0005 Decision 9)', () => {
         ).rejects.toThrow(/abort/i);
         // The cancelled request must never go out.
         expect(RealAbortXHR.last?.sentFlag).toBe(false);
+    });
+
+    // React Native reports a native timeout with `timeout` alone, never `error`.
+    test('a timeout rejects as a network error, and is retried like one', async () => {
+        let sends = 0;
+        class TimeoutXHR extends FakeXHR {
+            ontimeout: (() => void) | null = null;
+            override send(): void {
+                sends += 1;
+                queueMicrotask(() => this.ontimeout?.());
+            }
+        }
+        const get = stitch({
+            url: 'http://h/u',
+            adapter: xhrAdapter(TimeoutXHR as unknown as XhrLikeCtor),
+            retry: { attempts: 2, backoff: { base: 1 } },
+        });
+
+        await expect(get()).rejects.toThrow('xhrAdapter: network error');
+        expect(sends).toBe(2);
     });
 
     describe("abort surfaces the signal's reason", () => {
