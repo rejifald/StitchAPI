@@ -78,28 +78,28 @@ UploadComplete → InProgress → JobComplete | Failed | Aborted`, all at HTTP 2
 ## Evidence this bites real projects
 
 - **jsforce** — [`#298`](https://github.com/jsforce/jsforce/issues/298): "How to set
-  pollTimeout for Bulk job using alternative api method?" The polling timeout for
-  `waitForResults=true` is **hardcoded**; the documented workaround is to set
-  `waitForResults=false` and write your own polling loop.
+  pollTimeout for Bulk job using alternative api method?" The answer is a setting,
+  [`conn.bulk.pollTimeout`](https://github.com/jsforce/jsforce/blob/5c7ea596fcaf/src/api/bulk.ts#L816-L823) (default 30 s).
 - **go-salesforce** — [`#139`](https://github.com/k-capehart/go-salesforce/issues/139):
-  "Feature Request: Make bulk job polling timeout configurable" — larger datasets fail with
-  `context deadline exceeded`.
+  the one-minute limit was hardcoded when this was filed; it is now
+  [`WithBulkPollTimeout`](https://github.com/k-capehart/go-salesforce/blob/a2614d45b24b/config.go#L118-L127).
 - **salesforcer** — [`#13`](https://github.com/StevenMMortimer/salesforcer/issues/13):
-  "Error with Bulk Query After Timeout".
+  "Error with Bulk Query After Timeout". The limit is
+  [`max_attempts` × `interval_seconds`](https://github.com/StevenMMortimer/salesforcer/blob/6d8145799e84/R/bulk-query.R#L358-L359), both arguments.
 - **Salesforce** — [How bulk queries are processed](https://developer.salesforce.com/docs/atlas.en-us.api_asynch.meta/api_asynch/asynch_api_bulk_query_processing.htm)
   and [troubleshooting query timeouts](https://developer.salesforce.com/docs/atlas.en-us.api_asynch.meta/api_asynch/bulk_api_2_0_troubleshoot_query_timeouts.htm).
 - **Azure Architecture Center** — [Asynchronous Request-Reply](https://learn.microsoft.com/en-us/azure/architecture/patterns/asynchronous-request-reply),
   the canonical description of the pattern.
 
-Note what the three library issues have in common: the poll loop exists inside the SDK, its
-timeout is not configurable, and the escape hatch is _"turn the helper off and write the loop
-yourself."_ That is this scenario's signature — the helper is either too rigid or absent.
+What the three have in common: the SDK owns the poll loop and picks a default time limit that a
+big job can outlive. All three let you change it; the limit is configured in the SDK, apart from
+the retry, circuit breaking and tracing of the HTTP calls around it.
 
 ## The common solutions, and what each costs
 
 | Approach                                          | What it is                                            | Where it breaks                                                                                                                                                       |
 | ------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **SDK's built-in waiter** (`waitForResults=true`) | The vendor polls for you.                             | Hardcoded timeout (jsforce #298, go-salesforce #139). Fine until your job is big, then unfixable without abandoning the helper.                                       |
+| **SDK's built-in waiter** (`waitForResults=true`) | The vendor polls for you.                             | A time limit of its own (jsforce #298, go-salesforce #139). Configurable, but set apart from your retry, breaker and tracing setup.                                   |
 | **Hand-rolled `while` + `sleep`**                 | Poll, check state, sleep, repeat.                     | Correct and universal. Outside the HTTP client, so timeout, circuit breaking, and tracing see three unrelated calls rather than one operation.                        |
 | **Fixed-interval polling**                        | `setInterval` every 5 s.                              | Hammers the API for hour-long jobs and ignores `Retry-After`. The bill and the rate limit both notice.                                                                |
 | **Exponential backoff polling**                   | Double the gap up to a cap.                           | The right default when there's no `Retry-After` — but it must still be capped, or an hour-long job's last gap overshoots the finish by minutes.                       |

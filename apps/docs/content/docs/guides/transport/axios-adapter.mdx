@@ -51,6 +51,8 @@ anything else axios accepts — merged under every request and overridden by
 per-call values. It is the axios equivalent of
 [`fetchAdapter`'s `dispatcher`](/docs/guides/transport/fetch-adapter): where the
 fetch transport threads an undici `Agent`, this one hands your agent to axios.
+The options pass through unchecked, so a misspelled one (`maxRedirect` for
+`maxRedirects`) is ignored silently.
 
 Body encoding and response parsing come from the same helpers `fetchAdapter`
 uses, so json, form, and multipart go out byte-identical and the response decodes

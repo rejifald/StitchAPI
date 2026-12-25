@@ -12,6 +12,7 @@ import {
     Package,
     Terminal,
 } from 'lucide-react';
+import Link from 'next/link';
 
 const simplicity = [
     { icon: CloudOff, label: 'No infra' },
@@ -107,6 +108,17 @@ export function Hero() {
                                 Try the playground
                             </SecondaryButton>
                         </div>
+
+                        <p className="mt-4 text-sm text-fd-muted-foreground">
+                            Using TanStack Query? A stitch is your{' '}
+                            <code className="font-mono">queryFn</code>.{' '}
+                            <Link
+                                href="/docs/integrations/tanstack-query"
+                                className="font-medium text-stitch hover:text-stitch-strong"
+                            >
+                                See how they fit
+                            </Link>
+                        </p>
 
                         <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-3">
                             {simplicity.map(({ icon: Icon, label }) => (

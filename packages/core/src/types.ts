@@ -628,15 +628,37 @@ export type OneEndpointSpelling<C> = C extends { url: unknown }
  * Applied to `stitch` / `Seam.stitch` only. `graphql()` and `Seam.graphql()` select the surface
  * themselves and REQUIRE `document`, so the guard would be wrong there.
  *
- * Reads the COMPOSED config via {@link Layers}, so a surface inherited through `extends` counts —
- * `stitch({ extends: [gqlBase], document })` is legal when `gqlBase` supplies `kind`.
+ * The other half: `operationName` names an operation INSIDE `document`, so with the surface selected
+ * and no layer supplying a `document` it is just as dead — the surface would send an empty query.
+ * That is rejected too.
+ *
+ * Reads the COMPOSED config via {@link Layers}, so a surface or a `document` inherited through
+ * `extends` counts — `stitch({ extends: [gqlBase], document })` is legal when `gqlBase` supplies
+ * `kind`.
+ *
+ * RESIDUAL LIMITS of the `document` question. It fails open, as the sibling guards do: the error
+ * sits on the literal's `operationName`, so a name living entirely in a fragment is not reported.
+ * It also fails CLOSED: a `document` that the types cannot see (a `seam()`'s shared fragment, a
+ * widened `extends` list, a `Partial<StitchConfig>` fragment) does not count, so write it where the
+ * compiler can read it.
  */
 export type GraphqlOnlyOnGraphqlSurface<C> =
     AnyLayer<Layers<C>, { document: unknown }> extends true
         ? GraphqlSurfaceSomewhere<C>
         : AnyLayer<Layers<C>, { operationName: unknown }> extends true
-          ? GraphqlSurfaceSomewhere<C>
+          ? OperationNameWithoutDocument<C>
           : unknown;
+
+/**
+ * Tail of {@link GraphqlOnlyOnGraphqlSurface} for an `operationName` that no layer gives a
+ * `document`: a missing surface is reported first, otherwise the missing document.
+ */
+type OperationNameWithoutDocument<C> =
+    AnyLayer<Layers<C>, { kind: { id: 'graphql' } }> extends true
+        ? {
+              operationName?: ConfigError<'`operationName` names an operation inside `document`, and no layer supplies one — add `document`'>;
+          }
+        : GraphqlSurfaceSomewhere<C>;
 
 /** Shared tail of {@link GraphqlOnlyOnGraphqlSurface}: allow iff some layer selects the surface. */
 type GraphqlSurfaceSomewhere<C> =
@@ -1118,6 +1140,9 @@ export interface RetryOptions {
      * ignoring it means guessing at a number the server already told us. Set `false` to force the
      * computed curve regardless.
      *
+     * A zero, past or malformed value (anything but positive delta-seconds or a future HTTP-date)
+     * counts as no header, so the computed `backoff` applies: it never means "retry now".
+     *
      * There is deliberately NO ceiling on the honored wait — `timeout.total` already bounds every
      * sleep in the attempt loop (one patience budget, not two), and the wait aborts with the
      * request signal. A stitch with no `timeout.total` waits as long as the server asks.
@@ -1196,9 +1221,12 @@ export interface ThrottleOptions {
  * Options for one throttle `acquire`. `rateOnly` charges the rate limiter but takes NO concurrency
  * slot — for streaming surfaces (`sse`/`stream`), whose long-lived connection must not pin a slot
  * (ADR 0005 Decision 12). A rate-only acquire is NOT paired with a `release` (nothing was held).
+ * `signal` aborts when the caller gives up (its own abort, or `timeout.total`), so a gate that
+ * polls for a slot can stop. An acquire that rejects, for any reason, holds nothing.
  */
 export interface AcquireOptions {
     rateOnly?: boolean;
+    signal?: AbortSignal;
 }
 export interface TimeoutOptions {
     /**
