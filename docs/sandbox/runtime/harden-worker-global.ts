@@ -27,9 +27,9 @@
  * capabilities).
  *
  * Isolation note: this is defense against the in-realm escape, layered under the
- * CSP `connect-src 'self'` backstop (SEC-10..13). A worker_threads worker is not
- * a hard host-isolation boundary (see worker-main.node.ts) — this closes the
- * ambient-authority egress surface that IS reachable in both tiers.
+ * CSP `connect-src 'self'` backstop (SEC-10..13). In the Node tier it is a
+ * convenience and no boundary: `node:net` stays reachable there, and what holds the
+ * snippet is the process it runs in (see node-runner.ts).
  */
 
 /**

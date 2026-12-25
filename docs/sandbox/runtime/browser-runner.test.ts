@@ -20,7 +20,11 @@
  * Run with:  npx -y tsx docs/sandbox/runtime/browser-runner.test.ts
  */
 import type { RunEvent, RunResult } from '../component/runner';
-import { type WorkerLike, makeBrowserWorkerRunner } from './browser-runner';
+import {
+    MAX_TIMEOUT_MS,
+    type WorkerLike,
+    makeBrowserWorkerRunner,
+} from './browser-runner';
 import {
     type ProgressSink,
     type WorkerEnv,
@@ -798,6 +802,74 @@ async function runTests(): Promise<void> {
             result.error,
         );
         assert('SEC-22 settled (< 1s)', Date.now() - t0 < 1000);
+    }
+
+    // SEC-22 — a caller's timeoutMs is held to 1..MAX_TIMEOUT_MS; a value that is no
+    // finite number takes the default. The timer the runner sets is what counts.
+    {
+        const realSetTimeout = globalThis.setTimeout;
+        const limitFor = async (timeoutMs: number): Promise<number> => {
+            let limit = -1;
+            const runner = makeBrowserWorkerRunner({
+                transpileFn: passthroughTranspile,
+                workerFactory: () => ({
+                    onmessage: null,
+                    onerror: null,
+                    postMessage: () => {},
+                    terminate: () => {},
+                }),
+                defaultTimeoutMs: 1234,
+            });
+            globalThis.setTimeout = ((fn: () => void, ms: number) => {
+                limit = ms;
+                return realSetTimeout(fn, 0);
+            }) as typeof setTimeout;
+            try {
+                await runner.run({ code: '', timeoutMs });
+            } finally {
+                globalThis.setTimeout = realSetTimeout;
+            }
+            return limit;
+        };
+        const cases: [number, number][] = [
+            [2_147_483_647, MAX_TIMEOUT_MS],
+            [MAX_TIMEOUT_MS + 1, MAX_TIMEOUT_MS],
+            [400, 400],
+            [0, 1],
+            [-5, 1],
+            [Infinity, 1234],
+            [NaN, 1234],
+        ];
+        for (const [asked, expected] of cases) {
+            const got = await limitFor(asked);
+            assert(
+                `SEC-22 timeoutMs ${asked} → ${expected}`,
+                got === expected,
+                got,
+            );
+        }
+    }
+
+    // SEC-39d — a result message without its fields is an engine error; it does
+    // not throw out of the message handler.
+    {
+        const worker: WorkerLike = {
+            onmessage: null,
+            onerror: null,
+            postMessage: () => worker.onmessage?.({ data: { type: 'result' } }),
+            terminate: () => {},
+        };
+        const runner = makeBrowserWorkerRunner({
+            transpileFn: passthroughTranspile,
+            workerFactory: () => worker,
+        });
+        const result = await runner.run({ code: '' });
+        assert(
+            "SEC-39d malformed result → reason:'internal'",
+            result.error?.reason === 'internal' &&
+                /malformed/.test(result.error.message),
+            result,
+        );
     }
 
     // SEC-25 — signal abort terminates the REAL thread → reason:'abort'.

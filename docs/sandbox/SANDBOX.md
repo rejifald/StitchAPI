@@ -149,7 +149,8 @@ Implements `CodeRunner`; runs inside a **dedicated Web Worker**:
    isolation the old spec wanted from an iframe, with a kill switch the main thread
    can't offer).
 5. **Caps (FR7):** `timeoutMs` hard cap enforced by `worker.terminate()`; `signal`
-   wired to both the Worker and the in-flight sim fetch. A hung snippet is killed.
+   wired to both the Worker and the in-flight sim fetch. A hung snippet is killed. The
+   runner holds `timeoutMs` to 1–30,000 ms, whatever the caller asks for.
 6. **Errors (FR6):** transpile vs runtime separated into `RunError.phase`, with
    line/column when available; failures populate `result.error`, never reject `run()`.
 7. **Node-only shims:** when routed here with a shimmed surface, `keychain`/`env`
@@ -191,6 +192,40 @@ Because everything is mocked (no real secret/egress), the blast radius is small.
 time/mem caps). Weaker isolation than `isolated-vm`, acceptable for a no-network,
 no-secret sandbox. The `CodeRunner` contract makes this swap a single implementation.
 
+That holds for a pool behind a network policy of its own. A worker thread shares its
+process with everything else in it, so the local Node tier (6.3) does not use one.
+
+### 6.3 The local Node tier (built)
+
+`run_in_sandbox`, the tool of the `stitch-sandbox` MCP server, runs a snippet on the
+developer's own machine. Each run is a new Node process (`runtime/node-runner.ts`):
+
+| Contained                                                                                                             | Not contained                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Files, through Node: no reads but its own bundle, no writes                                                           | The network: `node:net` and the like open real connections, and can create a socket file where the user may write |
+| Child processes, worker threads, native addons, WASI, the inspector, changes to V8's flags                            | Signals to other processes of the same user                                                                       |
+| The environment and the working directory: both empty, the directory not writable                                     | Facts about the host, such as the user name and network addresses                                                 |
+| Time (5 s by default, 30 s at most), memory (256 MB heap, 512 MB in all) and output (1 MB): past a limit it is killed | Short bursts over the memory limit, which is read about 5 times a second                                          |
+
+**The left column holds against mistakes, not against intent.** The network and signals
+together can give a snippet the access that the user's other processes have. The server that
+runs the snippets keeps its own debugger closed; it cannot do so for other programs. Node
+says the same of its permission model. This is why the tool is registered only with
+`--unsafe-snippets`.
+
+- **Time** counts from the start of the process, so it includes the start of Node (a second
+  or more on a busy machine) and transpiling.
+- **Memory** on macOS is measured as address space. Space that is reserved and not used
+  counts, so a snippet that makes a `WebAssembly.Memory` of any size is over the limit there.
+- **When the server ends,** its snippet ends with it. If the server is killed outright, a
+  waiting snippet ends within about a second, and a busy one when the kernel's limit of 120 s
+  of CPU time is reached. On macOS that limit is a signal, which a program can handle.
+- **Every call gets a reply.** A result over 1 MB once written as JSON is an error that says so.
+
+The tier needs Linux or macOS and a Node that has `--permission`,
+`--no-experimental-sqlite` and `--freeze-flags-after-init` (Node 22.16 and 24 do). Anywhere
+else a run returns an error and the snippet does not start.
+
 ---
 
 ## 7. Security model (revised)
@@ -203,6 +238,8 @@ no-secret sandbox. The `CodeRunner` contract makes this swap a single implementa
   the old proxy design had to defend.
 - **Server blast radius = one capped, network-less isolate**, recycled per run, behind
   a rate limiter. The only untrusted-code-meets-our-infra point, and it is isolated.
+- **The local Node tier** (6.3) is not held to these lines: it can reach the network. It is
+  for code the developer would run anyway, and it is off until they turn it on.
 - **CSP** still matters for the eval in the browser; validate the `connect-src` +
   `worker-src` policy in the Phase-2 spike.
 

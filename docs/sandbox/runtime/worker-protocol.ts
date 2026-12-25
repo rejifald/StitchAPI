@@ -20,7 +20,12 @@
  * Like everything here, the payload is pure data / structured-cloneable — the
  * `RunEvent` shapes mirror the frozen `runner.ts` union, carried by value.
  */
-import type { LogLevel, RunEvent, StitchTraceEntry } from '../component/runner';
+import type {
+    LogLevel,
+    RunError,
+    RunEvent,
+    StitchTraceEntry,
+} from '../component/runner';
 import type { SimKnobs } from '../contracts/sim';
 
 /* -------------------------------------------------------------------------- */
@@ -30,7 +35,11 @@ import type { SimKnobs } from '../contracts/sim';
 /** The single message the runner posts to the worker to start a run. */
 export interface RunMessage {
     type: 'run';
-    /** Already-transpiled, runnable JS (R2 ran on the main thread). */
+    /**
+     * Already-transpiled, runnable JS (R2 ran on the main thread). On the Node
+     * tier it is the source as submitted: the child process transpiles it, so
+     * that work falls under the run's limits too (node-runner.ts).
+     */
     js: string;
     /**
      * Names of extra scope globals the worker should bind from its injected
@@ -101,6 +110,8 @@ export interface ResultMessage {
      * the terminate), never reported through this field.
      */
     error?: WireError;
+    /** Present iff the worker transpiled the source itself and that failed. */
+    transpileError?: RunError;
     /**
      * Structured trace of the `stitch()` calls made during the run, in
      * completion order (A2). Assembled by the worker body from the env's trace

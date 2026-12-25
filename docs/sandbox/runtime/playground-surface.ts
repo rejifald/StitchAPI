@@ -61,15 +61,15 @@ export const PLAYGROUND_SURFACE_NAMES = [
     // Transport + storage.
     'fetchAdapter',
     'memoryStore',
-    // Tracing (shimmed on the browser tier, real on node — present on both).
+    // Tracing (`createTrace` is a shim that writes nothing, on both tiers).
     'createTrace',
     'multiplex',
     // The OTLP pipeline is one namespace (sink/exporter/json). On the browser
     // tier it is the reconstructed object from shims/otlp-browser.
     'otlp',
     // Trace sinks. `loggerSink` is core's verbatim; `consoleSink`/`fileSink` are
-    // routed through the browser `createTrace` (see stitch-browser.ts) so they
-    // cannot re-enable core's console path or write silently to nowhere.
+    // the shims in shims/trace-sinks.ts on both tiers: they emit a notice and
+    // write nothing.
     'loggerSink',
     'consoleSink',
     'fileSink',

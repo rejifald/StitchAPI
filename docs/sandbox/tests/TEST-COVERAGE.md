@@ -48,13 +48,13 @@ Maps every SANDBOX §9 acceptance line and every SEC-xx invariant to its evidenc
 
 ### 3. Resource caps & kill switch (SEC-20..24)
 
-| ID                                                                             | Evidence                                                                                               | Gap |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --- |
-| **SEC-20** CPU-bound loop killed at `timeoutMs` → `reason:'timeout'`, resolves | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-20 (ThreadWorker `while(true){}`, < 1 s)       |     |
-| **SEC-21** Kill is enforced by terminating the execution context               | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-21 (host ticker kept going during loop)        |     |
-| **SEC-22** Sane default `timeoutMs` when caller omits it                       | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-22 (no `timeoutMs` still terminates)           |     |
-| **SEC-23** Memory-bomb contained (server isolate)                              | **server-deferred** — Phase-3 `isolated-vm`/`worker_threads` pool not yet implemented                  |     |
-| **SEC-24** Hard cap is preemptive, not cooperative                             | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-20/24 (loop never checks signal; still killed) |     |
+| ID                                                                             | Evidence                                                                                                                              | Gap |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | --- |
+| **SEC-20** CPU-bound loop killed at `timeoutMs` → `reason:'timeout'`, resolves | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-20 (ThreadWorker `while(true){}`, < 1 s)                                      |     |
+| **SEC-21** Kill is enforced by terminating the execution context               | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-21 (host ticker kept going during loop)                                       |     |
+| **SEC-22** Sane default `timeoutMs` when caller omits it                       | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-22 (no `timeoutMs` still terminates; a caller's value is held to the maximum) |     |
+| **SEC-23** Memory-bomb contained (server isolate)                              | **server-deferred** — Phase-3 `isolated-vm`/`worker_threads` pool not yet implemented                                                 |     |
+| **SEC-24** Hard cap is preemptive, not cooperative                             | **proven-by-R1-harness** — `browser-runner.test.ts` SEC-20/24 (loop never checks signal; still killed)                                |     |
 
 ### 4. Cancellation (SEC-25..27)
 
@@ -103,13 +103,18 @@ Maps every SANDBOX §9 acceptance line and every SEC-xx invariant to its evidenc
 | **SEC-44** Isolate recycled per run                                  | **server-deferred** |     |
 | **SEC-45** Hardened `worker_threads` fallback satisfies SEC-40/43/44 | **server-deferred** |     |
 
+These rows are about the hosted run-service. The local Node tier has its own suite,
+`runtime/node-runner.test.ts`: what its process is denied, that its network is open, its time,
+memory, CPU and output limits, the opt-in for the MCP tool, a reply for every request, and the end
+of a snippet with its server.
+
 ### 9. Dispatch safety (SEC-46..48)
 
-| ID                                                                    | Evidence                                                                                                                                             | Gap |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
-| **SEC-46** Node-only ref routes server (or browser+shim if no server) | **covered-in-node** — `integration.test.ts` check #15 (`keychain` → tier:server); `dispatch.test.ts` (D1) SEC-46 (shim notice added, no double-add)  |     |
-| **SEC-47** Ambiguous access → safe default browser, never server      | **covered-in-node** — `integration.test.ts` check #16 (computed access → ambiguous+browser); `dispatch.test.ts` (D1) SEC-47 (multiple dynamic forms) |     |
-| **SEC-48** Scan failure/malformed input → fail-safe browser           | **covered-in-node** — `integration.test.ts` check #18 (malformed → no throw, tier:browser); `dispatch.test.ts` (D1) SEC-48                           |     |
+| ID                                                                    | Evidence                                                                                                                                                        | Gap |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
+| **SEC-46** Node-only ref routes server (or browser+shim if no server) | **covered-in-node** — `integration.test.ts` check #15 (`keychain` → tier:server); `dispatch.test.ts` (D1) SEC-46 (shim notice added, no double-add)             |     |
+| **SEC-47** Ambiguous access → safe default browser, never server      | **covered-in-node** — `integration.test.ts` check #16 (computed access → ambiguous+browser); `dispatch.test.ts` (D1) SEC-47 (multiple dynamic forms)            |     |
+| **SEC-48** Scan failure/malformed input → fail-safe browser           | **covered-in-node** — `integration.test.ts` check #18 (malformed → no throw, tier:browser); `dispatch.test.ts` (D1) SEC-48 (also: source over the length limit) |     |
 
 ---
 

@@ -31,6 +31,29 @@ declare module '@babel/standalone' {
     ): TransformResult;
 }
 
+// Sucrase's own parser, which module-imports.ts reads the token list of. The
+// package ships types for its main entry only.
+declare module 'sucrase/dist/esm/parser/index.js' {
+    export interface SucraseToken {
+        type: number;
+        start: number;
+        end: number;
+    }
+    export function parse(
+        input: string,
+        isJSXEnabled: boolean,
+        isTypeScriptEnabled: boolean,
+        isFlowEnabled: boolean,
+    ): { tokens: SucraseToken[] };
+}
+
+declare module 'sucrase/dist/esm/parser/tokenizer/types.js' {
+    export const TokenType: Record<
+        '_import' | '_export' | 'regexp' | 'string' | 'template' | 'eof',
+        number
+    >;
+}
+
 // Node.js `process` — present in tsx/ts-node; shim so tsc accepts the test file.
 declare const process: {
     exit(code?: number): never;

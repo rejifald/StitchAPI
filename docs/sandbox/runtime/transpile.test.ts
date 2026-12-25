@@ -335,6 +335,115 @@ async function runTests(): Promise<void> {
         );
     }
 
+    /* (g) the gate parses, so text that only LOOKS like a literal hides nothing -
+     * Each snippet runs a real `import()` in the engine. `_transform` keeps the
+     * text as it is; the last ones go through Sucrase as a snippet does.
+     */
+    {
+        const id = (s: string): string => s;
+        const dynamicForms: Record<string, string> = {
+            'in a template substitution':
+                'let p; `${(p = import("node:fs"))}`;',
+            'after a quote in a regex': `const q = /"/; await import('node:fs');`,
+            'after a quote in a regex class': `const q = /[/"]/; import('node:fs');`,
+            'after a number with a bare dot': `1.\nimport('node:fs');`,
+            'in a spread': `[...import('node:fs')];`,
+            'after a no-break space': `import\u00a0('node:fs');`,
+            'after an HTML-style comment':
+                'let a;\na <!-- `\nimport("node:fs"); // `',
+            'as import.meta': `import.meta.url;`,
+            'divided by, where await is a name':
+                `function f(await_) { var await = 1; return ` +
+                `await / import('node:fs') /1; }`,
+        };
+        for (const [label, code] of Object.entries(dynamicForms)) {
+            for (const opts of [{ _transform: id }, {}]) {
+                const result = await transpile(code, opts);
+                assert(
+                    `(g) import() ${label} → { error }`,
+                    'error' in result && result.error.phase === 'transpile',
+                    result,
+                );
+            }
+        }
+
+        // Refused because the parser and the engine can read them differently.
+        for (const code of [
+            `const o = { import(x) {} };`,
+            `await\nf();`,
+            `await { a: 1 };`,
+            `await ++x;`,
+        ]) {
+            const result = await transpile(code, { _transform: id });
+            assert(
+                `(g) ${JSON.stringify(code)} → { error }`,
+                'error' in result && result.error.phase === 'transpile',
+                result,
+            );
+        }
+
+        const unparsed = await transpile(`const x = ;`, { _transform: id });
+        assert(
+            '(g) text that does not parse → { error }',
+            'error' in unparsed,
+            unparsed,
+        );
+    }
+
+    /* (h) ordinary code next to those forms still runs ----------------------- */
+    {
+        const fine = await transpile(
+            `import 'stitchapi'\n` +
+                `import zed, { z as a, type T } from 'zod';\n` +
+                `const s = 'import("x")', r = /import\\("/, t = \`\n` +
+                `import { q } from 'zod';\n\${a}\`;\n` +
+                `const o = { import: 1, import2() {} };\n` +
+                `export const v = o.import ?? 10 / 2 / 1;\n` +
+                `zed;\n`,
+        );
+        assert('(h) ordinary code → { js }', 'js' in fine, fine);
+        if ('js' in fine) {
+            assert(
+                '(h) a side-effect import does not swallow the next import',
+                fine.js.includes('__stitchImport("stitchapi");') &&
+                    fine.js.includes(
+                        'const { z: a } = __stitchImport("zod"); ' +
+                            'const zed = __stitchImport("zod").default;',
+                    ),
+                fine.js,
+            );
+            assert(
+                '(h) import text inside a template is left alone',
+                fine.js.includes("\nimport { q } from 'zod';\n${a}`"),
+                fine.js,
+            );
+            assert(
+                '(h) `export` is dropped from a declaration',
+                !/export/.test(fine.js) && fine.js.includes('const v ='),
+                fine.js,
+            );
+        }
+        const awaits =
+            `const [a] = await Promise.all([f()]);\n` +
+            `for await (const x of g()) o.import(x);\n` +
+            `const b = await (/x/).exec(await \`t\`), c = await ({ d: 1 });`;
+        const awaited = await transpile(awaits, { _transform: (s) => s });
+        assert(
+            '(h) ordinary awaits and a member called import are untouched',
+            'js' in awaited && awaited.js === awaits,
+            awaited,
+        );
+        const lists = await transpile(
+            `const a = 1;\nexport { a };\nexport * from 'zod';\nexport default a;`,
+            { _transform: (s) => s },
+        );
+        assert(
+            '(h) export lists and re-exports are dropped',
+            'js' in lists && !/export|zod/.test(lists.js),
+            lists,
+        );
+    }
+
     /* Summary --------------------------------------------------------------- */
     console.log(`\n${passed} passed, ${failed} failed\n`);
 

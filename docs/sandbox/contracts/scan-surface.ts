@@ -8,8 +8,8 @@
  * from the runtime's lack of network/ambient authority, never from this scan.
  *
  * ─── The conservative contract (SEC-46..48) ────────────────────────────────────
- *   - A CLEAR reference to a Node-only surface (called identifier, imported binding
- *     from `stitchapi`, or a member access `x.env`) →
+ *   - A CLEAR reference to a Node-only surface (called identifier, imported binding,
+ *     or a member access `x.env`) →
  *     `tier:'server'` with the matched identifiers in `nodeOnlyHits`.
  *   - AMBIGUOUS / DYNAMIC access that cannot be statically resolved (computed member
  *     `core['e'+'nv']`, `eval`, a re-aliased import we cannot follow) →
@@ -27,8 +27,9 @@
  * ─── Fail-safe (SEC-48) ────────────────────────────────────────────────────────
  *   The function performs only string/regex scanning and never throws on arbitrary
  *   input; should some internal step ever throw, the catch-all returns the
- *   ambiguous browser default. The dispatcher additionally treats any throw here as
- *   browser-tier.
+ *   ambiguous browser default. Source over `MAX_SCAN_LENGTH` gets the same default,
+ *   and every step is linear in the source length. The dispatcher additionally
+ *   treats any throw here as browser-tier.
  */
 import {
     NODE_ONLY_SURFACES,
@@ -36,8 +37,11 @@ import {
     type SurfaceScan,
 } from './surface';
 
-/** Import specifiers whose bindings we treat as the stitch core surface. */
-const STITCH_MODULES = new Set(['stitchapi']);
+/**
+ * Longest source the scan reads. It runs on the main thread, before the run's
+ * time limit exists, so longer source takes the ambiguous browser default unread.
+ */
+export const MAX_SCAN_LENGTH = 64 * 1024;
 
 /**
  * Set form of the frozen Node-only list, for O(1) membership checks. The list
@@ -50,14 +54,11 @@ const NODE_ONLY_SET: ReadonlySet<string> = new Set(NODE_ONLY_SURFACES);
  * Patterns that signal dynamic / unresolvable access we cannot statically follow.
  * Any match forces the ambiguous safe default (browser). These are deliberately
  * broad: a false positive only over-shims (safe), per the §3 conservative rule.
- *   - computed member access on a stitch-ish identifier: `core['…']`, `stitch[…]`
  *   - `eval(` / `new Function(` — opaque code construction
  *   - dynamic `import(` / `require(` with a non-literal-looking argument
+ * Computed member access (`core['…']`, `stitch[…]`) is {@link hasComputedAccess}.
  */
 const DYNAMIC_PATTERNS: readonly RegExp[] = [
-    // computed member access:  something[ ... ]   where the bracket holds an
-    // expression (not a pure numeric index like arr[0]).
-    /\b[A-Za-z_$][\w$]*\s*\[\s*(?!\d+\s*\])[^\]]*\]/,
     // eval / Function constructor
     /\beval\s*\(/,
     /\bnew\s+Function\s*\(/,
@@ -176,31 +177,9 @@ function isNodeOnly(name: string): name is NodeOnlySurface {
 function collectHits(clean: string): string[] {
     const hits = new Set<string>();
 
-    // 1. Named imports from a stitch module — only count the surfaces actually
-    //    listed in the import clause, and only when the module is a stitch one.
-    //    The clause prefix (an optional `type` and/or default-import `name,`) is
-    //    matched as one `[^{}'"]*` run rather than chained `\s*`/optional groups:
-    //    every quantifier here is bounded by a disjoint literal/class, so no two
-    //    can match the same character and the match stays linear (no ReDoS).
-    const importRe =
-        /import\b(?:[^{}'"]*)\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g;
-    for (let m = importRe.exec(clean); m; m = importRe.exec(clean)) {
-        const clause = m[1];
-        const module = m[2];
-        if (!STITCH_MODULES.has(module)) continue;
-        for (const part of clause.split(',')) {
-            // handle `env as e` — the imported (original) name is what matters.
-            // Split on a single `\s+` and take the first token (the original name);
-            // `/\s+as\s+/` would backtrack quadratically on a run of spaces with no `as`.
-            const original = part.trim().split(/\s+/)[0];
-            if (original && isNodeOnly(original)) hits.add(original);
-        }
-    }
-
-    // 2/3/4. Any occurrence of a Node-only identifier at a word boundary that is
-    //    NOT a property name being *defined* (we accept member-access reads). This
-    //    is the conservative catch-all: it deliberately over-matches (e.g. a local
-    //    variable literally named `env`) because a false positive only over-shims.
+    // Any occurrence of a Node-only identifier at a word boundary: an import, a
+    // call, a member read. It deliberately over-matches (e.g. a local variable
+    // literally named `env`) because a false positive only over-shims.
     for (const surface of NODE_ONLY_SURFACES) {
         // (^|[^.\w$])  — not part of a longer identifier; member access `.env` is
         // matched separately so we also allow a leading dot.
@@ -211,9 +190,37 @@ function collectHits(clean: string): string[] {
     return [...hits].sort();
 }
 
+/**
+ * True if the source has a computed member access: `something[ … ]`, where the
+ * bracket holds an expression and not a plain index like `arr[0]`. One pass over
+ * the brackets: a `[` with no `]` after it ends the scan.
+ */
+function hasComputedAccess(clean: string): boolean {
+    let close = -1;
+    for (
+        let open = clean.indexOf('[');
+        open !== -1;
+        open = clean.indexOf('[', open + 1)
+    ) {
+        if (close < open) close = clean.indexOf(']', open);
+        if (close === -1) return false;
+        let before = open - 1;
+        while (before >= 0 && /\s/.test(clean[before]!)) before -= 1;
+        if (before < 0 || !/[\w$]/.test(clean[before]!)) continue;
+        // `[` opens again before `]`: the outer bracket holds an expression.
+        const nested = clean.indexOf('[', open + 1);
+        if (nested !== -1 && nested < close) return true;
+        if (!/^\d+\s*$/.test(clean.slice(open + 1, close))) return true;
+    }
+    return false;
+}
+
 /** True if the (de-strung) source contains any dynamic/unresolvable access. */
 function hasDynamicAccess(clean: string): boolean {
-    return DYNAMIC_PATTERNS.some((re) => re.test(clean));
+    return (
+        hasComputedAccess(clean) ||
+        DYNAMIC_PATTERNS.some((re) => re.test(clean))
+    );
 }
 
 /**
@@ -221,6 +228,9 @@ function hasDynamicAccess(clean: string): boolean {
  * conservative contract and the ambiguity-governs-tier precedence.
  */
 export function scanSurface(code: string): SurfaceScan {
+    if (code.length > MAX_SCAN_LENGTH) {
+        return { tier: 'browser', nodeOnlyHits: [], ambiguous: true };
+    }
     try {
         const clean = stripCommentsAndStrings(code);
         const nodeOnlyHits = collectHits(clean);

@@ -26,16 +26,12 @@
  */
 import { PLAYGROUND_EXAMPLES } from '../../../apps/docs/app/(home)/playground/playground-examples';
 import type { RunResult } from '../component/runner';
-import {
-    type WorkerLike,
-    makeBrowserWorkerRunner,
-} from '../runtime/browser-runner';
+import { makeNodeRunner } from '../runtime/node-runner';
 import { PLAYGROUND_SURFACE_NAMES } from '../runtime/playground-surface';
 
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Worker as ThreadWorkerImpl } from 'node:worker_threads';
 
 /* -------------------------------------------------------------------------- */
 /*  Tiny assertion harness (mirrors browser-runner.test.ts convention)        */
@@ -55,38 +51,17 @@ function assert(label: string, condition: boolean, detail?: unknown): void {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  The runner: the REAL node worker bundle, a fresh thread per run           */
+/*  The runner: the REAL node bundle, a fresh child process per run           */
 /* -------------------------------------------------------------------------- */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const NODE_WORKER_URL = resolve(__dirname, '../dist/node-worker.mjs');
 
-/** `node:worker_threads` Worker as the runner's `WorkerLike` (see node-runner.ts). */
-class ThreadWorker implements WorkerLike {
-    onmessage: ((ev: { data: unknown }) => void) | null = null;
-    onerror: ((err: unknown) => void) | null = null;
-    private readonly w: ThreadWorkerImpl;
-    constructor(url: string) {
-        this.w = new ThreadWorkerImpl(url);
-        this.w.on('message', (data) => this.onmessage?.({ data }));
-        this.w.on('error', (err) => this.onerror?.(err));
-    }
-    postMessage(message: unknown): void {
-        this.w.postMessage(message);
-    }
-    terminate(): void {
-        void this.w.terminate();
-    }
-}
-
 // The presets make several simulated round-trips (the Complete tour retries a
 // deliberately flaky route), so they need more headroom than the 5 s default.
 const TIMEOUT_MS = 20_000;
 
-const runner = makeBrowserWorkerRunner({
-    workerFactory: () => new ThreadWorker(NODE_WORKER_URL),
-    defaultTimeoutMs: TIMEOUT_MS,
-});
+const runner = makeNodeRunner(NODE_WORKER_URL);
 
 const run = (code: string): Promise<RunResult> =>
     runner.run({ code, timeoutMs: TIMEOUT_MS });

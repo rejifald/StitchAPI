@@ -6,7 +6,7 @@
  * Two esbuild Node-ESM bundles into docs/sandbox/dist/:
  *   - mcp.mjs         ← mcp/bin.ts                  (the stdio MCP server; the
  *                                                    `stitch-sandbox` bin)
- *   - node-worker.mjs ← runtime/worker-main.node.ts (the worker_threads body that
+ *   - node-worker.mjs ← runtime/worker-main.node.ts (the child process body that
  *                                                    node-runner.ts spawns by path)
  *
  * Knobs (vs the browser build): platform 'node' (real node: builtins, NO shims,
@@ -127,7 +127,7 @@ await esbuild.build({
     banner: { js: '#!/usr/bin/env node' },
 });
 
-// 2. The worker_threads body (loaded by path; no shebang).
+// 2. The child process body (loaded by path; no shebang).
 await esbuild.build({
     ...shared,
     entryPoints: [resolve(pkgRoot, 'runtime/worker-main.node.ts')],

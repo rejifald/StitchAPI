@@ -1,12 +1,15 @@
 /**
  * stitch-sandbox — MCP server exposing the StitchAPI sandbox to agents (stdio).
  *
- * Tools: `run_in_sandbox` (arbitrary snippet → sim), `run_stitch` (sim mode —
- * registered stitches against the fake API), and `list_stitches`. The whole
- * process routes `fetch` through the sandbox simulator, so NOTHING here reaches
- * the real network. Local/trusted use only (see `worker-main.node.ts` caveat).
+ * Tools: `run_stitch` (sim mode — registered stitches against the fake API) and
+ * `list_stitches`. This process routes its `fetch` through the sandbox simulator.
+ * With `--unsafe-snippets` there is also `run_in_sandbox`, which runs any snippet
+ * it is given in a child process. That process has limits, no environment and no
+ * access to files through Node, but it can reach the network and signal your other
+ * processes (see `runtime/node-runner.ts`), so pass the flag only where you would
+ * run the agent's code yourself.
  *
- * Usage:  node dist/mcp.mjs [--module <compiled-stitches.js>]
+ * Usage:  node dist/mcp.mjs [--module <compiled-stitches.js>] [--unsafe-snippets]
  *   (default: a small demo registry of stitches against api.example.com)
  */
 import {
@@ -15,6 +18,7 @@ import {
 } from '../../../packages/core/src/registry';
 import { createFetchShim } from '../../../packages/sandbox-sim/src/adapters/node';
 import { allHandlers } from '../../../packages/sandbox-sim/src/handlers';
+import { disposeSandbox } from '../runtime/node-runner';
 import { runSandboxStdio } from './server';
 
 import { resolve } from 'node:path';
@@ -45,19 +49,29 @@ async function main(): Promise<void> {
         registry = collectStitches(await import(url));
     }
 
-    const handle = runSandboxStdio(registry);
+    const unsafeSnippets = process.argv.includes('--unsafe-snippets');
+    const handle = runSandboxStdio(registry, { unsafeSnippets });
     const names = Object.keys(registry);
     process.stderr.write(
-        `stitch-sandbox: run_in_sandbox + run_stitch (sim) + list_stitches over MCP (stdio); ` +
-            `${names.length} stitch(es): ${names.join(', ')}\n`,
+        `stitch-sandbox: run_stitch (sim) + list_stitches over MCP (stdio); ` +
+            `${names.length} stitch(es): ${names.join(', ')}\n` +
+            (unsafeSnippets
+                ? 'stitch-sandbox: run_in_sandbox is ON. It runs any code it is given ' +
+                  'on this machine, and that code can reach the network and ' +
+                  'signal your other processes.\n'
+                : 'stitch-sandbox: run_in_sandbox is off (--unsafe-snippets registers it).\n'),
     );
 
+    // A signal ends the server at once. The runner's `exit` hook takes a running
+    // snippet with it.
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+        process.once(signal, () => process.exit(0));
+    // At the end of its input the server still writes the replies it owes.
     await new Promise<void>((res) => {
         process.stdin.once('close', res);
-        process.once('SIGINT', res);
-        process.once('SIGTERM', res);
     });
     handle.close();
+    disposeSandbox();
 }
 
 void main();
