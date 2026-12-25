@@ -37,7 +37,7 @@ function renderPath(path: (string | number)[]): string {
     return out;
 }
 
-/** Render a diff path keeping concrete numeric indices (e.g. `items[3].x`). Used for `sample` on array summaries (ADR 0017). */
+/** Render a diff path keeping concrete numeric indices (e.g. `items[3].x`). Used for `sample`: array summaries (ADR 0017) and hard findings. */
 function renderConcretePath(path: (string | number)[]): string {
     let out = '';
     for (const seg of path) {
@@ -52,12 +52,18 @@ function renderConcretePath(path: (string | number)[]): string {
  * suppressible: a contract violation fails the call. The engine throws on any of these.
  */
 export function validationErrors(issues: Issue[]): DriftFinding[] {
-    return issues.map((iss) => ({
-        level: 'error',
-        path: renderPath(iss.path),
-        change: 'invalid',
-        detail: iss.message,
-    }));
+    return issues.map((iss) => {
+        const path = renderPath(iss.path);
+        const sample = renderConcretePath(iss.path);
+        return {
+            level: 'error',
+            path,
+            change: 'invalid',
+            detail: iss.message,
+            // The two renderings differ only on a path through an array.
+            ...(path !== sample && { sample }),
+        };
+    });
 }
 
 const OP_CHANGE: Record<Diff['op'], SoftDriftChange> = {

@@ -81,7 +81,7 @@ export interface DriftFinding {
     path: string;
     change: DriftChange;
     detail?: string;
-    /** Concrete-index path for the first occurrence of this finding within an array summary (e.g. `"items[3].x"`). Present only on array-collapsed findings (ADR 0017). */
+    /** Concrete-index path (e.g. `"items[3].x"`), present only when `path` goes through an array: the first occurrence within a soft array summary (ADR 0017), or the failing element itself on a hard `invalid` finding. */
     sample?: string;
 }
 export interface DriftOptions {
