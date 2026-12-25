@@ -259,36 +259,55 @@ describe('classifyDiff', () => {
 describe('validationErrors', () => {
     test('each issue → a fatal error/invalid finding', () => {
         expect(
-            validationErrors([
-                {
-                    path: ['id'],
-                    message: 'Expected string, received 42',
-                    rule: 'invalid_type: expected string',
-                },
-            ]),
+            validationErrors(
+                [
+                    {
+                        path: ['id'],
+                        message: 'Expected string, received 42',
+                        rule: 'invalid_type: expected string',
+                    },
+                ],
+                { id: 42 },
+            ),
         ).toEqual([
             {
                 level: 'error',
                 path: 'id',
                 change: 'invalid',
-                // The rule, not the validator's text: that one can quote the value.
-                detail: 'invalid_type: expected string',
+                // The rule and the types, not the validator's text: that one can quote the value.
+                detail: 'invalid_type: expected string, received number',
             },
         ]);
     });
 
-    test('an issue that names no rule has no `detail`', () => {
-        const [finding] = validationErrors([
-            { path: ['id'], message: 'got 42' },
-        ]);
-        expect(finding).not.toHaveProperty('detail');
-        expect(JSON.stringify(finding)).not.toContain('42');
+    test.each([
+        [null, 'received null'],
+        [[1], 'received array'],
+        [{}, 'received object'],
+        [42, 'received number'],
+        [undefined, 'received undefined'],
+    ])('an issue that names no rule: %j → %s', (id, detail) => {
+        expect(
+            validationErrors([{ path: ['id'], message: 'got 42' }], { id })[0],
+        ).toEqual({ level: 'error', path: 'id', change: 'invalid', detail });
+    });
+
+    test('a path that leaves the value: the rule, and no type that arrived', () => {
+        const issue = { path: ['a', 'b'], message: 'x' };
+        const [bare, ruled] = validationErrors(
+            [issue, { ...issue, rule: 'required: expected string' }],
+            { a: null },
+        );
+        expect(bare).not.toHaveProperty('detail');
+        expect(ruled?.detail).toBe('required: expected string');
     });
 
     test('a numeric array index renders as []', () => {
         expect(
-            validationErrors([{ path: ['items', 0, 'id'], message: 'x' }])[0]
-                ?.path,
+            validationErrors(
+                [{ path: ['items', 0, 'id'], message: 'x' }],
+                {},
+            )[0]?.path,
         ).toBe('items[].id');
     });
 });
@@ -296,9 +315,10 @@ describe('validationErrors', () => {
 describe('validationErrors: sample (#703)', () => {
     test('an array index → collapsed path, concrete sample', () => {
         expect(
-            validationErrors([
-                { path: ['data', 41, 'status'], message: 'x' },
-            ])[0],
+            validationErrors(
+                [{ path: ['data', 41, 'status'], message: 'x' }],
+                {},
+            )[0],
         ).toMatchObject({
             path: 'data[].status',
             sample: 'data[41].status',
@@ -306,9 +326,10 @@ describe('validationErrors: sample (#703)', () => {
     });
 
     test('a path with no array index has no sample key', () => {
-        const [finding] = validationErrors([
-            { path: ['data', 'status'], message: 'x' },
-        ]);
+        const [finding] = validationErrors(
+            [{ path: ['data', 'status'], message: 'x' }],
+            {},
+        );
         expect(finding).not.toHaveProperty('sample');
     });
 });

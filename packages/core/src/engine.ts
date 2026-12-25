@@ -681,7 +681,7 @@ async function validateValue(
         : (out as Validator);
     const r = await validator.validate(value);
     if (r.ok) return { value: r.value, errors: [] };
-    return { value, errors: validationErrors(r.issues) };
+    return { value, errors: validationErrors(r.issues, value) };
 }
 
 // Buffered output check: validate `raw` (→ the parsed value), then — when wrapped in `drift()` — diff

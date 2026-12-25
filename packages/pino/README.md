@@ -67,7 +67,7 @@ v8, v9, and v10.
 
 Concretely, it logs the stitch name, method, **redacted URL** (the query string is
 stripped — it can carry `?api_key=…`), status, attempt counts, drift
-path/level/change/detail (kinds and rule names, no values), progress phase, and timing. Each
+path/level/change/detail (type and rule names, no values), progress phase, and timing. Each
 message is one line: a control character is written as its escape. It **never** logs `event.input`
 (headers like `authorization` / `cookie` stay raw on the event), `event.data`
 (the response body), a `delta` chunk, or `JSON.stringify(event)`. That keeps it

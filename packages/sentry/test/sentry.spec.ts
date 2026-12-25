@@ -154,7 +154,7 @@ describe('sentrySink', () => {
         });
         await getUser.safe();
         const all = JSON.stringify([breadcrumbs, captures]);
-        expect(all).toContain('"detail":"email"');
+        expect(all).toContain('"detail":"email: received string"');
         expect(all).not.toContain('ada@example.com');
     });
 

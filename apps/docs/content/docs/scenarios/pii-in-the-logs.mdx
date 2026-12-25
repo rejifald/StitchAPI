@@ -115,8 +115,8 @@ OTLP.
    non-enumerability protects `.inspect().raw` and nothing else, because `.inspect().data` holds
    the same record enumerably.
 4. **The message of an input schema is yours to word.** A drift finding's `detail` names the rule
-   that failed (`invalid_value`), so a response puts 0 of 7 in every sink whatever the schema's
-   message says. A rejected **input** keeps that message in `err.message` and the `error` event,
+   that failed and the type that arrived (`invalid_value: received string`), so a response
+   puts 0 of 7 in every sink whatever the schema's message says. A rejected **input** keeps that message in `err.message` and the `error` event,
    because the caller corrects its input by it. A value under a secret name reads `REDACTED` there; a
    name or an email is not a secret name. Word a custom `refine` without the value.
 5. **The `fileSink` body cap is a size control, not a privacy control.** It bounds the request

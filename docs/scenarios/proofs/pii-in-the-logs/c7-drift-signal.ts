@@ -386,7 +386,7 @@ async function main(): Promise<void> {
         checkStr(
             'its `detail` is the rule, not the message',
             invalid?.detail ?? '',
-            'invalid_value',
+            'invalid_value: received string',
         );
         check(
             'and it does NOT contain the received value',
@@ -481,7 +481,7 @@ async function main(): Promise<void> {
         );
         check('OTLP too — it drops `detail` regardless', otlpRow.hits.size, 0);
         note(
-            '→ all four sinks measure 0 of 7, and `detail` reads `invalid_value`. The text of the message (`Invalid option: expected one of …`) is not in a finding; `validate(schema, value)` returns it to a caller that wants it',
+            '→ all four sinks measure 0 of 7, and `detail` reads `invalid_value: received string`. The text of the message (`Invalid option: expected one of …`) is not in a finding; `validate(schema, value)` returns it to a caller that wants it',
         );
     }
 
@@ -620,7 +620,7 @@ async function main(): Promise<void> {
 
     finish(
         'C7',
-        "CONFIRMED for the soft signal, with two qualifications, and the hard path carries no value either. The signal works and is precise: when the vendor adds `taxId` at the top level, one level down, and inside every array element, `drift()` emits exactly three NEW `undeclared` findings — `taxId`, `profile.taxId`, `contacts[].taxId` — at level `info`, and the finding contains NO value (0 of 1 new-field sentinel and 0 of 7 PII sentinels across the findings array, the raw drift events, the JSONL, stderr, the logger and OTLP). Qualification one: the signal is noisy at rest — the same schema produces 7 `undeclared` findings on the UNCHANGED response, so \"a new field appeared\" is a diff against a baseline, not an alert. Qualification two: it is schema-anchored, so with no `output` (or with `output` but no `drift()` wrapper) the same changed response yields 0 findings — C7 is a property of C6, not an independent safety net. A limit worth recording: `level: { undeclared: 'error' }` is a TYPE error (`Exclude<DriftLevel, 'error'>` excludes `error`, and the JSDoc says soft drift is always non-fatal) but a WORKING kill-switch at runtime — through a cast it re-levels the finding and fails the call. And the hard path: ADR 0018 §4 claims `findings` never leak a secret, and it holds for both halves. A soft finding's `detail` is kinds only; a hard one's is the rule that failed (`invalid_value`, `custom`), because `validationErrors` does not copy the validator's message. Measured twice, with a stock Zod 4 enum and with a custom message that quotes the received value: the JSONL file, `consoleSink`, `loggerSink` and OTLP carry 0 of 7 in both",
+        "CONFIRMED for the soft signal, with two qualifications, and the hard path carries no value either. The signal works and is precise: when the vendor adds `taxId` at the top level, one level down, and inside every array element, `drift()` emits exactly three NEW `undeclared` findings — `taxId`, `profile.taxId`, `contacts[].taxId` — at level `info`, and the finding contains NO value (0 of 1 new-field sentinel and 0 of 7 PII sentinels across the findings array, the raw drift events, the JSONL, stderr, the logger and OTLP). Qualification one: the signal is noisy at rest — the same schema produces 7 `undeclared` findings on the UNCHANGED response, so \"a new field appeared\" is a diff against a baseline, not an alert. Qualification two: it is schema-anchored, so with no `output` (or with `output` but no `drift()` wrapper) the same changed response yields 0 findings — C7 is a property of C6, not an independent safety net. A limit worth recording: `level: { undeclared: 'error' }` is a TYPE error (`Exclude<DriftLevel, 'error'>` excludes `error`, and the JSDoc says soft drift is always non-fatal) but a WORKING kill-switch at runtime — through a cast it re-levels the finding and fails the call. And the hard path: ADR 0018 §4 claims `findings` never leak a secret, and it holds for both halves. A soft finding's `detail` is kinds only; a hard one's is the rule that failed and the type that arrived (`invalid_value: received string`), because `validationErrors` does not copy the validator's message. Measured twice, with a stock Zod 4 enum and with a custom message that quotes the received value: the JSONL file, `consoleSink`, `loggerSink` and OTLP carry 0 of 7 in both",
     );
 }
 

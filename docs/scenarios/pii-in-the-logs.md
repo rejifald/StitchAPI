@@ -146,7 +146,8 @@ name no rule catches — C4's `session_cookie` still goes 1 of 3 — until the h
 
 **ADR 0018 §4 holds for both halves of drift.** It says a finding never carries a value,
 justified by `detailFor` emitting kinds only, which covers the three soft kinds. For hard
-validation `validationErrors` (`drift.ts`) writes the rule that failed (`invalid_value`) and not
+validation `validationErrors` (`drift.ts`) writes the rule that failed and the type that
+arrived (`invalid_value: received string`) and not
 the validator's message, so the wording of a message decides nothing.
 
 ### What I got right, for once

@@ -67,8 +67,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   cached. Without it, nothing changes.
 
 - **`Issue.rule` names the check that failed, without the value.** `validate` and `compile` return it
-  beside `message`, built from the `code` or `type` and the `expected` or `format` a validator sets.
-  `JsonSchemaIssue` in `@stitchapi/json-schema` takes an optional `code` for a `check` of your own.
+  beside `message`, built from the `code` or `type` a validator sets, and from its `expected` or
+  `format` where that names a type. `JsonSchemaIssue` in `@stitchapi/json-schema` takes an optional
+  `code` and `expected` for a `check` of your own.
 - **A `redact` pattern accepts `[]` for every element of an array**, as in a drift finding's `path`:
   `secrets.redact(body, ['contacts[].email'])`.
 
@@ -93,11 +94,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     - An error message, a `retry` detail and an auth `info` detail read `REDACTED` where they repeat a
       value the request holds under a secret name, if it is four characters or longer. That covers a key
       or a password in the URL, a `Basic` password, and a header or query pair that auth added.
-- **BREAKING CHANGE (pre-GA): a hard drift finding names the rule that failed, not the validator's
-  text.** That text can quote the response, and a finding goes to every sink. `detail` is the rule
-  (`invalid_type: expected string`), absent when the validator names none. To migrate, read the text
-  from `validate(schema, value)`. A Standard Schema names its rule with `code` or `type` on an issue;
-  `@stitchapi/json-schema` passes the Ajv keyword.
+- **BREAKING CHANGE (pre-GA): a hard drift finding names the rule that failed and the types, not the
+  validator's text.** That text can quote the response, and a finding goes to every sink. `detail` is
+  the rule, the type it expected and the type that arrived:
+  `invalid_type: expected string, received null`. An `expected` that is not the name of a type is left
+  out, and a validator that names no rule gives `received null`. To migrate, read the text from
+  `validate(schema, value)`. A Standard Schema names its rule with `code` or `type` on an issue;
+  `@stitchapi/json-schema` passes the Ajv keyword and type.
 - **A rejected input names the field beside the schema's own message**:
   `invalid body: name: name is required`. A value of a secret-named field that the message quotes
   reads `REDACTED`. The validator's issues are on `err.cause.issues`.

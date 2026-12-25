@@ -82,9 +82,10 @@ export interface DriftFinding {
     change: DriftChange;
     /**
      * What happened, in kinds and rule names, never in values: `string -> number`, `undeclared field
-     * (string)`, or for `invalid` the rule that failed (`invalid_type: expected string`). Absent for
-     * an `invalid` finding whose validator names no rule. The validator's own text, which can quote
-     * the value, comes from {@link validate}.
+     * (string)`, or for `invalid` the rule that failed, the type it expected and the type that arrived
+     * (`invalid_type: expected string, received null`). What the validator does not say is left out,
+     * down to `received null` alone. The validator's own text, which can quote the value, comes from
+     * {@link validate}.
      */
     detail?: string;
     /** Concrete-index path (e.g. `"items[3].x"`), present only when `path` goes through an array: the first occurrence within a soft array summary (ADR 0017), or the failing element itself on a hard `invalid` finding. */

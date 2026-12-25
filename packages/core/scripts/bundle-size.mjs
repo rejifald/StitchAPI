@@ -457,13 +457,13 @@ const KB = 1024;
 // Trimmed first (it began at 21.72 / 18.90). The step leaves about 0.1 KB on purpose: a change that
 // lands beside this one adds about 0.02 KB to both. The advertised figures stay at ~22 / ~19 kB.
 //
-// Budgets raised for one redaction rule in every output (21.80→23.30 / 18.95→20.45 / auth 5.55→5.80
-// / otlp 3.30→3.80 KB; measured 23.21 / 20.34 / 5.73 / 3.69 against 21.73 / 18.92 / 5.53 / 3.23). All
+// Budgets raised for one redaction rule in every output (21.80→23.65 / 18.95→20.70 / auth 5.55→5.80
+// / otlp 3.30→3.80 KB; measured 23.53 / 20.58 / 5.73 / 3.69 against 21.73 / 18.92 / 5.53 / 3.23). All
 // of it runs on the core path: the engine scrubs a message where it builds the event, and
 // `import { stitch }` holds the console and JSONL sinks. By ablation on that import, in gzip bytes:
 // the pass that takes the request's own secret values out of an error message (headers, URL, params,
-// body, in each spelling) is ~540, the rule name
-// a drift finding carries ~70, userinfo with an apostrophe in it ~70, JSON and form text inside a
+// body, in each spelling) is ~540, the rule and the types a drift finding names ~310,
+// userinfo with an apostrophe in it ~70, JSON and form text inside a
 // payload ~60, one-line output ~45, a numeric secret ~35, a URL encoded inside a URL ~35, a secret
 // path param ~35 and its copy in `input.params` ~20; the rest is the longer name list and the call
 // sites. Trimmed first: the fixed header list folded into the name rule,
@@ -472,7 +472,7 @@ const KB = 1024;
 // `otlp` refuses a redirect. About 0.1 KB of
 // headroom each.
 //
-// The ADVERTISED figures MOVE with these: the whole entry rounds to 23 and `import { stitch }` to 20,
+// The ADVERTISED figures MOVE with these: the whole entry rounds to 24 and `import { stitch }` to 21,
 // so every site quoting ~22 / ~19 kB follows.
 // `advertised: true` means the READMEs/docs quote this scenario's rounded gzip kB — see the
 // `--json` note below for why that flag, not the row's presence, drives the drift tether.
@@ -482,14 +482,14 @@ const SCENARIOS = [
     {
         name: 'stitchapi — whole entry',
         code: `export * from './index.mjs';`,
-        budget: 23.3 * KB,
+        budget: 23.65 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'import { stitch }',
         code: `export { stitch } from './index.mjs';`,
-        budget: 20.45 * KB,
+        budget: 20.7 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },

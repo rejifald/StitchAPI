@@ -50,8 +50,9 @@ fields. Every event carries an `at` field — a millisecond timestamp.
 - **`drift`** — a single contract-drift observation against the response.
   Fields: `finding` (a `DriftFinding` with `level`, `path`, `change`,
   `detail?`, `sample?`), `at`. `detail` holds kinds and rule names, never a value:
-  `string -> number`, or `invalid_type: expected string` for a hard `invalid`
-  finding, where it is absent if the validator names no rule. `sample` is present when `path` goes through an
+  `string -> number`, or `invalid_type: expected string, received null` for a hard
+  `invalid` finding. The type that arrived is read from the response; the rule and
+  the expected type are there if the validator names them. `sample` is present when `path` goes through an
   array, and is a concrete path such as `data[41].status` for `data[].status`: on
   a soft summary, the first occurrence; on a hard `invalid` finding, the element
   that failed.

@@ -24,6 +24,11 @@ export interface JsonSchemaIssue {
     readonly message: string;
     /** The rule that failed, one word (Ajv's `keyword`): what a drift finding's `detail` shows. */
     readonly code?: string;
+    /**
+     * The JSON type the rule wanted, or several (Ajv's `params.type`). A drift finding shows it if it
+     * is the name of a type.
+     */
+    readonly expected?: string | readonly string[];
 }
 
 /**
@@ -100,6 +105,9 @@ function adapt<T = unknown>(
                         message: issue.message,
                         path: pointerToPath(issue.pointer),
                         ...(issue.code !== undefined && { code: issue.code }),
+                        ...(issue.expected !== undefined && {
+                            expected: [issue.expected].flat().join(' | '),
+                        }),
                     })),
                 };
             },
@@ -151,5 +159,8 @@ function ajvError(error: AjvError): JsonSchemaIssue {
         pointer: error.instancePath,
         message: error.message ?? 'invalid',
         code: error.keyword,
+        ...(error.keyword === 'type' && {
+            expected: error.params['type'] as string | string[],
+        }),
     };
 }

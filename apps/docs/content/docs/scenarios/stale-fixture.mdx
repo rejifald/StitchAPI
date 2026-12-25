@@ -63,7 +63,7 @@ connection open on a promise you resolve; `sseStream` writes well-formed frames.
 
 Point the same `output` schema at production and at the fixture, and all four mutations fail the
 call — a field removed, renamed, retyped, and nulled — with `drift()` naming each:
-`error|invalid|paid|Expected boolean, received string`.
+`error|invalid|paid|invalid_type: expected boolean, received string`.
 
 ### Targeting three environments is one config slot
 

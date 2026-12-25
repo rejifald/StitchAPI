@@ -22,7 +22,8 @@ throws tells you which side failed — and the two sides report very differently
   response arrived, the contract broke). **The failing path is not on the
   error** — it rides the `drift` event on
   [the event stream](/docs/concepts/event-stream), as a finding with
-  `level: 'error'` and `change: 'invalid'`, and a `detail` that names the rule.
+  `level: 'error'` and `change: 'invalid'`, and a `detail` that names the rule,
+  the expected type and the type that arrived.
 
 <Callout type="warn">
     `STITCH_VALIDATION` is this page's [catalog ID](/docs/errors), not a runtime

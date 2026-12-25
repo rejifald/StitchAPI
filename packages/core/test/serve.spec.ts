@@ -499,7 +499,7 @@ describe('serve SSE withholds the trace fields that name the upstream unless `di
                     level: 'error',
                     path: 'id',
                     change: 'invalid',
-                    detail: 'number',
+                    detail: 'number: received string',
                 },
             }),
         ]);

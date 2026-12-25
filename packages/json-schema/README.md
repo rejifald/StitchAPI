@@ -59,7 +59,8 @@ and off your dependency tree unless you actually use it.
 Not on Ajv? Pass a compiled `check` instead — a Workers-safe validator, a draft-2020-12 engine, a
 shared instance. Return `valid` plus a JSON Pointer + message per failure; the issue-path mapping
 stays identical. An optional `code` is the rule that failed in one word (Ajv's `keyword` on the
-built-in path): it is what a drift finding's `detail` shows, since a message can quote the value.
+built-in path), and an optional `expected` is the JSON type it wanted. A drift finding's `detail`
+shows these and not the message, which can quote the value.
 
 ```ts
 JsonSchema.adapt(discovered, {

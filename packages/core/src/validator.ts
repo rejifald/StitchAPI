@@ -1,6 +1,7 @@
 // A tiny adapter that makes validation flexible: a `Validator` can be backed by
 // Zod (`safeParse`), any Standard Schema (`~standard`), or a plain predicate.
 // This is how we honour "Zod-first projects keep Zod" while also accepting Valibot/ArkType.
+import { compact } from './compact';
 import { isStandardSchema } from './standard-schema';
 
 export interface Issue {
@@ -9,17 +10,39 @@ export interface Issue {
     message: string;
     /**
      * Which check failed, without the value: `invalid_type: expected string`, `too_small`, `email`.
-     * Built from the fields a validator sets beside its text (`code` or `type`, `expected` or
-     * `format`), so it is what a drift finding's `detail` carries. Absent when the validator sets
-     * none of them.
+     * Built from the fields a validator sets beside its text: `code` or `type` where it is one short
+     * word, `expected` or `format` where it names a type. A drift finding's `detail` starts with it.
+     * Absent when the validator sets none of them.
      */
     rule?: string;
 }
 
-// Only a single short word is read: a validator is free to build `expected` as a sentence, and a
-// sentence can quote the value.
-const isWord = (v: unknown): v is string =>
-    typeof v === 'string' && /^[\w.-]{1,64}$/.test(v);
+// How validators spell a type: `string`, `a string`, `(string | null)`. These are the only words (types
+// and common formats) repeated from an issue. `expected` can hold anything a schema's author wrote, a
+// literal of the data included, so it is used only when all of it is on this list.
+const TYPES =
+    /^\(*(?:(?:an?|or|string|number|int(?:eger)?|bigint|boolean|null|undefined|object|array|tuple|record|map|set|date(?:time)?|function|email|url|uuid)\b[\s|,()]*)+$/;
+
+/**
+ * Which check failed, in words a sink may show: the rule where it is one short word, the type it
+ * `expected` where that names one, and the type that arrived (`received`, from the library itself).
+ */
+export function ruleOf(
+    code: unknown,
+    expected: unknown,
+    received?: string,
+): string | undefined {
+    const text = typeof expected === 'string' ? expected.toLowerCase() : '';
+    const types =
+        TYPES.test(text) && text.match(/\b(?!(?:an?|or)\b)\w+/g)?.join(' | ');
+    const facts = [
+        types && `expected ${types}`,
+        received && `received ${received}`,
+    ].filter(Boolean);
+    const rule =
+        typeof code === 'string' && /^[\w.-]{1,64}$/.test(code) && code;
+    return [rule, facts.join(', ')].filter(Boolean).join(': ') || undefined;
+}
 
 function toIssue(issue: {
     message: string;
@@ -27,14 +50,15 @@ function toIssue(issue: {
 }): Issue {
     const i = issue as typeof issue &
         Partial<Record<'code' | 'type' | 'expected' | 'format', unknown>>;
-    const rule = [i.code ?? i.type, i.expected ?? i.format].filter(isWord);
-    return {
-        path: (i.path ?? []).map(
+    return compact({
+        // Not `path.map`: ArkType's path is an `Array` subclass whose empty copy has an element.
+        path: Array.from(
+            i.path ?? [],
             (p) => (typeof p === 'object' ? p.key : p) as string | number,
         ),
         message: i.message,
-        ...(rule[0] && { rule: rule.join(': expected ') }),
-    };
+        rule: ruleOf(i.code ?? i.type, i.expected ?? i.format),
+    });
 }
 
 export type ValidationResult<T> =
