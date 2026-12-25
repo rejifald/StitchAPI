@@ -1,18 +1,18 @@
 // Fakes for testing code that CALLS a stitch: replace a real stitch with a stand-in that returns a
-// canned value (or fails) without touching the network or the runtime. The returned object is a
-// conformant {@link Stitch} — callable, with `.safe`/`.unwrap`/`.stream`/`.with`/`.cache`/
-// `__config`/`__stitch` — so `isStitch()`, a registry, or a Nest `overrideProvider(useValue:…)`
-// accept it. A call spy records every invocation. Browser-safe: no `node:*`.
+// canned value (or fails) without touching the network or the runtime. The returned object is the
+// same handle a real stitch is (handle.ts), built over canned events instead of the engine, so
+// `isStitch()`, a registry, or a Nest `overrideProvider(useValue:…)` accept it. A call spy records
+// every invocation. Browser-safe: no `node:*`.
 import { compact } from './compact';
+import { RAW_BODY, pinSource } from './engine';
+import { asStitchError, makeHandle } from './handle';
 import { RateLimitError } from './resilience';
 import {
     type RedactedStitchConfig,
-    type SafeResult,
     type Stitch,
     StitchError,
     type StitchEvent,
     type StitchInput,
-    type StitchResult,
     isStitchError,
 } from './types';
 import { now } from './util';
@@ -20,7 +20,10 @@ import { now } from './util';
 /** How a spy filter selects recorded calls: a predicate over the call input. */
 export type StubMatch = (input: StitchInput) => boolean;
 
-/** The call spy attached to every stub — same shape as {@link MockAdapter}'s spy surface. */
+/**
+ * The call spy attached to every stub — same shape as {@link MockAdapter}'s spy surface. A call made
+ * through a `.with()`-bound stub is recorded here too, with its merged input.
+ */
 export interface StubSpy {
     /** Every call's input, in order (`{}` when called with no argument), optionally filtered. */
     calls(filter?: StubMatch): StitchInput[];
@@ -46,31 +49,6 @@ export interface StubStitchOptions<TOut = unknown> {
 /** The stub's success value, or a function of the call input that produces it. */
 export type StubImpl<TOut> =
     TOut | ((input: StitchInput) => TOut | Promise<TOut>);
-
-// A thrown StitchError passes through untouched — which since P10 includes a RateLimitError, so a
-// stub that rejects with one keeps that identity all the way to `.safe()` and `.stream()` instead of
-// being flattened to a bare StitchError the way it was when the two classes were siblings.
-// `isStitchError`, not `instanceof`: a StitchError from another copy of the package (the CJS build
-// beside the ESM one, or a second installed version) is not an `instanceof` this one (#867).
-const toError = (e: unknown): StitchError =>
-    isStitchError(e)
-        ? e
-        : e instanceof Error
-          ? new StitchError(e.message, { cause: e })
-          : new StitchError(String(e));
-
-// `async` is load-bearing, not style: written as `Promise.resolve(impl(input))` the call is an
-// ARGUMENT, so a SYNCHRONOUS throw escaped before there was a chain to catch it — and `.safe()`,
-// the never-throws accessor, threw. An async function body turns that throw into a rejection, so
-// a sync throw and an async rejection are indistinguishable to every caller (matching the real
-// stitch, which reports an adapter's sync throw as `ok: false`).
-const resolve = async <TOut>(
-    impl: StubImpl<TOut>,
-    input: StitchInput,
-): Promise<TOut> =>
-    typeof impl === 'function'
-        ? (impl as (i: StitchInput) => TOut | Promise<TOut>)(input)
-        : impl;
 
 function defaultEvents<TOut>(
     name: string,
@@ -103,7 +81,8 @@ function defaultEvents<TOut>(
         });
         return [
             start,
-            err,
+            // The live error rides along, so a caller gets the instance the stub was given.
+            pinSource(err, error),
             { type: 'done', ok: false, elapsed: 0, attempts: 1, at },
         ];
     }
@@ -114,126 +93,70 @@ function defaultEvents<TOut>(
     ];
 }
 
-// Assemble a conformant Stitch around a per-call `run()` (the value, or a throw) and a matching
-// event stream. Shared by stubStitch (run resolves) and failStitch (run rejects).
+// The stub's source for the shared handle: `run()` (the value, or a throw) told as events. Shared by
+// stubStitch (run resolves) and failStitch (run rejects).
 function assemble<TOut, TIn>(
-    run: (input: StitchInput) => Promise<TOut>,
+    run: (input: StitchInput) => TOut | Promise<TOut>,
     opts: StubStitchOptions<TOut>,
 ): Stitch<TOut, TIn> & StubSpy {
-    const name = opts.name ?? 'stub';
-    const status = opts.status ?? 200;
+    const { name = 'stub', status = 200, events } = opts;
     const calls: StitchInput[] = [];
+    const noop = () => Promise.resolve();
 
-    const stream = (
-        input: StitchInput,
-    ): AsyncGenerator<StitchEvent<TOut>, void> => {
-        async function* gen(): AsyncGenerator<StitchEvent<TOut>, void> {
-            if (opts.events) {
-                for (const ev of opts.events(input)) yield ev;
-                return;
-            }
+    const handle = makeHandle<TOut>({
+        config: () => ({
+            name,
+            method: 'GET',
+            // A real stitch's `__config.kind` is always its surface id; a stub is an http stitch.
+            kind: 'http',
+            ...opts.config,
+        }),
+        called: (input) => void calls.push(input),
+        async *events(input, _run, flags) {
             let value: TOut | undefined;
             let error: StitchError | undefined;
             try {
                 value = await run(input);
             } catch (e) {
-                error = toError(e);
+                error = asStitchError(e);
             }
-            for (const ev of defaultEvents(name, status, value, error, input))
+            for (const ev of defaultEvents(name, status, value, error, input)) {
+                // A stub has no response body: what it returns stands in for one.
+                if (flags?.retainRaw && ev.type === 'result')
+                    Object.defineProperty(ev, RAW_BODY, { value });
                 yield ev;
-        }
-        return gen();
-    };
-
-    const result = (input: StitchInput): StitchResult<TOut> => {
-        const settled = (): Promise<TOut> => run(input);
-        return {
-            then: (onF, onR) => settled().then(onF, onR),
-            catch: (onR) => settled().catch(onR),
-            finally: (fn) => settled().finally(fn),
-            safe: () =>
-                settled().then(
-                    (data): SafeResult<TOut> => ({
-                        ok: true,
-                        data,
-                        error: null,
-                    }),
-                    (e: unknown): SafeResult<TOut> => ({
-                        ok: false,
-                        data: null,
-                        error: toError(e),
-                    }),
-                ),
-            stream: () => stream(input),
-        };
-    };
-
-    const stub = ((input?: StitchInput): StitchResult<TOut> => {
-        const inp = input ?? {};
-        calls.push(inp);
-        return result(inp);
-    }) as unknown as Stitch<TOut, TIn> & StubSpy;
-
-    const record = <R>(
-        input: StitchInput | undefined,
-        fn: (i: StitchInput) => R,
-    ): R => {
-        const inp = input ?? {};
-        calls.push(inp);
-        return fn(inp);
-    };
-
-    stub.stream = ((input?: StitchInput) =>
-        record(input, (i) => stream(i))) as Stitch<TOut, TIn>['stream'];
-    stub.safe = ((input?: StitchInput) =>
-        record(input, (i) =>
-            run(i).then(
-                (data): SafeResult<TOut> => ({ ok: true, data, error: null }),
-                (e: unknown): SafeResult<TOut> => ({
-                    ok: false,
-                    data: null,
-                    error: toError(e),
-                }),
-            ),
-        )) as Stitch<TOut, TIn>['safe'];
-    stub.unwrap = ((input?: StitchInput) =>
-        record(input, (i) => run(i))) as Stitch<TOut, TIn>['unwrap'];
-    stub.with = ((partial: Partial<StitchInput>) =>
-        assemble<TOut, TIn>(
-            (i) => run({ ...partial, ...i }),
-            opts,
-        )) as unknown as Stitch<TOut, TIn>['with'];
-    stub.invalidate = () => Promise.resolve();
-    Object.defineProperty(stub, 'cache', {
-        value: {
-            invalidate: () => Promise.resolve(),
+            }
+        },
+        // `opts.events` scripts `.stream()` alone. Awaiting still settles from `run`.
+        ...(events && {
+            async *stream(input: StitchInput) {
+                yield* events(input);
+            },
+        }),
+        cache: {
+            evict: noop,
+            clear: noop,
             keyOf: () => Promise.resolve(undefined),
         },
     });
 
-    const config: RedactedStitchConfig = {
-        name,
-        method: 'GET',
-        // A real stitch's `__config.kind` is always its surface id; a stub is an http stitch.
-        kind: 'http',
-        ...opts.config,
-    };
-    Object.defineProperty(stub, '__config', { value: config });
-    Object.defineProperty(stub, '__stitch', { value: true });
     const filter = (f?: StubMatch): StitchInput[] =>
         f === undefined ? calls.slice() : calls.filter(f);
-    stub.calls = filter;
-    stub.callCount = (f) => filter(f).length;
-    stub.reset = () => {
-        calls.length = 0;
+    const spy: StubSpy = {
+        calls: filter,
+        callCount: (f) => filter(f).length,
+        reset() {
+            calls.length = 0;
+        },
     };
-    return stub;
+    return Object.assign(handle as unknown as Stitch<TOut, TIn>, spy);
 }
 
 /**
  * A stub {@link Stitch} that resolves to `impl` (a value, or a function of the call input). The
- * call spy records every invocation. For testing a service/handler that calls a stitch without
- * hitting the network:
+ * call spy records every invocation. An error `impl` throws arrives as from a real stitch: a
+ * {@link StitchError} unchanged, anything else as the `cause` of one. For testing a service/handler
+ * that calls a stitch without hitting the network:
  *
  * ```ts
  * const getUser = stubStitch({ id: 42, name: 'Ada' });
@@ -246,7 +169,13 @@ export function stubStitch<TOut = unknown, TIn = StitchInput>(
     impl: StubImpl<TOut>,
     opts: StubStitchOptions<TOut> = {},
 ): Stitch<TOut, TIn> & StubSpy {
-    return assemble<TOut, TIn>((input) => resolve(impl, input), opts);
+    return assemble<TOut, TIn>(
+        (input) =>
+            typeof impl === 'function'
+                ? (impl as (i: StitchInput) => TOut | Promise<TOut>)(input)
+                : impl,
+        opts,
+    );
 }
 
 /**

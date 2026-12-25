@@ -538,6 +538,26 @@ describe('abort + close', () => {
         await expect(p).rejects.toThrow(/closed/);
         expect(detached).toBe(true); // close() detached the demux listener
     });
+
+    test('close() still rejects pending requests when the transport fails to detach', async () => {
+        const transport: MessageTransport = {
+            post: () => undefined,
+            subscribe: () => () => {
+                throw new Error('detach failed');
+            },
+        };
+        const ch = channel.over(transport, { from: [ORIGIN_B] });
+        let settled: unknown;
+        ch.request('pending')({ body: {} }).catch((e: unknown) => {
+            settled = e;
+        });
+        await new Promise((r) => setTimeout(r, 10));
+        // A rejection, not a synchronous throw: `close()` returns a promise.
+        const closing = ch.close();
+        await expect(closing).rejects.toThrow('detach failed');
+        await new Promise((r) => setTimeout(r, 10));
+        expect(String(settled)).toMatch(/closed/);
+    });
 });
 
 // ---------------------------------------------------------------------------

@@ -95,6 +95,24 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     To migrate, code that catches its own error class from a `transform` or a `paginate` callback
     reads it from `error.cause`.
 
+- **BREAKING (pre-GA): `stubStitch` and `failStitch` behave like the stitch they stand in for.** A
+  stub is now the same handle a real stitch is, built over canned events, so the two can no longer
+  drift apart:
+    - `.with()` merges `params`, `query`, `headers` and `variables` field by field. A bound `query`
+      used to disappear when the call passed one of its own.
+    - A call through a bound stub is recorded on the original stub, with its merged input. It used to
+      be recorded only on the bound copy, which no longer carries a spy.
+    - `.inspect()` and `.report()` work, and a stub can be a member of `linked`, `all`, `any` and
+      `race`. All of these used to throw a `TypeError`.
+    - Awaiting a result and also calling `.safe()` on it runs the implementation once, not twice.
+    - An implementation that throws something other than a `StitchError` rejects with a `StitchError`
+      whose `cause` is the original, as a real stitch does. A `StitchError` arrives as the same
+      instance everywhere.
+
+    To migrate a test: read bound calls off the original stub, expect the merged input of a bound call
+    to carry all of `params`, `query`, `headers` and `body` (empty when unset), and read your own error
+    class from `error.cause`.
+
 - **BREAKING CHANGE (pre-GA): every host and `serve` answer a failed stitch with one body,
   `{ error: { status, message } }`.** ([#867](https://github.com/rejifald/StitchAPI/issues/867))
   It was `{ error: 'Bad Gateway' }` on the hosts, `{ error, status }` on `serve` and Nest's own shape
@@ -247,6 +265,24 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
+  escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
+  rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the
+  kind of error but not its message, which can quote the unredacted event. In `multiplex`, one failing
+  sink no longer keeps an event or a `flush` from the others (`flush` still rejects, once all have had
+  their turn), and `seam.close()` closes the store even when the sink fails to flush.
+- **One failure no longer cuts a shutdown short.** `SeamRegistry.closeAll` in `@stitchapi/nest`
+  stopped at the first seam that failed to close and left the rest open. `seam.close()` left a
+  separate `vault` open when the store failed to close, and a `postmessage` channel left its pending
+  requests waiting when its transport failed to detach. Each now finishes the whole teardown, then
+  rejects with the first failure.
+- **A failed load of the cache engine is tried again.** One failed `import('stitchapi/cache')` (a
+  dropped chunk request, say) made every later call of that stitch fail. The next call now loads it
+  again. The `STITCH_EXPORT=otlp` exporter likewise loads again for the next stitch built.
+
+- **An error from another copy of `stitchapi` is passed on unchanged.** A `StitchError` from a second
+  copy of the package that reached a stitch from outside (thrown by its `transform`, say) was wrapped
+  in a new one. It is now recognised by `isStitchError`, as everywhere else.
 - **An aborted call no longer counts as a circuit failure.** A run ended by its caller's own
   signal now records neither a failure nor a success, so unmounting a component, changing its
   input, `cancel()` or a superseding `refetch()` cannot open the breaker on a healthy host. This

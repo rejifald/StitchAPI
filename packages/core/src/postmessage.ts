@@ -1255,7 +1255,6 @@ function makeChannel(
     function close(): Promise<void> {
         if (closed) return Promise.resolve();
         closed = true;
-        detach();
         for (const [id, p] of pending) {
             pending.delete(id);
             p.reject(new Error('postmessage: channel closed'));
@@ -1266,7 +1265,11 @@ function makeChannel(
         responders.clear();
         eventSubs.clear();
         liveStreams.clear();
-        return Promise.resolve();
+        // Last, because it is the transport's own code: if it throws, everything above is settled.
+        return new Promise((resolve) => {
+            detach();
+            resolve();
+        });
     }
 
     // The three guarded members are `as`-cast to their declared types — the `download.ts` binder

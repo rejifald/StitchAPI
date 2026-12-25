@@ -160,6 +160,6 @@ there is no cross-call baseline by design.
   — filed as #650, fixed by #664: OAuth2 token freshness reads the engine-threaded `ctx.clock`
   (`auth.ts:432`), `mockAdapter` rejects a pre-aborted signal before any route logic
   (`test-mock.ts:165-170`), and `stubStitch().safe()` resolves `ok: false` for a sync-throwing
-  impl (`test-stub.ts:59-70`). The SigV4 half went through #658, fixed by #667. The probes were
+  impl (`test-stub.ts`). The SigV4 half went through #658, fixed by #667. The probes were
   re-pinned to the fixed behaviour on 2026-08-15 (C2 j–k expect DRIVEN; C3 e expects 9/9; C5 g
   expects `ok=false`).

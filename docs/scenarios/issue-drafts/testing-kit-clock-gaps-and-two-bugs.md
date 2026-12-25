@@ -124,7 +124,7 @@ delay-less route is therefore testing the opposite of production.
 - **`done.elapsed` is wall-clock**, so it reads `0` after any virtual time — the kit's own
   duration field cannot see the kit's own clock.
 - **`stubStitch(...).with()` returns a new stub with a fresh spy**, so the parent's `callCount()`
-  reads `0` after a bound call.
+  reads `0` after a bound call. _(Fixed since: bound calls are recorded on the original stub.)_
 - **The circuit breaker has no distinct error name** — a plain `StitchError` with message
   `"circuit open"`, so assertions have to match on the string.
 

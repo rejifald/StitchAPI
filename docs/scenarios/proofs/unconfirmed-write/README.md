@@ -144,7 +144,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   `status: undefined`, `attempts: 1`, `message: 'timed out after 5000ms'`, `body: undefined`.
 - **The `TimeoutError` class survives as `cause`, not as the thrown type.** The engine throws one
   (resilience.ts:21,228); `errEvt` (engine.ts:378-396) reduces it to a message on the event **and pins
-  the live instance**, which `rebuildError` (stitch.ts:545-573) re-attaches as `cause` on the rebuilt
+  the live instance**, which `rebuildError` (handle.ts) re-attaches as `cause` on the rebuilt
   `StitchError`. Measured: `error.cause.constructor.name === 'TimeoutError'` at the caller, and
   `hooks.onError` is handed the same instance (`TimeoutError/Error` — note `.name` is `'Error'`, the
   class never sets it). `TimeoutError` is still not exported from any public entry point (only

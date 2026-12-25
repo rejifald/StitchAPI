@@ -139,8 +139,8 @@ bookkeeping.
   `conformance.adapter` rule `abort: a pre-aborted signal rejects` — it consulted `req.signal`
   only inside its `delay` branch; the signal is now checked before any route logic
   (`test-mock.ts:165-170`), so C3 pins 9/9 rules and no spy entry for a cancelled request. And
-  `stubStitch(...).safe()` **threw** when the impl threw synchronously; `resolve()` is now an
-  `async` function (`test-stub.ts:59-70`), so C5 pins `ok: false` for the sync and async arms
+  `stubStitch(...).safe()` **threw** when the impl threw synchronously; the impl now
+  runs inside an async function (`test-stub.ts`), so C5 pins `ok: false` for the sync and async arms
   alike — matching the real stitch, whose `.safe()` always honoured the same situation.
 
 - **C6's answer is a split, and the split is the point.** Targeting is genuinely well served —

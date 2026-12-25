@@ -149,9 +149,17 @@ export class SeamRegistry implements OnApplicationShutdown {
         return s;
     }
 
+    /** Closes every seam, even after one fails, then rejects with the first failure. */
     async closeAll(): Promise<void> {
-        for (const s of this.seams) await s.close();
-        this.seams.length = 0;
+        const errors: unknown[] = [];
+        for (const s of this.seams.splice(0)) {
+            try {
+                await s.close();
+            } catch (error) {
+                errors.push(error);
+            }
+        }
+        if (errors.length) throw errors[0];
     }
 
     onApplicationShutdown(): Promise<void> {

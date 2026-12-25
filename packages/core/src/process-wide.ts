@@ -22,7 +22,7 @@
 // that ships it, so two rules keep it safe to share:
 //   - EVERY name ends in a layout number, `/1`: bump it when the shape stored under it changes, so a
 //     copy of another release in the same process never reads a layout it does not understand;
-//   - the shape is CHECKED. A slot is always a `Set` or a `Map` — the platform's own classes, one per
+//   - the shape is CHECKED. A slot is always a `Set`, a `WeakSet` or a `Map` — the platform's own classes, one per
 //     realm, so `instanceof` is sound across copies (a class this package defines is not) — and is
 //     taken only if it is one. Something else may have put a value there (a bug, a different
 //     layout under the same name, a stray assignment), and a registry that throws on its

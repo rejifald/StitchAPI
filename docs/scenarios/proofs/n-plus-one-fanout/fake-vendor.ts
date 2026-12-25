@@ -75,7 +75,7 @@ export interface FakeVendorOptions {
     rateLimited?: readonly string[];
     /**
      * Echo the request URL on the response, as `fetchAdapter` does (http-adapter.ts:98,111,145).
-     * Default true. `StitchError.url` is copied straight off `res.url` (stitch.ts `rebuildError`),
+     * Default true. `StitchError.url` is copied straight off `res.url` (handle.ts `rebuildError`),
      * so a transport that does not set it leaves the caller unable to say WHICH id failed from the
      * error alone — which C4 measures both ways.
      */

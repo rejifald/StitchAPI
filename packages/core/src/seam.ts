@@ -21,6 +21,7 @@ import {
     vaultView,
 } from './store';
 import { graphqlSurface } from './surface';
+import { inTurn } from './trace';
 import type {
     Clock,
     PrincipalSeam,
@@ -215,13 +216,16 @@ function rootHandle(shared: SharedSeam): Seam {
             await shared.trace.flush?.();
         },
         async close() {
-            await shared.trace.flush?.();
-            await shared.store.close?.();
-            // A separate vault backend is a second connection the seam opened, so it closes too;
-            // the default vault is a lens over `store`, already closed above.
-            const backend = shared.fragment.vault;
-            if (backend && backend !== shared.store) await backend.close?.();
             shared.stitches.length = 0;
+            const { store, trace } = shared;
+            // A separate vault backend is a second connection the seam opened, so it closes too;
+            // the default vault is a lens over `store`, closed with it.
+            const backend = shared.fragment.vault;
+            await inTurn([
+                () => trace.flush?.(),
+                () => store.close?.(),
+                () => backend !== store && backend?.close?.(),
+            ]);
         },
         get __config() {
             return sharedConfig(shared);

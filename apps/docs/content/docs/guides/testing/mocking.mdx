@@ -175,8 +175,10 @@ res.error?.status; // 404
 
 When the unit under test is a function that _takes_ a stitch and you do not care
 about the transport, hand it a fake. `stubStitch` and `failStitch` return a
-conformant `Stitch`: callable, with `.safe`/`.unwrap`/`.stream`/`.with`, passing
-`isStitch`, plus a call spy — but with no network behind it.
+conformant `Stitch`: the same handle a real stitch is, with every member
+(`.safe`, `.unwrap`, `.stream`, `.inspect`, `.report`, `.with`), passing
+`isStitch`, plus a call spy — but with no network behind it. It has no cache
+either: `.invalidate()` does nothing and `.cache.keyOf()` resolves to `undefined`.
 
 `stubStitch(value | (input) => value, opts?)` resolves to the value (or a
 function of the call input). The spy exposes `.calls(filter?)`, `.callCount(filter?)`, and
@@ -199,6 +201,26 @@ await loadProfile(getUser);
 getUser.callCount(); // 1
 getUser.calls()[0]; // { params: { id: 42 } }
 ```
+
+A call is recorded once, however many ways its result is consumed. `.with()`
+merges field by field like a [real stitch](/docs/guides/authoring/with), and a
+call through the bound stub is recorded on the original one, with its merged
+input:
+
+```ts twoslash
+import { stubStitch } from 'stitchapi/testing';
+
+const search = stubStitch({ hits: [] });
+const inEurope = search.with({ query: { region: 'eu' } });
+
+await inEurope({ query: { q: 'mango' } });
+search.callCount(); // 1
+search.calls()[0]?.query; // { region: 'eu', q: 'mango' }
+```
+
+If the function throws, the error arrives as it would from a real stitch: a
+`StitchError` is passed on as the same instance, and anything else becomes the
+`cause` of one.
 
 `failStitch(error, opts?)` is the failure twin. Pass a message, an
 `{ status, message }` shape, or a ready `StitchError`. `await`/`.unwrap()`

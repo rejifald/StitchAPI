@@ -24,7 +24,7 @@ import type { Args } from './infer';
 import type { RunContext, Stitch, StitchInput } from './types';
 import { newRunContext } from './util';
 
-// The internal child-run invocation a node exposes (stitch.ts `__runWith`, and the combinators
+// The internal child-run invocation a node exposes (handle.ts `__runWith`, and the combinators
 // below): run under a supplied run identity and resolve to the value. Reached through a cast — it is
 // not on the public Stitch.
 interface Runnable {

@@ -185,7 +185,8 @@ const sink = createTrace({ console: true, file: false });
 ### multiplex
 
 Fan one event stream out to several sinks — for example console/JSONL alongside
-OTLP — flushing each in turn.
+OTLP — flushing each in turn. The sinks are independent: one that fails keeps
+neither an event nor a flush from the others.
 
 ```ts twoslash
 import { createTrace, multiplex } from 'stitchapi';

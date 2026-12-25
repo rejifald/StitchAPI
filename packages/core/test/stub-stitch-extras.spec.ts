@@ -1,10 +1,10 @@
 // Extra behaviours of stubStitch/failStitch (src/test-stub.ts) beyond testing-kit.spec.ts's basics
 // (canned value + spy, synthesized stream, fn-of-input, failStitch reject/safe/stream):
-//   - .with(partial) returns a fresh stub whose run merges `partial` UNDER the call input
-//     (the call input wins on a shared key);
+//   - .with(partial) merges `partial` UNDER the call input field by field (the call input wins on a
+//     shared key), and its calls are recorded on the original stub;
 //   - the call spy records .unwrap()/.safe()/.stream() too (not just the callable), and reset()
 //     clears it;
-//   - opts.events overrides the synthesized stream; opts.name/status/config flow onto __config and
+//   - opts.events overrides the synthesized stream and nothing else; opts.name/status/config flow onto __config and
 //     the synthesized result event;
 //   - failStitch({ status, message }) puts the status on the StitchError, safe().error, and the
 //     synthesized error event.
@@ -27,11 +27,32 @@ describe('stubStitch.with', () => {
         await expect(bound({ query: { b: 2 } })).resolves.toEqual({
             params: { a: 1 },
             query: { b: 2 },
+            headers: {},
         });
         // …and the call input wins on a shared key.
         await expect(bound({ params: { a: 99 } })).resolves.toEqual({
             params: { a: 99 },
+            query: {},
+            headers: {},
         });
+    });
+
+    test('records a bound call on the original stub, with its merged input', async () => {
+        const s = stubStitch('V');
+        const bound = s.with({ query: { a: 1 } });
+        await bound.with({ params: { id: 1 } })({ query: { b: 2 } });
+        await bound.safe();
+        await s();
+        expect(s.callCount()).toBe(3);
+        expect(s.calls()[0]).toMatchObject({
+            params: { id: 1 },
+            query: { a: 1, b: 2 },
+        });
+        expect(s.calls()[1]).toMatchObject({ query: { a: 1 } });
+        expect(s.calls()[2]).toEqual({});
+        s.reset();
+        await bound();
+        expect(s.callCount()).toBe(1);
     });
 });
 
@@ -49,6 +70,21 @@ describe('stubStitch call spy', () => {
         s.reset();
         expect(s.callCount()).toBe(0);
         expect(s.calls()).toEqual([]);
+    });
+
+    test('counts a call once however its result is consumed', async () => {
+        const s = stubStitch('V');
+        const r = s();
+        await r;
+        await r.safe();
+        await collect(r.stream());
+        expect(s.callCount()).toBe(1);
+        await s.inspect();
+        await s.report();
+        expect(s.callCount()).toBe(3);
+        await s.invalidate();
+        await s.cache.keyOf();
+        expect(s.callCount()).toBe(3);
     });
 });
 
@@ -109,6 +145,29 @@ describe('stubStitch options', () => {
         expect(types).toEqual(['info', 'done']);
     });
 
+    test('opts.events scripts .stream() alone, bound or not: awaiting still gives the value', async () => {
+        const seen: StitchInput[] = [];
+        const s = stubStitch('V', {
+            events: (input) => {
+                seen.push(input);
+                return [
+                    { type: 'done', ok: true, elapsed: 0, attempts: 1, at: 1 },
+                ];
+            },
+        });
+        const bound = s.with({ query: { a: 1 } });
+        for (const h of [s, bound]) {
+            expect(await h()).toBe('V');
+            expect(await h.unwrap()).toBe('V');
+            expect((await h.inspect()).data).toBe('V');
+            expect((await h.report()).data).toBe('V');
+        }
+        expect(seen).toEqual([]);
+        const events = await collect(bound().stream());
+        expect(events.map((e) => e.type)).toEqual(['done']);
+        expect(seen[0]).toMatchObject({ query: { a: 1 } });
+    });
+
     test('opts.name / status / config flow onto __config and the result event', async () => {
         const s = stubStitch('V', {
             name: 'myStub',
@@ -159,5 +218,6 @@ describe('failStitch with a StitchError from another copy of the module', () => 
         });
         const { error } = await failStitch(foreign).safe();
         expect(error).toBe(foreign);
+        await expect(failStitch(foreign)()).rejects.toBe(foreign);
     });
 });
