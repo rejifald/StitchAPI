@@ -54,6 +54,32 @@ downloadAll([{ path: '/a' }, { path: '/b', retry: { attempts: 5 } }], {
 });
 ```
 
+An item's `id` defaults to its URL with the userinfo and the secret query values removed, so a signed
+URL's signature doesn't reach your logs through `r.id`. Two URLs that differ only in such a value get
+the second id from the enqueue index. Read the id off the handle or the result, or set your own `id`,
+which you should also do when the secret is part of the URL's path.
+
+`filename` is one bare file name, never a path, but the server chooses it. Before you write to disk,
+check the extension and decide what happens when the file already exists.
+
+### Shared credentials
+
+`auth` and `headers` in `defaults` go only to the origin of `defaults.baseUrl`. An item that resolves
+to any other origin is requested without them, so a list of URLs from an API can't carry your token
+to a host you never named. Only `accept`, `accept-language`, `content-language` and `content-type`
+always go along. List further origins in `trusted`:
+
+```ts
+downloadAll(urls, {
+    defaults: { baseUrl: 'https://api.example.com', auth },
+    trusted: 'https://cdn.example.com', // or a list; scheme, host and port must all match
+});
+```
+
+An item that sets its own `auth` or `headers` always sends them. With credentials but no `baseUrl` in
+`defaults`, `trusted` is required: without it they are sent nowhere, and the batch warns. A custom
+`adapter` or a hook that adds a credential is your own code, and this rule doesn't reach it.
+
 ## Control
 
 ```ts
@@ -64,7 +90,8 @@ batch.cancel(); // omit the id to cancel EVERYTHING — in-flight abort, queue d
 batch.snapshot(); // { progress, items:[{ id, phase, status? }] } — live
 ```
 
-Pass an `AbortSignal` as `signal` to wire cancel-all to an external controller.
+Pass an `AbortSignal` as `signal` to wire cancel-all to an external controller. The batch listens to
+it only while items are unsettled, so one long-lived signal can serve many batches.
 
 ## Stateful: `DownloadManager`
 
@@ -80,8 +107,14 @@ const mgr = new DownloadManager({
 const handle = mgr.add('https://cdn.example.com/late.bin');
 handle.cancel();
 const result = await handle.done; // this item's ItemResult
+mgr.forget(handle.id); // release its Blob; omit the id to release every settled item
 await mgr.drained(); // resolves when the whole queue drains
 ```
+
+The manager keeps every result, `Blob` included, for `results()` and `snapshot()`. In a manager that
+lives as long as your process, call `forget(id)` once you have used a result, or memory grows by the
+size of every file. An unsettled item is left alone, and the aggregate progress still counts a
+forgotten one.
 
 ## Forward progress: `idle`
 
@@ -97,6 +130,23 @@ downloadAll(urls, { idle: '10s' }); // abort an item after 10s of NO new bytes
 Two clocks, two words — the batch's `idle` and the stitch's wall-clock `timeout` (set per item, or
 under `defaults`) never share a name, and both take `number | string`.
 
+It defaults to `'5m'` and runs from the moment the item takes its slot, so time spent in a `throttle`
+queue or a retry backoff counts too. `idle: Infinity` turns it off.
+
+## Limits
+
+Every item has three limits, so a slow or endless response can't hold a slot or fill memory for good:
+
+| Limit         | Default                    | Change it                                                    |
+| ------------- | -------------------------- | ------------------------------------------------------------ |
+| No new bytes  | `idle: '5m'`               | `idle: '30s'`, or `Infinity` for none                        |
+| Total time    | `timeout: { total: '1h' }` | your own `timeout`, on the item or under `defaults`          |
+| Response size | `body: '1gb'`              | `body: '50mb'` (≡ `{ max: '50mb' }`), or `Infinity` for none |
+
+An item over `body` is aborted as soon as the declared or the received size passes the limit, and
+rejects with a `DownloadTooLargeError`, code `TOO_LARGE`, not retryable. The limit is per item, and up
+to `concurrency` items buffer at once.
+
 ## Error classification
 
 A bare `fetch failed` says nothing about whether retrying is worth it. This package captures the raw
@@ -108,12 +158,12 @@ classifies the rejection:
 ```
 
 `retryable` is `true` for transport faults, `5xx`, `429`, `408`, and idle-timeouts; `false` for
-terminal `4xx`. `code` is a best-effort machine code (`UND_ERR_SOCKET`, `HTTP_404`, `IDLE_TIMEOUT`, …).
+terminal `4xx` and for an item over the size limit. `code` is a best-effort machine code (`UND_ERR_SOCKET`, `HTTP_404`, `IDLE_TIMEOUT`, `TOO_LARGE`, …).
 
 ### Error classes
 
-`DownloadCancelledError` and `DownloadIdleTimeoutError` are both exported, and both **subclass
-`StitchError`** — so they carry its whole field set (`status`, `attempts`, `body`, `url`) and keep
+`DownloadCancelledError`, `DownloadIdleTimeoutError` and `DownloadTooLargeError` are exported, and all
+**subclass `StitchError`** — so they carry its whole field set (`status`, `attempts`, `body`, `url`) and keep
 their own `name` as the discriminator. Branch on the subclass first; a leading `instanceof
 StitchError` arm swallows them.
 
@@ -151,7 +201,14 @@ downloadAll([{ path: '/a?x=1&y=2' }, { path: '/a?y=2&x=1' }], { dedupe: true });
 ```
 
 An item's own `id` still wins where it has one: naming two items alike declares them one download
-(whatever their URLs), and naming them apart keeps them apart (whatever their URLs).
+(whatever their URLs), and naming them apart keeps them apart (whatever their URLs). An `id` never
+matches a URL.
+
+**Items that ask differently are never shared**, whatever their `id`. Their own `headers` must be equal,
+and their `auth`, `adapter` and other objects or functions must be the same instance. So two items that
+carry different credentials for one URL are two requests, and each gets its own response. `name`,
+`retry`, `timeout`, `throttle` and `circuit` aren't compared: the item that opens the request brings its
+own.
 
 **Cancel is ref-counted.** Every sharer cancels independently and settles `cancelled` on its own; the
 request on the wire is aborted only when the **last** sharer cancels. Cancelling the item that opened

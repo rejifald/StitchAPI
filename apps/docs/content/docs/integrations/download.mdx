@@ -1,6 +1,6 @@
 ---
 title: Batch downloads
-description: downloadAll and DownloadManager sequence a list of downloads over core's download surface — FIFO admission under a concurrency ceiling, per-item settling, cancellation, aggregate progress with an ETA, an idle timeout for stalled transfers, and opt-in dedupe.
+description: downloadAll and DownloadManager sequence a list of downloads over core's download surface — FIFO admission under a concurrency ceiling, per-item settling, cancellation, aggregate progress with an ETA, limits for stalled and oversized transfers, and opt-in dedupe.
 prerequisites: ['/docs/concepts/the-stitch', '/docs/reference/surfaces']
 ---
 
@@ -77,8 +77,16 @@ for (const r of results) {
 | `'cancelled'` | nothing more — cancelling isn't a failure, so it carries no classification             |
 
 Every arm carries the item's `id`, which is how progress, cancellation, and
-results correlate. An id defaults to the item's URL and falls back to its enqueue
-index, so give colliding URLs an explicit `id` when you need to tell them apart.
+results correlate. An id defaults to the item's URL with the userinfo and the
+secret query values removed, so the signature of a pre-signed URL doesn't reach
+your logs through `r.id`. An id that is already taken gives way to a number from
+the enqueue index. Read the id off the handle or the result, or set an explicit
+`id` when you need to tell colliding URLs apart or when the secret is part of the
+path.
+
+`filename` is one bare file name, never a path — but the server chooses it. Before
+you write to disk, check the extension and decide what happens when the file
+already exists.
 
 ## Items and shared config
 
@@ -100,6 +108,27 @@ downloadAll(
     },
 );
 ```
+
+### Shared credentials stay on their origin
+
+`auth` and `headers` in `defaults` go only to the origin of `defaults.baseUrl`. An
+item that resolves to any other origin is requested without them, so a list of
+URLs from an API can't carry your token to a host you never named. Only `accept`,
+`accept-language`, `content-language`, and `content-type` always go along. List
+further origins in `trusted`:
+
+```ts
+downloadAll(urls, {
+    defaults: { baseUrl: 'https://api.example.com', auth },
+    trusted: 'https://cdn.example.com', // or a list
+});
+```
+
+Scheme, host, and port must all match, and there is no wildcard. An item that sets
+its own `auth` or `headers` always sends them. With credentials but no `baseUrl`
+in `defaults`, `trusted` is required: without it they are sent nowhere, and the
+batch warns. A custom `adapter` or a hook that adds a credential is your own code,
+and this rule doesn't reach it.
 
 ## Bounded concurrency
 
@@ -128,7 +157,8 @@ Either way the item settles as `cancelled` and the batch still never rejects. Th
 abort reason is a `DownloadCancelledError` (exported, so you can identify it).
 
 Pass an `AbortSignal` as `signal` to wire cancel-all to a controller you already
-own.
+own. The batch listens to it only while items are unsettled, so one long-lived
+signal — a shutdown signal, say — can serve any number of batches.
 
 ## Progress and ETA
 
@@ -169,6 +199,9 @@ a slow stream survives while a genuinely stalled one is cut.
 downloadAll(urls, { idle: '10s' }); // abort an item after 10s of NO new bytes
 ```
 
+The default is `'5m'`, counted from the moment the item takes its slot, so time in
+a `throttle` queue or a retry backoff counts too. `idle: Infinity` turns it off.
+
 A stall surfaces as a retryable rejection with code `IDLE_TIMEOUT` (the abort
 reason is an exported `DownloadIdleTimeoutError`). Both clocks take
 `number | string`, and both are available: `idle` is the batch's, while the
@@ -181,6 +214,22 @@ wall-clock `timeout` is set per item or under `defaults`.
     leave `timeout` as the outer bound.
 </Callout>
 
+## Limits on one item
+
+A response that never ends would hold a slot for good and fill memory, so every
+item is bounded three ways:
+
+| Limit         | Default                    | Change it                                                    |
+| ------------- | -------------------------- | ------------------------------------------------------------ |
+| No new bytes  | `idle: '5m'`               | `idle: '30s'`, or `Infinity` for none                        |
+| Total time    | `timeout: { total: '1h' }` | your own `timeout`, on the item or under `defaults`          |
+| Response size | `body: '1gb'`              | `body: '50mb'` (≡ `{ max: '50mb' }`), or `Infinity` for none |
+
+An item over `body` is aborted as soon as the declared or the received size passes
+the limit. It rejects with an exported `DownloadTooLargeError`, code `TOO_LARGE`,
+and isn't retryable. The limit is per item, and up to `concurrency` items buffer at
+once, so size it against the memory you have.
+
 ## Why an item failed
 
 A bare `fetch failed` says nothing about whether retrying is worth it. Each
@@ -192,9 +241,10 @@ rejection is classified, so the caller can act on it without parsing a message:
 
 `retryable` is `true` for transport faults (`UND_ERR_SOCKET`, `ECONNRESET`,
 `ENOTFOUND`, and friends), `5xx`, `429`, `408`, and idle timeouts — and `false`
-for a terminal `4xx`, where a retry can't fix a `404` or a `401`. `code` is a
+for a terminal `4xx`, where a retry can't fix a `404` or a `401`, and for an item
+over the size limit. `code` is a
 best-effort machine code: an undici transport code, `HTTP_<status>`,
-`IDLE_TIMEOUT`, or absent when nothing identifiable was recovered.
+`IDLE_TIMEOUT`, `TOO_LARGE`, or absent when nothing identifiable was recovered.
 
 ## Same-request dedupe
 
@@ -206,10 +256,16 @@ request:
 downloadAll([url, url], { dedupe: true }); // one request on the wire
 ```
 
-Items dedupe by their explicit `id`, else by URL. Followers share the leader's
-result and its progress — so a follower **cannot be cancelled independently** of
-the shared fetch. Leave `dedupe` off when each item must be separately
-cancellable.
+Items dedupe by their explicit `id`, else by the URL they resolve to. An `id` never
+matches a URL. Each item can still be cancelled on its own; the shared request is
+aborted only when the last item waiting on it cancels.
+
+**Items that ask differently are never shared**, whatever their `id`. Their own
+`headers` must be equal, and their `auth`, `adapter`, and other objects or functions
+must be the same instance. So two items that carry different credentials for one
+URL are two requests, and each gets its own response. `name`, `retry`, `timeout`,
+`throttle`, and `circuit` aren't compared: the item that opens the request brings
+its own.
 
 ## `DownloadManager`
 
@@ -227,10 +283,16 @@ const mgr = new DownloadManager({
 const handle = mgr.add('https://api.example.com/reports/q3.pdf');
 handle.cancel(); // cancel just this item
 const result = await handle.done; // this item's ItemResult — never rejects
+mgr.forget(handle.id); // release its Blob; omit the id for every settled item
 
 await mgr.drained(); // resolves when the queue is fully drained
-const all = await mgr.results(); // every result so far, in enqueue order
+const all = await mgr.results(); // every result not forgotten, in enqueue order
 ```
+
+The manager keeps every result, `Blob` included, for `results()` and `snapshot()`.
+In a manager that lives as long as your process, call `forget(id)` once you have
+used a result, or memory grows by the size of every file. An unsettled item is left
+alone, and the aggregate progress still counts a forgotten one.
 
 `drained()` is named for the **queue**, not for idleness: `idle` is the per-item
 forward-progress window above, a different clock over a different subject.
@@ -243,7 +305,9 @@ Shared by `downloadAll` and `DownloadManager`:
 | ---------------- | ------------------------------- | ------------- | -------------------------------------------------------------------- |
 | `concurrency`    | `number`                        | `4`           | Max items downloading at once (floored at 1)                         |
 | `defaults`       | `Partial<StitchConfig>`         | —             | Config merged under every item; the item's own fields win            |
-| `idle`           | `number \| string`              | off           | Abort an item after this long with no new bytes                      |
+| `trusted`        | `string \| string[]`            | —             | More origins that may receive the `auth` and `headers` of `defaults` |
+| `idle`           | `number \| string`              | `'5m'`        | Abort an item after this long with no new bytes                      |
+| `body`           | `number \| string \| { max }`   | `'1gb'`       | Abort an item whose response is larger than this                     |
 | `dedupe`         | `boolean`                       | `false`       | Collapse items sharing a key onto one in-flight request              |
 | `onProgress`     | `(p: BatchProgress) => void`    | —             | Aggregate progress; fires on every per-item chunk                    |
 | `onItemProgress` | `(id, p: ItemProgress) => void` | —             | One item's byte progress                                             |

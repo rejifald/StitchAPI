@@ -1,4 +1,4 @@
-import type { Clock, StitchConfig, StitchError } from 'stitchapi';
+import type { AtLeastOne, Clock, StitchConfig, StitchError } from 'stitchapi';
 import type { DownloadResult } from 'stitchapi/download';
 
 export type { DownloadResult };
@@ -8,9 +8,10 @@ export type DownloadId = string | number;
 
 /**
  * One item in a batch. Either a URL string (shorthand for `{ url }`), or a partial `download()`
- * config with an optional stable `id`. When `id` is omitted it defaults to the item's URL, falling
- * back to the enqueue index if that URL is already used — so give colliding URLs explicit ids if you
- * need to tell them apart.
+ * config with an optional stable `id`. When `id` is omitted it defaults to the item's URL with the
+ * userinfo and the secret query values removed (`scrubUrl`), because the id reaches every callback
+ * and usually a log. An item without a URL, or whose id is taken, gets the first free number from
+ * its enqueue index. Read the id back off the handle or the result, or set your own.
  */
 export type DownloadRequest =
     string | (Partial<StitchConfig> & { id?: DownloadId });
@@ -84,21 +85,54 @@ export type ItemResult<T = DownloadResult> =
           error: StitchError;
           /** Whether a retry might plausibly succeed: transport faults, 5xx/429/408, idle-timeout — vs terminal 4xx. */
           retryable: boolean;
-          /** Best-effort code: an undici transport code (`UND_ERR_SOCKET`…), `HTTP_<status>`, `IDLE_TIMEOUT`, or `TIMEOUT`. */
+          /** Best-effort code: an undici transport code (`UND_ERR_SOCKET`…), `HTTP_<status>`, `IDLE_TIMEOUT`, or `TOO_LARGE`. */
           code?: string;
       }
     | { id: DownloadId; status: 'cancelled' };
+
+/** Limits on the response body of each item. */
+export interface DownloadBodyOptions {
+    /**
+     * Ceiling on the body of ONE item, which is buffered in memory whole. A raw byte count or a size
+     * token: `50 * 1024 * 1024` or `'50mb'` (powers of 1024), parsed by core's shared `size`. An
+     * item over it is aborted and rejects with a `DownloadTooLargeError`, code `TOO_LARGE`. An
+     * unparseable token falls back to the default, never to "unbounded". Default `'1gb'`;
+     * `Infinity` removes the limit.
+     */
+    max?: number | string;
+}
 
 /** Options shared by {@link downloadAll} and {@link DownloadManager}. */
 export interface BatchOptions {
     /** Max downloads running concurrently. Default 4. Enforced by the batch's own FIFO scheduler. */
     concurrency?: number;
-    /** Config merged UNDER every item (the item's own fields win). e.g. `{ baseUrl, retry, throttle }`. */
+    /**
+     * Config merged UNDER every item (the item's own fields win). e.g. `{ baseUrl, retry, throttle }`.
+     *
+     * `auth` and `headers` given here are sent only to the origin of the `baseUrl` (or `url`) given
+     * here, and to the origins in {@link BatchOptions.trusted}. An item that resolves anywhere else is
+     * requested without them, apart from `accept`, `accept-language`, `content-language` and
+     * `content-type`. What an item sets itself always goes with that item.
+     *
+     * With no `timeout` here or on the item, an item gets `timeout: { total: '1h' }`.
+     */
     defaults?: Partial<StitchConfig>;
+    /**
+     * More origins that may receive the `auth` and `headers` of {@link BatchOptions.defaults}:
+     * `'https://cdn.example.com'`, or a list. Scheme, host and port must all match; any path is
+     * ignored. There is no wildcard. Needed when `defaults` carries credentials and no `baseUrl`.
+     */
+    trusted?: string | string[];
+    /**
+     * How much one item may buffer — {@link DownloadBodyOptions}, or its `max` as a scalar
+     * (CONTRACT.md P12): `body: '50mb'` ≡ `body: { max: '50mb' }`. Default `'1gb'`.
+     */
+    body?: number | string | AtLeastOne<DownloadBodyOptions>;
     /**
      * Forward-progress window — `10_000`, `'10s'`: abort an item if no `onProgress` byte-chunk
      * arrives within it. Resets on every chunk, so a slow-but-alive stream survives while a dead
-     * stall is cut. Off when unset.
+     * stall is cut. It runs from the moment the item takes its slot, so a wait in a `throttle` queue
+     * or a retry backoff counts too. Default `'5m'`; `Infinity` turns it off.
      *
      * One word, and deliberately not spelled `timeout` (CONTRACT.md P1/P2): a stitch's `timeout` is
      * WALL-CLOCK — `{ total, perAttempt }` fire on elapsed time regardless of progress — and it is
@@ -113,11 +147,18 @@ export interface BatchOptions {
      * fetching independently. Default `false` — every item is its own request (predictable, no
      * cross-item coupling).
      *
-     * The key is an item's own `id` when it has one — naming two items alike is a deliberate claim
-     * that they are one download — and otherwise the RESOLVED target: `defaults` merged under the
-     * item, then `baseUrl` + `path` (or a whole `url`), with the query string sorted. So two
-     * `{ path: '/x' }` items under one `baseUrl` are one fetch, and so are `?a=1&b=2` and `?b=2&a=1`.
-     * A thunked `baseUrl`/`url` is resolved to build that key, so it is read once more per item.
+     * Two items are the same request when they name the same thing AND ask for it the same way.
+     *
+     * - **The same thing:** an equal `id` where the caller set one (a deliberate claim that they are
+     *   one download; `1` and `'1'` differ), and otherwise an equal RESOLVED target: `defaults` merged
+     *   under the item, then `baseUrl` + `path` (or a whole `url`), with the query string sorted. So
+     *   two `{ path: '/x' }` items under one `baseUrl` are one fetch, and so are `?a=1&b=2` and
+     *   `?b=2&a=1`. An `id` never matches a URL. A thunked `baseUrl`/`url` is resolved to build the
+     *   key, so it is read once more per item.
+     * - **The same way:** the items' own config agrees. `headers` compare by value; `auth`, `adapter`
+     *   and every other object or function by reference. So items that carry different credentials are
+     *   never one request, whatever their `id`. `name`, `retry`, `timeout`, `throttle` and `circuit`
+     *   are not compared: the item that opens the request brings its own.
      *
      * Sharers are REF-COUNTED: each shares the one result and the leader's progress, cancels
      * independently, and the request on the wire is aborted only when the LAST of them cancels —
@@ -136,7 +177,10 @@ export interface BatchOptions {
     onItemStart?: (id: DownloadId) => void;
     /** Fires as each item settles. */
     onItemSettled?: (result: ItemResult) => void;
-    /** External cancel-all: aborting this signal cancels the whole batch. */
+    /**
+     * External cancel-all: aborting this signal cancels the whole batch. The batch listens to it only
+     * while it has unsettled items, so one long-lived signal can serve any number of batches.
+     */
     signal?: AbortSignal;
     /** Time seam (ADR 0010) for the idle-timer + ETA math. Defaults to `systemClock`; tests pass `manualClock()`. */
     clock?: Clock;

@@ -46,3 +46,21 @@ export class DownloadIdleTimeoutError extends StitchError {
         this.idle = idle;
     }
 }
+
+/**
+ * Aborted into an item whose response is larger than `BatchOptions.body` allows: at the first chunk
+ * when the server declares a larger size, otherwise as soon as the received bytes pass the limit.
+ * Surfaces as a terminal rejection with code `TOO_LARGE`: a retry would fetch the same body.
+ *
+ * A **subclass of {@link StitchError}** (CONTRACT.md P10), settled as THIS instance like
+ * {@link DownloadIdleTimeoutError}, so test it before a leading `instanceof StitchError` arm.
+ */
+export class DownloadTooLargeError extends StitchError {
+    /** The limit the response passed, in bytes. */
+    readonly max: number;
+    constructor(max: number) {
+        super(`download too large: the response is over ${max} bytes`);
+        this.name = 'DownloadTooLargeError';
+        this.max = max;
+    }
+}
