@@ -265,6 +265,17 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **An abort or `timeout.total` now ends a wait on auth or on the store.** A token endpoint or a login
+  that hung held a cancelled call, and one past its budget, for as long as it hung. The call now
+  rejects at once, with the caller's own reason or the usual timeout error, and gives its throttle
+  slot back. Only the wait ends: the token fetch or login finishes and is stored for the other callers
+  that share it. The same holds for a `store` that hangs while the breaker's state or a cached value
+  is read, so a call whose `signal` is already aborted no longer gets a cache hit. An abort in the
+  instant a `throttle.concurrency` slot was granted also gave that slot back twice, which let one call
+  too many through.
+- **A `.stream()` reader that stops at a `throttled` event gives its slot back.** Under
+  `throttle.concurrency` it kept the slot for good, so with `concurrency: 1` every later call waited
+  for ever.
 - **Aborting one of several identical cached calls ends that call and no other.**
   ([#705](https://github.com/rejifald/StitchAPI/issues/705)) Concurrent identical calls on a stitch
   with `cache` share one request. A call that joined one ignored its own `signal` until the response
