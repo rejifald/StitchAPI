@@ -333,7 +333,7 @@ type GraphqlOnlyOnGraphqlSurface<C> = AnyLayer<Layers<C>, {
     document: unknown;
 }> extends true ? GraphqlSurfaceSomewhere<C> : AnyLayer<Layers<C>, {
     operationName: unknown;
-}> extends true ? GraphqlSurfaceSomewhere<C> : unknown;
+}> extends true ? OperationNameWithoutDocument<C> : unknown;
 ```
 
 ### `HookContext`
@@ -1710,6 +1710,18 @@ interface NestedEnvelopes {
 type NormalizedSlot = ShorthandSlot | ToggleSlot | SlotsWhere<{
     normalized: true;
 }>;
+```
+
+### `OperationNameWithoutDocument`
+
+```ts
+type OperationNameWithoutDocument<C> = AnyLayer<Layers<C>, {
+    kind: {
+        id: 'graphql';
+    };
+}> extends true ? {
+    operationName?: ConfigError<'`operationName` names an operation inside `document`, and no layer supplies one — add `document`'>;
+} : GraphqlSurfaceSomewhere<C>;
 ```
 
 ### `OutputOf`

@@ -13,6 +13,12 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **The MCP server and `@stitchapi/vercel-ai` can refuse a result too large for the model.**
+  ([#990](https://github.com/rejifald/StitchAPI/issues/990)) Set `result: '64kb'` (or
+  `{ max: '64kb' }`) on `createMcpServer` / `serveStdio`'s `server` options or on `stitchTool`, or
+  run `stitch mcp --max-result 64kb`. A larger result is not delivered or cut: the model gets a tool
+  error naming both sizes and asking it to narrow the input. Off by default. `@stitchapi/vercel-ai`
+  now requires `stitchapi` `^1.0.0-rc.9` or later, for `size`.
 - **`stitchapi/postmessage`: a `target` thunk may resolve to nothing.** `channel.window` accepts
   `() => Window | null | undefined`, so `() => iframe.contentWindow` needs no cast. While the thunk
   returns nothing, `request` and `emit` fail with `postmessage: the target resolved to nothing`
@@ -62,6 +68,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
+  ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
+  `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and
+  sent an empty query. Add `document` to the config or to an `extends` fragment. A `document` the
+  types cannot see (from the `seam()` fragment, a widened `extends` list or a
+  `Partial<StitchConfig>` fragment) does not count. Runtime behaviour is unchanged.
 - **BREAKING (pre-GA): opening an `sse` or `stream` follows the same rules as a buffered request.**
   Streams had their own copy of the send path, and several options typechecked on them and did
   nothing. Both now go through one module ([ADR 0026](docs/adr/0026-one-physical-request-on-every-surface.md)):
