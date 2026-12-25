@@ -440,11 +440,15 @@ const KB = 1024;
 // lease poll ends with its call and a rejected acquire holds nothing (#693), a finished `sleep`
 // takes its abort listener with it, and a delay past `setTimeout`'s ceiling is waited out in steps
 // instead of firing at once. The last two live in `util`, which `stitchapi/auth` reaches too.
-// A MINIMUM step (under 10 B each), trimmed first. The advertised figures do not move.
+// A MINIMUM step (under 10 B each), trimmed first.
 // Raised again for `Retry-After` (#689; 21.50→21.70 / 18.70→18.85 / auth 5.40→5.55 KB; measured
 // 21.66 / 18.83 / 5.53). The parser is core path and `auth` bundles it: only the three HTTP-date
 // spellings reach `Date.parse`, asctime is read as UTC and an RFC 850 year is resolved against the
 // clock. Trimmed first; the step is the measured value rounded up to the next 0.05 KB.
+//
+// The ADVERTISED whole-entry figure MOVES with these two: 22170 B is 21.65 KB, which rounds to 22
+// where 21.34 rounded to 21, so every site quoting it goes ~21 → ~22 kB. `import { stitch }` stays
+// at 19. Verified with the `bundle-advertised-size` tether.
 // `advertised: true` means the READMEs/docs quote this scenario's rounded gzip kB — see the
 // `--json` note below for why that flag, not the row's presence, drives the drift tether.
 // `defer` names lazy subpath chunks the scenario treats as deferred (an async chunk in a
