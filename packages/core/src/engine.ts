@@ -42,7 +42,6 @@ import type {
 } from './types';
 import { StitchError } from './types';
 import {
-    type Timer,
     abortReason,
     appendQueryString,
     buildQuery,
@@ -702,29 +701,26 @@ async function acquireWithin(
     if (budget && budget.deadline - now() <= 0) throw budgetError(budget);
     const gone = new AbortController();
     const pending = throttle.acquire(key, { ...opts, signal: gone.signal });
-    // Hand a still-pending grant back to the limiter when we abandon the wait. A rate-only acquire
-    // (streaming, Decision 12) holds no concurrency slot, so there is nothing to return.
-    const handBack = (why: Error): void => {
-        gone.abort(why);
-        if (!opts?.rateOnly)
-            void pending.then(
-                () => {
-                    throttle.release(key);
-                },
-                () => {
-                    /* a rejected acquire holds no slot */
-                },
-            );
-    };
-    let timer: Timer | undefined;
+    let stop: (() => void) | undefined;
     let onAbort: (() => void) | undefined;
     const interrupt = new Promise<never>((_, reject) => {
+        // Abandon the wait, and hand a still-pending grant back to the limiter. A rate-only acquire
+        // (streaming, Decision 12) holds no concurrency slot, so there is nothing to return.
         const giveUp = (why: Error): void => {
-            handBack(why);
+            gone.abort(why);
+            if (!opts?.rateOnly)
+                void pending.then(
+                    () => {
+                        throttle.release(key);
+                    },
+                    () => {
+                        /* a rejected acquire holds no slot */
+                    },
+                );
             reject(why);
         };
         if (budget) {
-            timer = startTimer(() => {
+            stop = startTimer(() => {
                 giveUp(budgetError(budget));
             }, budget.deadline - now());
         }
@@ -738,7 +734,7 @@ async function acquireWithin(
     try {
         return await Promise.race([pending, interrupt]);
     } finally {
-        clearTimeout(timer?.t);
+        stop?.();
         if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
 }

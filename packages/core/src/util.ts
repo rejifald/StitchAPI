@@ -40,29 +40,25 @@ export function newRunContext(parent?: {
 /** The longest delay `setTimeout` takes; past it, it fires after **1ms**. */
 const MAX_DELAY = 2_147_483_647;
 
-/** A timer started by {@link startTimer}: `t` is the `setTimeout` it is waiting on now. */
-export interface Timer {
-    t?: ReturnType<typeof setTimeout>;
-}
-
 /**
  * `setTimeout` for any delay: one past {@link MAX_DELAY} (a `Retry-After` of a month, a `'30d'`
- * timeout) is waited out in steps instead of firing at once. Stop it with `clearTimeout(timer.t)`.
+ * timeout) is waited out in steps instead of firing at once. Returns the function that stops it.
  */
-export function startTimer(fn: () => void, ms: number): Timer {
-    const timer: Timer = {};
+export function startTimer(fn: () => void, ms: number): () => void {
+    let t: ReturnType<typeof setTimeout>;
     const arm = (left: number): void => {
-        timer.t = setTimeout(
-            left > MAX_DELAY
-                ? () => {
-                      arm(left - MAX_DELAY);
-                  }
-                : fn,
+        t = setTimeout(
+            () => {
+                if (left > MAX_DELAY) arm(left - MAX_DELAY);
+                else fn();
+            },
             Math.min(left, MAX_DELAY),
         );
     };
     arm(ms);
-    return timer;
+    return () => {
+        clearTimeout(t);
+    };
 }
 
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -72,12 +68,12 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
             return;
         }
         const onAbort = (): void => {
-            clearTimeout(timer.t);
+            stop();
             if (signal) reject(abortReason(signal));
         };
         // A sleep that ends on time takes its listener with it: one signal outlives many sleeps
         // (every poll of a lease wait, every backoff on a caller's long-lived signal).
-        const timer = startTimer(() => {
+        const stop = startTimer(() => {
             signal?.removeEventListener('abort', onAbort);
             resolve();
         }, ms);
@@ -107,8 +103,8 @@ export const systemClock: Clock = {
     now: () => Date.now(),
     sleep: (ms, signal) => sleep(ms, signal),
     setTimer: startTimer,
-    clearTimer: (handle) => {
-        clearTimeout((handle as Timer).t);
+    clearTimer: (stop) => {
+        (stop as () => void)();
     },
 };
 
