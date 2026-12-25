@@ -265,6 +265,11 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A hard drift finding under an array names the element that failed.**
+  ([#703](https://github.com/rejifald/StitchAPI/issues/703)) An `output` rejection collapsed the
+  index into `path` (`data[].status`) and kept nothing else. The finding now carries `sample`
+  (`data[41].status`), as soft findings do. The drift guide and the fingerprint READMEs now say
+  that a schema its strategy abstains on is not cached by default.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the

@@ -7,9 +7,15 @@ Stable [Standard Schema](https://standardschema.dev) fingerprint strategy for
 
 It walks Effect's `.ast` into a canonical structural descriptor hashed into an
 opaque, synchronous token. The token changes iff the schema's validation/shape
-semantics change. It is an **allowlist**: it abstains (returns `token: null`, so
-the cache falls back to re-validate-on-hit) on anything it can't soundly capture —
+semantics change. It is an **allowlist**: it abstains (returns `token: null`) on
+anything it can't soundly capture —
 any node with an `encoding` (a transformation or decoding default) or `checks` (an opaque filter), and `Suspend` and `Declaration` AST nodes.
+
+An abstain means **the response is not cached** by default: every call goes to
+the server. To cache it anyway, set `cache.fingerprint` to a version string that
+you bump when the schema changes, or to `{ fallback: 'revalidate' }`, which
+re-validates each hit against the current schema. Either way, a cache hit does
+not replay soft drift findings.
 
 A raw Effect schema is **not** a Standard Schema, so pass the wrapper that
 `Schema.toStandardSchemaV1(...)` produces (it carries both `~standard` and the

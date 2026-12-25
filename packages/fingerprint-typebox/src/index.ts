@@ -15,9 +15,10 @@
 // capture: a transform codec (detected by `Symbol(TypeBox.Transform)`), an opaque
 // Kind (`Function`/`Constructor`/`Unsafe`/`Undefined`/`Void`), or a node that
 // carries no JSON-Schema discriminator at all (`Any`/`Unknown`/`Unsafe`, which all
-// serialise to `{}`). Abstaining is always sound — the cache falls back to
-// re-validate-on-hit rather than trust a token that might collide across
-// semantically-different schemas. A false negative (same token, different contract)
+// serialise to `{}`). Abstaining is always sound — the response is then not
+// cached by default (or is re-validated on hit, when the caller opts in), rather
+// than trusted to a token that might collide across semantically-different
+// schemas. A false negative (same token, different contract)
 // would be a correctness bug; coverage is the thing we trade away, never soundness.
 //
 // `@sinclair/typebox` is a PEER dependency and is never imported here — the

@@ -192,6 +192,20 @@ expanding the schema — that keeps the typed contract tight.
     and `verbose` levels that never throw.
 </Callout>
 
+## Drift and the response cache
+
+Two things change what you see once
+[`cache`](/docs/reference/config-types) is on:
+
+- **A cache hit emits no soft findings.** A hit returns the stored value without
+  comparing it with a raw response again, so a drift rate measured from findings
+  falls as the hit rate rises. See [the intermittent-drift
+  scenario](/docs/scenarios/intermittent-drift).
+- **A schema that its fingerprint strategy abstains on is not cached**, unless
+  `cache.fingerprint` opts in, with a version string or with
+  `{ fallback: 'revalidate' }`. With Zod this includes `.catch` and `.transform`, the two
+  spellings that tolerate a new enum value.
+
 See [Reference → Config types](/docs/reference/config-types) for the full
 `DriftOptions` and `DriftFinding` tables.
 

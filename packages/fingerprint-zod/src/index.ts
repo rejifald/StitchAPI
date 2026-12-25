@@ -6,8 +6,9 @@
 // for constructs whose validation/shape semantics it fully captures, and ABSTAINS
 // (returns `token: null`) on anything else — opaque `.refine`/`.transform`/
 // `.default`/custom checks, unrepresentable literals, or any unknown node. Abstain
-// is sound: the cache falls back to re-validate-on-hit rather than trust a token
-// that might collide across semantically-different schemas.
+// is sound: the response is then not cached by default (or is re-validated on
+// hit, when the caller opts in), rather than trusted to a token that might
+// collide across semantically-different schemas.
 //
 // `zod` is a PEER dependency and is never imported here — the strategy reads the
 // schema instance it is handed, so it works against whichever Zod the app ships.
