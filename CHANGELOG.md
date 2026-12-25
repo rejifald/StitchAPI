@@ -265,6 +265,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A fleet-wide `concurrency` cap holds when stitches share a key with different `throttle.lease`
+  values.** (`@stitchapi/deno-kv`, `@stitchapi/redis`) Each lease set the expiry of the whole
+  semaphore from its own duration, so a short one, under `pool: 'host'` say, could drop the slots
+  that longer calls still held. The entry now outlives its longest holder. On Deno KV a release also
+  wrote the entry with no expiry, which left a dead key behind for good; an emptied semaphore now
+  goes at once, and one whose holder crashed goes about a day after that lease ends.
+  `conformance.store` checks both rules on any store with `lease` and `release`.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the
