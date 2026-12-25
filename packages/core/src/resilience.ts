@@ -68,18 +68,37 @@ export function backoffDelay(attempt: number, opts?: RetryOptions): number {
     return Math.min(delay, max);
 }
 
-/** Parse a `Retry-After` header (delta-seconds OR HTTP-date) into ms, or undefined. */
+// The HTTP-date spellings (RFC 9110 §5.6.7): IMF-fixdate or RFC 850, then asctime. Nothing else
+// may reach `Date.parse`, which reads `+120` as a year.
+const HTTP_DATE =
+    /^(\w+, \d\d( \w{3} \d{4}|-\w{3}-\d\d) [\d:]{8} GMT|\w{3} \w{3} [ \d]\d [\d:]{8} \d{4})$/;
+
+/**
+ * Parse a `Retry-After` header (delta-seconds OR HTTP-date) into ms. A zero, past or malformed
+ * value is `undefined`, never `0`, so it cannot beat a configured backoff.
+ */
 export function parseRetryAfter(
     headerValue?: string,
     clock: Clock = systemClock,
 ): number | undefined {
-    if (headerValue == null) return undefined;
-    const raw = headerValue.trim();
-    if (raw === '') return undefined;
-    if (/^\d+$/.test(raw)) return parseInt(raw, 10) * 1000;
-    const when = Date.parse(raw); // HTTP-date
-    if (Number.isNaN(when)) return undefined;
-    return Math.max(0, when - clock.now());
+    const raw = headerValue?.trim() ?? '';
+    const now = clock.now();
+    let ms = NaN;
+    if (/^\d+$/.test(raw)) ms = Number(raw) * 1000;
+    else if (HTTP_DATE.test(raw)) {
+        const year = new Date(now).getUTCFullYear();
+        const date = raw
+            // RFC 850's two-digit year: from 49 years back to 50 ahead of the clock's.
+            .replace(
+                /-(\d\d) /,
+                (_, yy: string) =>
+                    `-${year + ((+yy - (year % 100) + 149) % 100) - 49} `,
+            )
+            // asctime alone ends in a digit. It names no zone and means UTC, not the host's.
+            .replace(/\d$/, '$& GMT');
+        ms = Date.parse(date) - now;
+    }
+    return ms > 0 ? ms : undefined; // `NaN` fails the comparison too
 }
 
 interface KeyState {
@@ -277,8 +296,8 @@ export class CircuitOpenError extends Error {
  * retrying internally or pacing on the built-in throttle, the engine surfaces the outcome so an
  * OUTER gate/circuit — owned by the host — decides the backoff (issue #145). Carries the structured
  * signal that gate needs on top of what it inherits: the `retryAfter` parsed from `Retry-After`
- * (delta-seconds OR HTTP-date; `undefined` when the header is absent/unparseable), and the raw
- * `response` so the host can read other rate headers (`X-RateLimit-*`, etc.). The full `response`
+ * (delta-seconds OR HTTP-date; `undefined` when the header is absent, zero, past or malformed), and
+ * the raw `response` so the host can read other rate headers (`X-RateLimit-*`, etc.). The full `response`
  * rides on the live instance only — never the serialized `error` event, nor `JSON.stringify(err)`
  * ({@link RateLimitError.toJSON} adds only `retryAfter` to the base view) — so its `set-cookie` and
  * body cannot leak into a trace sink or a log line.
@@ -293,7 +312,10 @@ export class CircuitOpenError extends Error {
  * a leading `instanceof StitchError` arm swallows the delegate signal, which defeats delegating.
  */
 export class RateLimitError extends StitchError {
-    /** `Retry-After` parsed to ms (delta-seconds OR HTTP-date); `undefined` when absent/unparseable. */
+    /**
+     * `Retry-After` parsed to ms (delta-seconds OR HTTP-date); `undefined` when the header is
+     * absent, or its value is zero, past or malformed. Never `0` when the engine sets it.
+     */
     readonly retryAfter: number | undefined;
     /**
      * The rate-limit status that was hit — narrowed from the base's `number | undefined`, since a
