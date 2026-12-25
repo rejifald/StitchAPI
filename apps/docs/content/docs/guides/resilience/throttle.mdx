@@ -21,9 +21,10 @@ const search = stitch({
 ```
 
 Calls to `search()` are spaced to five per second with at most two running
-concurrently. When a call has to wait, the stitch emits a `progress` event with
-phase `throttled`, so a waiting call is visible on the event stream rather than
-silently stalled.
+concurrently. A call that had to wait emits a `progress` event with phase
+`throttled`. The event is emitted when the wait ends and the call is let
+through, and `waited` says how many milliseconds it took. Nothing is emitted
+during the wait, and queue depth is not reported.
 
 ## Options
 
@@ -101,6 +102,78 @@ workers.
     pass a shared store so every worker draws from one budget instead. See
     [Distributed throttle](/docs/guides/state/distributed-throttle).
 </Callout>
+
+## Which waiting call goes next
+
+For a `concurrency` cap, that depends on where the slots are counted.
+
+| Configuration                                                  | Admission                       |
+| -------------------------------------------------------------- | ------------------------------- |
+| A stitch with no `store`                                       | First in, first out             |
+| A `store` without `lease` and `release`                        | First in, first out             |
+| A `store` with `lease` and `release`, `memoryStore()` included | Polled, in no fixed order       |
+| A [seam](/docs/guides/authoring/seam) given no `store`         | Polled: it uses `memoryStore()` |
+
+A polling call asks the store again after a random pause of up to 50ms, so a
+call that arrived later can get in first. See
+[Distributed throttle](/docs/guides/state/distributed-throttle).
+
+## Priority
+
+No `throttle` option lets one call overtake another inside a shared budget. When
+stitches share a budget, no call ranks above another. When you give them separate
+budgets, neither one holds the other under the account's limit.
+
+A custom [store](/docs/guides/state/pluggable-store) is the way out. A polling
+call asks `lease` again each time, so the store can keep refusing batch work and
+leave one slot free for the call that matters:
+
+```ts twoslash
+import { memoryStore, stitch } from 'stitchapi';
+import type { StitchStore } from 'stitchapi';
+
+const base = memoryStore();
+// Both stitches count against one `account` semaphore. Everyone but `checkout`
+// sees one slot fewer.
+const store: StitchStore = {
+    ...base,
+    lease: (key, token, concurrency, ttl, now) =>
+        base.lease!(
+            'account',
+            token,
+            key === 'checkout' ? concurrency : concurrency - 1,
+            ttl,
+            now,
+        ),
+    release: (_key, token) => base.release!('account', token),
+};
+const checkout = stitch({
+    name: 'checkout',
+    url: 'https://api.example.com/checkout',
+    throttle: { concurrency: 4 },
+    store,
+});
+const backfill = stitch({
+    name: 'backfill',
+    url: 'https://api.example.com/backfill',
+    throttle: { concurrency: 4 },
+    store,
+});
+```
+
+`backfill` never takes the fourth slot. `checkout` can use all four, and waits
+like any other call once they are all taken.
+
+The limits of this lane:
+
+- **The stitch's `name` chooses the lane.** Rename a stitch and it leaves its
+  lane. Leave `pool` unset: under `pool: 'host'` the store is given the host, not
+  the name.
+- **It needs standalone stitches on one store.** Members of a seam all reach the
+  seam's bucket under one key, so the store cannot tell them apart.
+- **It works for `concurrency`, not for `rate`.** A store's `reserve` is asked
+  once per call and its answer is final. A `rate` lane has to decide at that
+  moment and cannot reorder calls that are already waiting.
 
 <Callout type="info">
     A throttled wait surfaces as a `throttled` progress phase on the event

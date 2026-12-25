@@ -44,6 +44,10 @@ page count and returns the [`StitchInput`](/docs/reference/config-types) for the
 next page, merged over the original call — set only what changes, like a cursor
 or page number. Return `undefined` to stop.
 
+`next` isn't asked after every page. The run also ends after a page with no items,
+and after the page that reaches `pages`, without calling it — so don't count
+pages or collect the last cursor there.
+
 `items(value)` selects the array to aggregate from each page's picked value;
 it defaults to the value itself when that value is already an array. The pick
 runs first, so pair `items` with [`pick`](/docs/guides/data/pick) when the
@@ -55,6 +59,15 @@ array sits under an envelope, and use `items` to dig into a nested shape.
 Auth, retry, and throttle apply per page, not once for the whole run: a
 [`throttle`](/docs/guides/resilience/throttle) of `"2/s"` paces the page loop,
 and a [`retry`](/docs/guides/resilience/retry) recovers each page on its own.
+For the same reason, `.report().attempts` is the last page's attempt count, not
+the number of pages: a two-page run whose pages each succeed first time reports
+`1`.
+
+[`cache`](/docs/reference/config-types#cacheoptions) has no effect on a paginated stitch: every
+call requests every page again. Writing `cache` beside `paginate` in one config
+doesn't type-check. A `cache` inherited from a
+[`seam`](/docs/concepts/the-seam) or an `extends` fragment is allowed, so that the
+other stitches can share it, but it still does nothing on the paginated one.
 
 <Callout type="warn">
     **Anti-pattern:** don't read the next-page cursor in `next` from the picked

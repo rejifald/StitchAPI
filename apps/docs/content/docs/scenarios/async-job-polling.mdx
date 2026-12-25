@@ -23,20 +23,24 @@ call. And **a restart loses the job**, which is still running server-side — re
 duplicates hours of work.
 
 <Callout type="warn">
-    The tell that this has no easy answer: in
-    [jsforce#298](https://github.com/jsforce/jsforce/issues/298) the poll
-    timeout is **hardcoded**, and the documented workaround is to turn the
-    helper off and write the loop yourself. Same request in
-    [go-salesforce#139](https://github.com/k-capehart/go-salesforce/issues/139)
-    and
-    [salesforcer#13](https://github.com/StevenMMortimer/salesforcer/issues/13).
+    The sign that this has no easy answer: the SDKs that wait for you each had
+    to give you a knob for how long.
+    [jsforce](https://github.com/jsforce/jsforce/issues/298) has
+    [`bulk.pollTimeout`](https://github.com/jsforce/jsforce/blob/5c7ea596fcaf/src/api/bulk.ts#L816-L823),
+    [go-salesforce](https://github.com/k-capehart/go-salesforce/issues/139)
+    added
+    [`WithBulkPollTimeout`](https://github.com/k-capehart/go-salesforce/blob/a2614d45b24b/config.go#L118-L127),
+    and [salesforcer](https://github.com/StevenMMortimer/salesforcer/issues/13)
+    takes [`max_attempts` and
+    `interval_seconds`](https://github.com/StevenMMortimer/salesforcer/blob/6d8145799e84/R/bulk-query.R#L358-L359).
+    The default is a guess, and a big job outlives it.
 </Callout>
 
 ## The common solutions
 
 | Approach                      | Where it breaks                                                                                             |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| The SDK's built-in waiter     | Hardcoded timeout. Fine until the job is big, then unfixable without abandoning the helper.                 |
+| The SDK's built-in waiter     | A time limit of its own. Raise it for big jobs; it is set apart from your retry, breaker and tracing setup. |
 | Hand-rolled `while` + `sleep` | Correct and universal. Timeout, circuit breaking and tracing see three unrelated calls, not one operation.  |
 | Fixed-interval polling        | Hammers the API for hour-long jobs and ignores `Retry-After`.                                               |
 | Exponential backoff           | The right default with no `Retry-After` — but uncapped, the last gap overshoots the finish by minutes.      |

@@ -99,7 +99,7 @@ test('timeout.total is enforced alongside timeout.each across retries', async ()
 // immediately and arms the limiter's next-grant clock, so the next call must wait
 // ~1000ms for its rate slot. That wait is part of the call and must count against
 // `total` — a 300ms budget has to cut a call stuck behind the limiter short rather
-// than let it block for the full rate spacing (acquireWithin, engine.ts).
+// than let it block for the full rate spacing (`within`, engine.ts).
 test('timeout.total caps a throttle (rate) wait', async () => {
     server.route('GET', '/rate-limited', { body: { ok: true } }); // instant 200
     const call = stitch({

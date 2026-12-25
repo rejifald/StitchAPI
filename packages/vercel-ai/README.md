@@ -50,6 +50,16 @@ stitchTool(getUser, z.object({ params: z.object({ id: z.string() }) }));
 // ≡ stitchTool(getUser, { inputSchema: z.object({ … }) })
 ```
 
+### Result size limit
+
+A tool result goes into the model's context whole. Set `result` to refuse one that is too large:
+
+```ts
+stitchTool(listUsers, { inputSchema, result: '64kb' }); // ≡ result: { max: '64kb' }
+```
+
+Size is measured in UTF-8 bytes of the text the model would receive (a string raw, anything else as JSON). Over the limit `execute` rejects with both sizes and advice to narrow the input, and the AI SDK reports a tool error; nothing is truncated. The call has already run by then. There is no limit by default.
+
 The two forms are told apart by the `inputSchema` key: an object carrying one is the options envelope, anything else is the schema itself.
 
 The tool's result is the stitch's validated output, so the model reasons over real data, not a guess. A failure rejects, so the AI SDK's tool-error handling reports it. That report is the error's `message`, which the AI SDK hands to the model, so core scrubs URL credentials from it first: a URL the transport quoted reads `?api_key=REDACTED`, never the key.

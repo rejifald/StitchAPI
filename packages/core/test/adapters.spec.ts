@@ -206,6 +206,57 @@ describe('axiosAdapter', () => {
         });
     });
 
+    // axios substitutes its own `CanceledError` for the signal's reason; the caller must see theirs.
+    describe('abort', () => {
+        // Like axios: rejects with its own error, whether the signal aborted before or during.
+        const canceling: AxiosLike = {
+            request: ({ signal }) =>
+                new Promise((_resolve, reject) => {
+                    const cancel = (): void => {
+                        reject(new Error('canceled'));
+                    };
+                    if (signal?.aborted) cancel();
+                    else signal?.addEventListener('abort', cancel);
+                }),
+        };
+        const call = (signal: AbortSignal, client = canceling) =>
+            axiosAdapter(client)({
+                url: 'http://h/u',
+                method: 'GET',
+                headers: {},
+                signal,
+            });
+
+        test('rejects with the reason of a mid-flight abort', async () => {
+            const ac = new AbortController();
+            const reason = new Error('user navigated away');
+            const p = call(ac.signal);
+            ac.abort(reason);
+            await expect(p).rejects.toBe(reason);
+        });
+
+        test('rejects with the reason of an already aborted signal', async () => {
+            const reason = new Error('user navigated away');
+            await expect(call(AbortSignal.abort(reason))).rejects.toBe(reason);
+        });
+
+        test('rejects with an AbortError when no reason was given', async () => {
+            await expect(call(AbortSignal.abort())).rejects.toMatchObject({
+                name: 'AbortError',
+            });
+        });
+
+        test('passes a client error through while the signal is live', async () => {
+            const failure = new Error('socket hang up');
+            const client: AxiosLike = {
+                request: () => Promise.reject(failure),
+            };
+            await expect(
+                call(new AbortController().signal, client),
+            ).rejects.toBe(failure);
+        });
+    });
+
     test('passes the response status through unchanged', async () => {
         const client = recordingClient(() => jsonResp(503, { error: 'busy' }));
         const res = await axiosAdapter(client)({

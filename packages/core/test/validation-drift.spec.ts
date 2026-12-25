@@ -276,3 +276,26 @@ test('array element: a missing required element field rejects at items[].id', as
     expect(f?.level).toBe('error');
     await expect(s()).rejects.toThrow();
 });
+
+// ---------------------------------------------------------------------------
+// A hard finding under an array names the element that failed (#703).
+// ---------------------------------------------------------------------------
+test('array element: N bad elements give N invalid findings, each with its concrete sample', async () => {
+    server.route('GET', '/statuses', {
+        body: { data: [{ status: 'ok' }, { status: 1 }, { status: 2 }] },
+    });
+    const s = stitch({
+        baseUrl: server.url,
+        path: '/statuses',
+        output: asValidator(
+            z.object({ data: z.array(z.object({ status: z.string() })) }),
+        ),
+    });
+    const invalid = driftFindings(await collect(s.stream())).filter(
+        (f) => f.change === 'invalid',
+    );
+    expect(invalid.map((f) => [f.path, f.sample])).toEqual([
+        ['data[].status', 'data[1].status'],
+        ['data[].status', 'data[2].status'],
+    ]);
+});

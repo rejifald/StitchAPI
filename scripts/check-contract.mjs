@@ -1372,6 +1372,14 @@ const MAX_CAP_ALLOW = new Map([
         'ShellBufferOptions.max',
         "ceiling on the buffered subprocess stdout/stderr in BYTES — the size analogue of BackoffOptions.max, one thing to measure (P1) and a magnitude; the dimension execFile's own `maxBuffer` bounds",
     ],
+    [
+        'McpResultOptions.max',
+        'ceiling on a run_stitch result in UTF-8 BYTES of the text the model receives — a magnitude, unsuffixed because bytes are the house size unit (P25)',
+    ],
+    [
+        'StitchToolResultOptions.max',
+        'the Vercel AI adapter twin of McpResultOptions.max — the same BYTE ceiling on a tool result (P1, P25)',
+    ],
 ]);
 
 // A `max` cap: bare `max`, or `max`-prefixed. Both are P4's target — the sweep record fixed

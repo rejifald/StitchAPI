@@ -163,3 +163,11 @@ expectAssignable<MessageTransport>({
         return () => undefined;
     },
 });
+
+// `target`'s thunk may resolve to nothing, so a frame that is not mounted yet needs no cast.
+const frame = null as unknown as { contentWindow: Window | null };
+const origins = 'https://x.test';
+channel.window({ target: () => frame.contentWindow, origins });
+channel.window({ target: () => undefined as Window | undefined, origins });
+// A bare `null` value would never get a peer, so only the thunk may be empty.
+expectError(channel.window({ target: frame.contentWindow, origins }));

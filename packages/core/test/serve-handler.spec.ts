@@ -5,6 +5,7 @@
 //   - SSE is triggered by `?stream=1`, not only the Accept header;
 //   - runJson clamps a sub-400 / missing error status to 502, and returns null when no result event;
 //   - a populated registry lists its names sorted.
+import { stitch } from '../src';
 import type { StitchRegistry } from '../src/registry';
 import { RateLimitError } from '../src/resilience';
 import { createServeHandler } from '../src/serve';
@@ -254,6 +255,21 @@ describe('createServeHandler sends Retry-After for a delegate-backoff RateLimitE
 
     test('no header when the upstream sent no usable Retry-After', async () => {
         const res = await call(limited(undefined), post);
+        expect(res.statusCode).toBe(429);
+        expect(res.headers['retry-after']).toBeUndefined();
+    });
+
+    test('an upstream `Retry-After: 0` under delegate sends no header', async () => {
+        const limited = stitch({
+            url: 'https://api.test/limited',
+            adapter: async () => ({
+                status: 429,
+                headers: { 'retry-after': '0' },
+                body: null,
+            }),
+            throttle: { delegate: true },
+        });
+        const res = await call({ limited }, post);
         expect(res.statusCode).toBe(429);
         expect(res.headers['retry-after']).toBeUndefined();
     });

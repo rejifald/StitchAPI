@@ -6,8 +6,9 @@
 // for constructs whose validation/shape semantics it fully captures, and ABSTAINS
 // (returns `token: null`) on anything else — opaque `.refine`/`.transform`/
 // `.default`/custom checks, unrepresentable literals, or any unknown node. Abstain
-// is sound: the cache falls back to re-validate-on-hit rather than trust a token
-// that might collide across semantically-different schemas.
+// is sound: the response is then not cached by default (or is re-validated on
+// hit, when the caller opts in), rather than trusted to a token that might
+// collide across semantically-different schemas.
 //
 // `zod` is a PEER dependency and is never imported here — the strategy reads the
 // schema instance it is handed, so it works against whichever Zod the app ships.
@@ -20,13 +21,26 @@ const ABSTAIN = Symbol('abstain');
 type AnyRec = Record<string, unknown>;
 /* eslint-disable @typescript-eslint/no-explicit-any -- foreign untyped internals */
 
+// A function is logic, and a class instance (a nested schema, an `Intl.Locale`)
+// keeps state its own keys don't show. Only plain data can be written out.
+function isOpaque(value: unknown): boolean {
+    if (typeof value === 'function') return true;
+    if (!value || typeof value !== 'object') return false;
+    if (Array.isArray(value) || value instanceof RegExp) return false;
+    const proto: unknown = Object.getPrototypeOf(value);
+    return proto !== Object.prototype && proto !== null;
+}
+
 // Canonical JSON for check params / literals: sort keys, encode RegExp/bigint,
 // and ABSTAIN on any function value (i.e. opaque logic hiding in a "check").
 function stableJson(value: unknown): string {
     const out = JSON.stringify(value, (_k, v: unknown) => {
-        if (typeof v === 'function') throw ABSTAIN;
+        if (isOpaque(v)) throw ABSTAIN;
         if (v instanceof RegExp) return `re:${v.source}/${v.flags}`;
         if (typeof v === 'bigint') return `bi:${v.toString()}`;
+        // JSON writes `Infinity`, `-Infinity` and `NaN` all as `null`.
+        if (typeof v === 'number' && !Number.isFinite(v))
+            return `num:${String(v)}`;
         if (v && typeof v === 'object' && !Array.isArray(v)) {
             const o = v as AnyRec;
             const sorted: AnyRec = {};
@@ -43,6 +57,7 @@ function stableJson(value: unknown): string {
 function literal(v: unknown): string {
     if (v === null) return 'null';
     const t = typeof v;
+    if (typeof v === 'number' && !Number.isFinite(v)) return `num:${String(v)}`;
     if (t === 'string' || t === 'number' || t === 'boolean')
         return JSON.stringify(v);
     if (t === 'bigint') return `bi:${(v as bigint).toString()}`;
@@ -51,19 +66,39 @@ function literal(v: unknown): string {
 
 const key = (k: string): string => JSON.stringify(k);
 
+// Both majors expose coercion as `def.coerce` on the primitive node. It changes
+// what inputs are accepted and what comes out — `z.coerce.number()` parses `"1"`,
+// `z.number()` rejects it — so it MUST fold into the descriptor.
+const coerceTag = (def: any): string => (def.coerce ? ';coerce' : '');
+
 // ---- Zod 3 (`_def` + `typeName`) ------------------------------------------
+
+// Zod 3 checks that change the value they are given.
+const REWRITING_CHECKS = new Set<unknown>([
+    'trim',
+    'toLowerCase',
+    'toUpperCase',
+]);
 
 function v3Checks(checks: unknown): string {
     const arr = (checks as any[] | undefined) ?? [];
-    return arr
-        .map((c: any) => {
-            const rest = { ...(c as AnyRec) };
-            delete rest['message']; // error message doesn't change what's valid
-            return stableJson(rest);
-        })
-        .sort()
-        .join(',');
+    const out = arr.map((c: any) => {
+        const rest = { ...(c as AnyRec) };
+        delete rest['message']; // error message doesn't change what's valid
+        return stableJson(rest);
+    });
+    // Some Zod 3 "checks" rewrite the value, so the ones after them see the
+    // result: with one present, the written order is part of the contract.
+    const rewrites = arr.some((c) =>
+        REWRITING_CHECKS.has((c as AnyRec)['kind']),
+    );
+    return (rewrites ? out : out.sort()).join(',');
 }
+
+// Array lengths and set sizes sit on the def as `{ value, message }`, not in
+// `checks`. The message doesn't change what's valid.
+const bound = (b: unknown): string =>
+    b == null ? '' : String((b as { value: unknown }).value);
 
 function v3(def: any): string {
     switch (def.typeName) {
@@ -84,32 +119,39 @@ function v3(def: any): string {
         case 'ZodNumber':
             return `num[${v3Checks(def.checks)}${def.coerce ? ';coerce' : ''}]`;
         case 'ZodBigInt':
-            return `bigint[${v3Checks(def.checks)}]`;
+            return `bigint[${v3Checks(def.checks)}${coerceTag(def)}]`;
         case 'ZodBoolean':
             return `bool${def.coerce ? '[coerce]' : ''}`;
         case 'ZodDate':
-            return `date[${v3Checks(def.checks)}]`;
+            return `date[${v3Checks(def.checks)}${coerceTag(def)}]`;
         case 'ZodOptional':
             return `opt(${describe(def.innerType)})[${v3Checks(def.checks)}]`;
         case 'ZodNullable':
             return `nul(${describe(def.innerType)})[${v3Checks(def.checks)}]`;
         case 'ZodArray':
-            return `arr(${describe(def.type)})[min=${str(def.minLength)},max=${str(def.maxLength)},exact=${str(def.exactLength)}]`;
+            return `arr(${describe(def.type)})[min=${bound(def.minLength)},max=${bound(def.maxLength)},exact=${bound(def.exactLength)}]`;
         case 'ZodTuple':
             return `tup[${(def.items as unknown[]).map(describe).join(',')}${def.rest ? ';rest=' + describe(def.rest) : ''}][${v3Checks(def.checks)}]`;
         case 'ZodRecord':
             return `rec(${describe(def.keyType)},${describe(def.valueType)})[${v3Checks(def.checks)}]`;
         case 'ZodMap':
             return `map(${describe(def.keyType)},${describe(def.valueType)})[${v3Checks(def.checks)}]`;
-        case 'ZodSet':
-            return `set(${describe(def.valueType)})[${v3Checks(def.checks)}]`;
+        case 'ZodSet': {
+            const d = def as AnyRec;
+            const min = bound(d['minSize']);
+            const max = bound(d['maxSize']);
+            // Empty when unbounded, which is what an unchecked Zod 4 set emits.
+            const size = min || max ? `min=${min},max=${max}` : '';
+            return `set(${describe(def.valueType)})[${size}]`;
+        }
         case 'ZodEnum':
             return `enum{${[...(def.values as unknown[])].map(literal).sort().join(',')}}`;
         case 'ZodLiteral':
             return `lit(${literal(def.value)})`;
         case 'ZodUnion':
         case 'ZodDiscriminatedUnion':
-            return `union{${(def.options as unknown[]).map(describe).sort().join('|')}}[${v3Checks(def.checks)}]`;
+            // The first matching option decides the output, so order counts.
+            return `union{${(def.options as unknown[]).map(describe).join('|')}}[${v3Checks(def.checks)}]`;
         case 'ZodIntersection':
             return `and(${describe(def.left)},${describe(def.right)})[${v3Checks(def.checks)}]`;
         case 'ZodReadonly':
@@ -158,28 +200,26 @@ function v4Checks(checks: unknown): string {
         .join(',');
 }
 
-// Zod 4 exposes coercion as `def.coerce` on the primitive node (v3 does the
-// same). It changes what inputs are accepted — `z.coerce.number()` parses
-// `"1"`, `z.number()` rejects it — so it MUST fold into the descriptor, matching
-// the v3 branches.
-const v4Coerce = (def: any): string => (def.coerce ? ';coerce' : '');
+// Zod 4 makes a format its own node: `z.email()`, `z.url()` and `z.int32()` are
+// `string` or `number` nodes that carry `format` and its parameters (`pattern`,
+// `hostname`, `alg`, …) on the def itself, NOT in `def.checks`. Take every key
+// the caller doesn't handle, so a new parameter can't slip through. A function
+// (`z.stringFormat`'s predicate) makes stableJson abstain.
+function v4Format(def: unknown): string {
+    // The node's kind and checks are described by the caller; `coerce` by
+    // coerceTag. The others shape the error, not what's valid.
+    const handled = ['type', 'checks', 'coerce', 'check', 'error', 'abort'];
+    const rest = Object.entries(def as AnyRec).filter(
+        ([k]) => !handled.includes(k),
+    );
+    return rest.length ? `;${stableJson(Object.fromEntries(rest))}` : '';
+}
 
-// Zod 4 lifts string formats to their own nodes: `z.email()` is a `string` node
-// with `def.format` set (and often `def.pattern`, a RegExp), NOT a check in
-// `def.checks`. Reading only `def.checks` collapses `z.email()`/`z.uuid()`/…
-// and plain `z.string()` to the same descriptor. Fold both in — the pattern via
-// the same RegExp encoding `stableJson` uses, so a chained `z.string().regex(re)`
-// and a format that happens to share a source stay comparable.
-function v4StringFormat(def: any): string {
-    if (def.format == null && def.pattern == null) return '';
-    const fmt = def.format == null ? '' : String(def.format);
-    const pat =
-        def.pattern instanceof RegExp
-            ? `re:${def.pattern.source}/${def.pattern.flags}`
-            : def.pattern == null
-              ? ''
-              : stableJson(def.pattern);
-    return `;fmt=${fmt};pat=${pat}`;
+// `.refine` and friends land in `def.checks` on ANY node. For the nodes whose
+// descriptor has no check list of its own.
+function v4Refined(def: unknown): string {
+    const { checks } = def as { checks?: unknown[] };
+    return checks?.length ? `[${v4Checks(checks)}]` : '';
 }
 
 // Canonical members of a Zod 4 enum. `def.entries` is a name→value record, but a
@@ -214,15 +254,15 @@ function v4(def: any): string {
             return `obj{${fields.join(',')};cat=${catchall}}[${v4Checks(def.checks)}]`;
         }
         case 'string':
-            return `str[${v4Checks(def.checks)}${v4StringFormat(def)}${v4Coerce(def)}]`;
+            return `str[${v4Checks(def.checks)}${v4Format(def)}${coerceTag(def)}]`;
         case 'number':
-            return `num[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `num[${v4Checks(def.checks)}${v4Format(def)}${coerceTag(def)}]`;
         case 'bigint':
-            return `bigint[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `bigint[${v4Checks(def.checks)}${v4Format(def)}${coerceTag(def)}]`;
         case 'boolean':
-            return `bool[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `bool[${v4Checks(def.checks)}${coerceTag(def)}]`;
         case 'date':
-            return `date[${v4Checks(def.checks)}${v4Coerce(def)}]`;
+            return `date[${v4Checks(def.checks)}${coerceTag(def)}]`;
         case 'optional':
             return `opt(${describe(def.innerType)})[${v4Checks(def.checks)}]`;
         case 'nullable':
@@ -233,36 +273,46 @@ function v4(def: any): string {
             return `arr(${describe(def.element)})[${v4Checks(def.checks)}]`;
         case 'tuple':
             return `tup[${(def.items as unknown[]).map(describe).join(',')}${def.rest ? ';rest=' + describe(def.rest) : ''}][${v4Checks(def.checks)}]`;
-        case 'record':
-            return `rec(${describe(def.keyType)},${describe(def.valueType)})[${v4Checks(def.checks)}]`;
+        case 'record': {
+            // `z.partialRecord` and `z.looseRecord` differ from `z.record` only here.
+            const { partial, mode } = def as AnyRec;
+            const variant = `${partial ? ';partial' : ''}${mode ? `;mode=${String(mode)}` : ''}`;
+            return `rec(${describe(def.keyType)},${describe(def.valueType)}${variant})[${v4Checks(def.checks)}]`;
+        }
         case 'map':
             return `map(${describe(def.keyType)},${describe(def.valueType)})[${v4Checks(def.checks)}]`;
         case 'set':
             return `set(${describe(def.valueType)})[${v4Checks(def.checks)}]`;
         case 'enum':
-            return `enum{${enumMembers(def.entries as AnyRec)}}`;
+            return `enum{${enumMembers(def.entries as AnyRec)}}${v4Refined(def)}`;
         case 'literal':
             return `lit{${(def.values as unknown[]).map(literal).sort().join('|')}}[${v4Checks(def.checks)}]`;
-        case 'union':
-            return `union{${(def.options as unknown[]).map(describe).sort().join('|')}}[${v4Checks(def.checks)}]`;
+        case 'union': {
+            // `z.xor` rejects a value two options match, where `z.union` takes
+            // it. A discriminated union is also `inclusive: false`, but its
+            // options can't both match.
+            const { inclusive, discriminator } = def as AnyRec;
+            const xor =
+                inclusive === false && discriminator === undefined ? 'x' : '';
+            // The first matching option decides the output, so order counts;
+            // under `xor` only one can match.
+            const options = (def.options as unknown[]).map(describe);
+            if (xor) options.sort();
+            return `${xor}union{${options.join('|')}}[${v4Checks(def.checks)}]`;
+        }
         case 'intersection':
             return `and(${describe(def.left)},${describe(def.right)})[${v4Checks(def.checks)}]`;
         case 'readonly':
             return `ro(${describe(def.innerType)})[${v4Checks(def.checks)}]`;
         case 'null':
-            return 'null';
-        case 'undefined':
-            return 'undef';
         case 'any':
-            return 'any';
         case 'unknown':
-            return 'unknown';
         case 'never':
-            return 'never';
         case 'void':
-            return 'void';
         case 'nan':
-            return 'nan';
+            return `${String(def.type)}${v4Refined(def)}`;
+        case 'undefined':
+            return `undef${v4Refined(def)}`;
         // 'pipe' (.transform), 'default', 'prefault', 'catch', 'lazy', 'promise',
         // 'custom', 'transform', 'success', 'template_literal', … → abstain.
         default:
@@ -270,12 +320,16 @@ function v4(def: any): string {
     }
 }
 
-const str = (x: unknown): string => (x == null ? '' : String(x));
-
 function describe(schema: unknown): string {
     if (!schema || typeof schema !== 'object') throw ABSTAIN;
     const s = schema as any;
-    if (s._zod?.def) return v4(s._zod.def);
+    const zod = s._zod as { def?: unknown; traits?: Set<string> } | undefined;
+    if (zod?.def) {
+        // `z.exactOptional` has the def of `.optional()`; only its traits say
+        // that it rejects an explicit `undefined`.
+        const exact = zod.traits?.has('$ZodExactOptional') ? 'exact-' : '';
+        return exact + v4(zod.def);
+    }
     if (s._def) return v3(s._def);
     throw ABSTAIN;
 }
@@ -295,9 +349,9 @@ export const zodFingerprinter: SchemaFingerprinter = {
     range: '^3.24.0 || ^4.0.0',
     fingerprint(schema) {
         try {
-            // `zfp1` tags the descriptor format: bump it to force a one-time,
+            // `zfp2` tags the descriptor format: bump it to force a one-time,
             // safe re-fingerprint if the descriptor scheme ever changes.
-            const token = hash(`zfp1|${describe(schema)}`);
+            const token = hash(`zfp2|${describe(schema)}`);
             return { token, strength: 'strong' };
         } catch {
             // ABSTAIN sentinel or any unexpected introspection failure → abstain.

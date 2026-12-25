@@ -11,6 +11,8 @@ import { stitch, systemClock } from '../src';
 import { manualClock, mockAdapter } from '../src/testing';
 import type { StitchEvent } from '../src/types';
 
+import { getEventListeners } from 'node:events';
+
 describe('abort during a retry backoff preserves the reason', () => {
     test('a custom abort(reason) surfaces as the call error, not a generic abort', async () => {
         const clock = manualClock();
@@ -116,5 +118,37 @@ describe('systemClock.sleep rejects with the abort reason', () => {
         await expect(systemClock.sleep(0, ac.signal)).rejects.toThrow(
             'the operation was aborted',
         );
+    });
+});
+
+// One signal outlives many sleeps — every poll of a lease wait, every backoff on a caller's
+// long-lived signal — so a sleep that ends on time must take its listener with it.
+describe('a finished sleep leaves no listener on its signal', () => {
+    const adapter = mockAdapter({ respond: { body: {}, delay: 1 } });
+    test.each([
+        ['systemClock.sleep', (s: AbortSignal) => systemClock.sleep(0, s)],
+        [
+            'mockAdapter `delay`',
+            (s: AbortSignal) =>
+                adapter({
+                    url: 'https://api.test/x',
+                    method: 'GET',
+                    headers: {},
+                    signal: s,
+                }),
+        ],
+    ])('%s', async (_name, wait) => {
+        const { signal } = new AbortController();
+        for (let i = 0; i < 20; i++) await wait(signal);
+        expect(getEventListeners(signal, 'abort')).toHaveLength(0);
+    });
+
+    test('manualClock().sleep', async () => {
+        const clock = manualClock();
+        const { signal } = new AbortController();
+        const slept = Array.from({ length: 20 }, () => clock.sleep(1, signal));
+        await clock.advance(1);
+        await Promise.all(slept);
+        expect(getEventListeners(signal, 'abort')).toHaveLength(0);
     });
 });

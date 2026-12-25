@@ -277,3 +277,23 @@ describe('validationErrors', () => {
         ).toBe('items[].id');
     });
 });
+
+describe('validationErrors: sample (#703)', () => {
+    test('an array index → collapsed path, concrete sample', () => {
+        expect(
+            validationErrors([
+                { path: ['data', 41, 'status'], message: 'x' },
+            ])[0],
+        ).toMatchObject({
+            path: 'data[].status',
+            sample: 'data[41].status',
+        });
+    });
+
+    test('a path with no array index has no sample key', () => {
+        const [finding] = validationErrors([
+            { path: ['data', 'status'], message: 'x' },
+        ]);
+        expect(finding).not.toHaveProperty('sample');
+    });
+});

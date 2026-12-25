@@ -1,6 +1,6 @@
 // Pagination: one logical stitch call that follows pages and aggregates items. Each page is
 // a full request (so auth/retry/throttle apply) and emits a `paginate` progress event.
-import { graphql, stitch } from '../src';
+import { graphql, seam, stitch } from '../src';
 import { startMockServer } from './support/mock-server';
 import type { MockServer } from './support/mock-server';
 
@@ -126,4 +126,37 @@ test('max caps the page loop (guards a runaway paginator)', async () => {
     });
     await list();
     expect(server.callCount('/loop')).toBe(2); // stopped at the cap, not infinitely
+});
+
+test('a paginated seam member ignores the seam `cache`: every call requests every page', async () => {
+    server.route('GET', '/list', { body: paged() });
+    const api = seam({ baseUrl: server.url, cache: '1m' });
+    const list = api.stitch({
+        path: '/list',
+        pick: 'data',
+        paginate: {
+            next: (body, fetched) =>
+                (body as { hasMore: boolean }).hasMore
+                    ? { query: { page: fetched + 1 } }
+                    : undefined,
+        },
+    });
+    await list();
+    await expect(list()).resolves.toEqual([1, 2, 3, 4, 5]);
+    expect(server.callCount('/list')).toBe(6);
+});
+
+test('`attempts` is the last page’s count, and `next` is not called after the page that reaches `pages`', async () => {
+    server.route('GET', '/loop', { body: () => ({ data: [1] }) });
+    const next = vi.fn(() => ({}));
+    const list = stitch({
+        baseUrl: server.url,
+        path: '/loop',
+        pick: 'data',
+        paginate: { next, pages: 2 },
+    });
+    const report = await list.report();
+    expect(report.data).toEqual([1, 1]);
+    expect(report.attempts).toBe(1);
+    expect(next).toHaveBeenCalledTimes(1);
 });

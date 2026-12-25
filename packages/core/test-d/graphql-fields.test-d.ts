@@ -62,6 +62,39 @@ expectError(
 // A member stitch is guarded the same way — only `.graphql()` selects the surface.
 expectError(api.stitch({ path: '/users', document: 'query Me { me { id } }' }));
 
+// ── Illegal: `operationName` with no `document` on any layer ────────────────
+// It names an operation inside the document, so without one the surface sends an empty query.
+expectError(
+    stitch({
+        baseUrl: 'https://api.example.com',
+        kind: graphqlSurface,
+        operationName: 'Me',
+    }),
+);
+
+expectError(api.stitch({ kind: graphqlSurface, operationName: 'Me' }));
+
+// Both halves are read from the composed config: either one may come from a fragment.
+const documentBase = {
+    kind: graphqlSurface,
+    baseUrl: 'https://api.example.com',
+    document: 'query Me { me { id } }',
+};
+stitch({ extends: [documentBase], operationName: 'Me' });
+api.stitch({ extends: [documentBase], operationName: 'Me' });
+
+const nameBase = {
+    kind: graphqlSurface,
+    baseUrl: 'https://api.example.com',
+    operationName: 'Me',
+};
+stitch({ extends: [nameBase], document: 'query Me { me { id } }' });
+api.stitch({ extends: [nameBase], document: 'query Me { me { id } }' });
+
+// Fail-open, shared with the sibling guards: the error sits on the literal's own `operationName`, so
+// a name that lives entirely in a fragment has no slot to report it on.
+stitch({ extends: [nameBase] });
+
 // ── The guard reads the COMPOSED config, so `extends` counts ────────────────
 // This used to be a false positive: the surface came from a fragment, the guard only saw the
 // literal, and a valid config was rejected. It now walks the layer list.

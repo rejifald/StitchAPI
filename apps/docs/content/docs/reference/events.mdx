@@ -49,7 +49,10 @@ fields. Every event carries an `at` field — a millisecond timestamp.
   is an open string, so a sink should ignore topics it doesn't know.
 - **`drift`** — a single contract-drift observation against the response.
   Fields: `finding` (a `DriftFinding` with `level`, `path`, `change`,
-  `detail?`), `at`.
+  `detail?`, `sample?`), `at`. `sample` is present when `path` goes through an
+  array, and is a concrete path such as `data[41].status` for `data[].status`: on
+  a soft summary, the first occurrence; on a hard `invalid` finding, the element
+  that failed.
 - **`delta`** — a streamed chunk of the response body. Fields: `chunk`
   (`unknown`), `at`.
 - **`result`** — the call succeeded and produced a value. Fields: `data` (the

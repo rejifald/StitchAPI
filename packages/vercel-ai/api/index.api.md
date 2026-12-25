@@ -49,6 +49,16 @@ interface StitchToolOptions<Args, Input> {
     description?: string;
     inputSchema: unknown;
     toInput?: (args: Args) => Input;
+    result?: number | string | AtLeastOne<StitchToolResultOptions>;
+}
+```
+
+### `StitchToolResultOptions`
+
+```ts
+/** @experimental */
+interface StitchToolResultOptions {
+    max?: number | string;
 }
 ```
 
