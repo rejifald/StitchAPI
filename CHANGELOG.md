@@ -13,6 +13,12 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **The MCP server and `@stitchapi/vercel-ai` can refuse a result too large for the model.**
+  ([#990](https://github.com/rejifald/StitchAPI/issues/990)) Set `result: '64kb'` (or
+  `{ max: '64kb' }`) on `createMcpServer` / `serveStdio`'s `server` options or on `stitchTool`, or
+  run `stitch mcp --max-result 64kb`. A larger result is not delivered or cut: the model gets a tool
+  error naming both sizes and asking it to narrow the input. Off by default. `@stitchapi/vercel-ai`
+  now requires `stitchapi` `^1.0.0-rc.9` or later, for `size`.
 - **`stitchapi/trace`: a custom `TraceSink` can log an event without logging a secret.**
   ([#728](https://github.com/rejifald/StitchAPI/issues/728)) `traceView(event, ctx)` returns
   `{ type, level, name, message, fields }` with metadata only (no payload, no URL userinfo, query
