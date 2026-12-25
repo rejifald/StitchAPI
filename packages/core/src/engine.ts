@@ -54,6 +54,7 @@ import {
     now,
     parseDuration,
     scrubUrl,
+    startTimer,
     systemClock,
     topLevelQueryIndex,
 } from './util';
@@ -683,9 +684,10 @@ async function sleepWithin(
 }
 
 // Acquire a throttle slot, but never wait past the budget's deadline — and bail PROMPTLY if the
-// caller's `signal` aborts mid-wait (a throttle acquire can sleep for the rate spacing). The
-// underlying acquire has no abort path, so on either interrupt the still-pending grant is handed
-// straight back via release() to keep the limiter's accounting intact.
+// caller's `signal` aborts mid-wait (a throttle acquire can sleep for the rate spacing). Either
+// interrupt aborts the signal the acquire was given, which ends a lease poll (#693). A limiter
+// wait that ignores it still ends in a grant, which is handed straight back via release() to keep
+// the limiter's accounting intact.
 async function acquireWithin(
     throttle: Runtime['throttle'],
     key: string,
@@ -697,33 +699,34 @@ async function acquireWithin(
     if (budget == null && signal === undefined)
         return throttle.acquire(key, opts);
     if (budget && budget.deadline - now() <= 0) throw budgetError(budget);
-    const pending = throttle.acquire(key, opts);
-    // Hand a still-pending grant back to the limiter when we abandon the wait. A rate-only acquire
-    // (streaming, Decision 12) holds no concurrency slot, so there is nothing to return.
-    const handBack = (): void => {
-        if (!opts?.rateOnly)
-            void pending.then(
-                () => {
-                    throttle.release(key);
-                },
-                () => {
-                    /* a rejected acquire holds no slot */
-                },
-            );
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gone = new AbortController();
+    const pending = throttle.acquire(key, { ...opts, signal: gone.signal });
+    let stop: (() => void) | undefined;
     let onAbort: (() => void) | undefined;
     const interrupt = new Promise<never>((_, reject) => {
+        // Abandon the wait, and hand a still-pending grant back to the limiter. A rate-only acquire
+        // (streaming, Decision 12) holds no concurrency slot, so there is nothing to return.
+        const giveUp = (why: Error): void => {
+            gone.abort(why);
+            if (!opts?.rateOnly)
+                void pending.then(
+                    () => {
+                        throttle.release(key);
+                    },
+                    () => {
+                        /* a rejected acquire holds no slot */
+                    },
+                );
+            reject(why);
+        };
         if (budget) {
-            timer = setTimeout(() => {
-                handBack();
-                reject(budgetError(budget));
+            stop = startTimer(() => {
+                giveUp(budgetError(budget));
             }, budget.deadline - now());
         }
         if (signal) {
             onAbort = () => {
-                handBack();
-                reject(abortReason(signal));
+                giveUp(abortReason(signal));
             };
             signal.addEventListener('abort', onAbort, { once: true });
         }
@@ -731,7 +734,7 @@ async function acquireWithin(
     try {
         return await Promise.race([pending, interrupt]);
     } finally {
-        clearTimeout(timer);
+        stop?.();
         if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
 }

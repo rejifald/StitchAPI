@@ -13,6 +13,7 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 ```ts
 interface AcquireOptions {
     rateOnly?: boolean;
+    signal?: AbortSignal;
 }
 ```
 

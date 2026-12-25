@@ -435,6 +435,12 @@ const KB = 1024;
 // the measured value + 0.5 KB lets all four land without a budget PR of their own and still leaves
 // ~0.2 KB, the headroom the gate is meant to hold, once they have. Both ceilings sit below
 // `main`'s (24.80 / 22.00): nothing here is a raise.
+// Budgets raised for cancelling and waiting (21.45→21.50 / 18.65→18.70 / auth 5.35→5.40 KB;
+// measured 21.50 / 18.69 / 5.39 against 21.34 / 18.56 / 5.32). Three things on the core path: the
+// lease poll ends with its call and a rejected acquire holds nothing (#693), a finished `sleep`
+// takes its abort listener with it, and a delay past `setTimeout`'s ceiling is waited out in steps
+// instead of firing at once. The last two live in `util`, which `stitchapi/auth` reaches too.
+// A MINIMUM step (under 10 B each), trimmed first. The advertised figures do not move.
 // `advertised: true` means the READMEs/docs quote this scenario's rounded gzip kB — see the
 // `--json` note below for why that flag, not the row's presence, drives the drift tether.
 // `defer` names lazy subpath chunks the scenario treats as deferred (an async chunk in a
@@ -443,21 +449,21 @@ const SCENARIOS = [
     {
         name: 'stitchapi — whole entry',
         code: `export * from './index.mjs';`,
-        budget: 21.45 * KB,
+        budget: 21.5 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'import { stitch }',
         code: `export { stitch } from './index.mjs';`,
-        budget: 18.65 * KB,
+        budget: 18.7 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'stitchapi/auth — whole surface',
         code: `export * from './auth.mjs';`,
-        budget: 5.35 * KB,
+        budget: 5.4 * KB,
     },
     // The lazy chunks the root scenarios defer. Each is gated as the whole subpath, which is what
     // you pay if you `export *` from it; the root scenarios above are what you pay before either loads.
