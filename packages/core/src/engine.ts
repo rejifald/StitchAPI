@@ -54,6 +54,7 @@ import {
     now,
     parseDuration,
     scrubUrl,
+    startTimer,
     systemClock,
     topLevelQueryIndex,
 } from './util';
@@ -682,57 +683,49 @@ async function sleepWithin(
     return clock.sleep(ms, signal);
 }
 
-// Acquire a throttle slot, but never wait past the budget's deadline — and bail PROMPTLY if the
-// caller's `signal` aborts mid-wait (a throttle acquire can sleep for the rate spacing). The
-// underlying acquire has no abort path, so on either interrupt the still-pending grant is handed
-// straight back via release() to keep the limiter's accounting intact.
-async function acquireWithin(
-    throttle: Runtime['throttle'],
-    key: string,
+// Wait for what `start` begins, but no longer than the caller's `signal` or the budget allows: an
+// abort rejects at once with the caller's reason, a spent budget with the timeout error, and a run
+// that is already over never starts it. Only the WAIT ends. The work goes on, so a token refresh or
+// a login still finishes and is stored for the other callers sharing it. `start` gets a signal for
+// work that should stop with the wait (a lease poll, #693); a value that arrives after the wait was
+// given up goes to `late`, and a late failure is dropped.
+async function within<T>(
+    start: (gone?: AbortSignal) => T | Promise<T>,
     budget?: TotalBudget,
-    opts?: AcquireOptions,
     signal?: AbortSignal,
-): Promise<Acquired> {
+    late?: (value: T) => void,
+): Promise<T> {
     if (signal?.aborted) throw abortReason(signal);
-    if (budget == null && signal === undefined)
-        return throttle.acquire(key, opts);
+    if (!budget && !signal) return start();
     if (budget && budget.deadline - now() <= 0) throw budgetError(budget);
-    const pending = throttle.acquire(key, opts);
-    // Hand a still-pending grant back to the limiter when we abandon the wait. A rate-only acquire
-    // (streaming, Decision 12) holds no concurrency slot, so there is nothing to return.
-    const handBack = (): void => {
-        if (!opts?.rateOnly)
-            void pending.then(
-                () => {
-                    throttle.release(key);
-                },
-                () => {
-                    /* a rejected acquire holds no slot */
-                },
-            );
+    const gone = new AbortController();
+    const onAbort = (): void => {
+        gone.abort(signal?.reason);
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onAbort: (() => void) | undefined;
+    signal?.addEventListener('abort', onAbort);
+    const stop =
+        budget &&
+        startTimer(() => {
+            gone.abort(budgetError(budget));
+        }, budget.deadline - now());
     const interrupt = new Promise<never>((_, reject) => {
-        if (budget) {
-            timer = setTimeout(() => {
-                handBack();
-                reject(budgetError(budget));
-            }, budget.deadline - now());
-        }
-        if (signal) {
-            onAbort = () => {
-                handBack();
-                reject(abortReason(signal));
-            };
-            signal.addEventListener('abort', onAbort, { once: true });
-        }
+        gone.signal.addEventListener('abort', () => {
+            reject(abortReason(gone.signal));
+        });
     });
+    const pending = (async () => start(gone.signal))();
     try {
         return await Promise.race([pending, interrupt]);
+    } catch (e) {
+        // Here, not in the interrupt itself: one in the same instant as the value can still lose the
+        // race, and then the value is the caller's and not late.
+        void pending.then(late, () => {
+            /* it failed after the wait ended, or that failure is what is being thrown */
+        });
+        throw e;
     } finally {
-        clearTimeout(timer);
-        if (onAbort) signal?.removeEventListener('abort', onAbort);
+        stop?.();
+        signal?.removeEventListener('abort', onAbort);
     }
 }
 
@@ -837,6 +830,7 @@ async function* attemptLoop(
 ): AsyncGenerator<StitchEvent, AttemptResult> {
     const { rt, budget } = run;
     const { cfg } = rt;
+    const { auth } = cfg;
     const live = baseReq.stream;
     const max = prior ? prior + 1 : (cfg.retry?.attempts ?? 1);
     // P7: `retry.on` accepts a status list OR a predicate — normalize to one matcher.
@@ -850,29 +844,45 @@ async function* attemptLoop(
     // surface a RateLimitError instead of retrying. Everything else — auth, the success path,
     // non-rate-limit failures — is unchanged.
     const delegate = cfg.throttle?.delegate === true;
+    // One step of the auth strategy, and what it announced. An interrupted step announces nothing,
+    // like one that threw.
+    const authStep = async (
+        step: (ctx: AuthContext) => void | Promise<void>,
+    ): Promise<StitchEvent[]> => {
+        const infos: StitchEvent[] = [];
+        await within(
+            () => step(emitInto(rt.authCtx, infos, parent)),
+            budget,
+            baseReq.signal,
+        );
+        return infos;
+    };
 
     for (let attempt = prior + 1; attempt <= max; attempt++) {
         run.attempts = attempt;
         // Skip the throttle entirely in delegate mode — the outer gate paces the call, so acquiring
         // here would double-count against it (the bug this mode fixes).
-        if (!delegate)
-            yield* grantEvents(
-                await acquireWithin(
-                    rt.throttle,
-                    key,
-                    budget,
-                    live ? { rateOnly: true } : undefined,
-                    baseReq.signal,
-                ),
-                attempt,
-            );
+        const grant = delegate
+            ? undefined
+            : await within(
+                  (gone) =>
+                      rt.throttle.acquire(
+                          key,
+                          compact({ rateOnly: live, signal: gone }),
+                      ),
+                  budget,
+                  baseReq.signal,
+                  // A limiter that ignores its signal still ends in a grant: hand it straight back.
+                  // A live open is rate-only (Decision 12) and holds no slot.
+                  () => {
+                      if (!live) rt.throttle.release(key);
+                  },
+              );
         try {
+            // Inside the `try`: a reader may stop at one of these, and the slot has to go back.
+            if (grant) yield* grantEvents(grant, attempt);
             const req = cloneReq(baseReq);
-            if (cfg.auth) {
-                const infos: StitchEvent[] = [];
-                await cfg.auth.apply(req, emitInto(rt.authCtx, infos, parent));
-                yield* infos;
-            }
+            if (auth) yield* await authStep((ctx) => auth.apply(req, ctx));
             await cfg.hooks?.onRequest?.({ name: nameOf(cfg), attempt, req });
             // One span per PHYSICAL request (ADR 0017 D6): its id is minted HERE, at request time,
             // and parented to the run — or to the page when paginating (`parent` is then the
@@ -955,11 +965,7 @@ async function* attemptLoop(
 
             await cfg.hooks?.onResponse?.({ name: nameOf(cfg), attempt, res });
 
-            if (
-                cfg.auth?.shouldRefresh?.(res) &&
-                !refreshed &&
-                cfg.auth.refresh
-            ) {
+            if (auth?.shouldRefresh?.(res) && !refreshed && auth.refresh) {
                 refreshed = true;
                 discardBody(res);
                 yield {
@@ -970,9 +976,7 @@ async function* attemptLoop(
                     status: res.status,
                     at: now(),
                 };
-                const infos: StitchEvent[] = [];
-                await cfg.auth.refresh(emitInto(rt.authCtx, infos, parent));
-                yield* infos;
+                yield* await authStep((ctx) => auth.refresh?.(ctx));
                 attempt--; // redo this attempt with fresh auth, don't count it
                 continue;
             }
@@ -1103,7 +1107,7 @@ async function* attemptWithCircuit(
     parent?: RunContext,
     prior?: number,
 ): AsyncGenerator<StitchEvent, AttemptResult> {
-    const { rt } = run;
+    const { rt, budget } = run;
     const { cfg } = rt;
     if (!cfg.circuit) {
         return yield* attemptLoop(run, baseReq, parent, prior);
@@ -1114,7 +1118,9 @@ async function* attemptWithCircuit(
         hostKey(baseReq, cfg),
         rt.clock,
     );
-    if ((await circuit.phase()) === 'open') {
+    if (
+        (await within(() => circuit.phase(), budget, baseReq.signal)) === 'open'
+    ) {
         yield {
             type: 'progress',
             phase: 'circuit',
@@ -1754,8 +1760,10 @@ async function* runCached(
         return yield* runFrom(run, baseReq);
     }
 
-    const op = await ctl.open(key, d);
-    const found = await op.get();
+    // The store is the consumer's, and may hang like any other dependency.
+    const { signal } = baseReq;
+    const op = await within(() => ctl.open(key, d), run.budget, signal);
+    const found = await within(() => op.get(), run.budget, signal);
     if (found) {
         // policy 'revalidate' (ADR 0004): the schema couldn't be fingerprinted but the caller opted
         // in, so re-validate the stored value against the current output before serving — a fatal
@@ -1778,18 +1786,20 @@ async function* runCached(
             yield cacheEvt(ctl.revalidateOnHit ? 'hit (revalidated)' : 'hit');
             return { ok: true, value: found.data, status: found.status };
         }
-        await op.delete();
+        await within(() => op.delete(), run.budget, signal);
     }
 
     yield cacheEvt('miss');
 
-    // In-process coalescing: the leader runs the chain; followers await its one shared result.
-    const claim = ctl.coalesce === false ? undefined : ctl.join(key);
+    // In-process coalescing: the leader runs the chain; followers await its one shared result. Each
+    // of them can abort on its own; the run itself is aborted when the last one does (ADR 0003 §6).
+    const claim = ctl.coalesce === false ? undefined : ctl.join(key, signal);
     if (claim && !claim.leader) {
         let shared: CacheHit | undefined;
         try {
             shared = await claim.promise;
         } catch {
+            if (signal?.aborted) throw abortReason(signal);
             // The leader failed. That is not shared: proceed independently, uncoalesced.
         }
         if (shared) {
@@ -1799,44 +1809,43 @@ async function* runCached(
     }
     const lead = claim?.leader ? claim : undefined;
 
-    let end: RunOutcome | undefined;
-    try {
-        end = yield* runFrom(run, baseReq);
-    } finally {
-        // However the leader failed — an outcome, a throw, a consumer that walked away — its
-        // followers are waiting and must be released.
-        if (!end?.ok) lead?.fail(new Error('cache: leader run failed'));
-    }
-    if (end.ok) {
-        const { value, status, vary } = end;
-        end.after = async () => {
-            // What may be WRITTEN is a narrower question than what succeeded (issue #704 §1).
-            // `verdict.accept` makes a declared non-2xx a successful outcome, so gating on `ok` alone
-            // commits the ABSENCE behind a `404` to the store: a record created a second later stays
-            // masked for the whole TTL. And the hit path above replays an entry WITHOUT re-running
-            // `interpret`/`verdict`, so that stored `404` would also reach a reader whose own verdict
-            // rejects it — the entry's accept list belonging to its WRITER rather than its reader.
-            //
-            // `< 400` is `classifyStatus`'s own threshold minus the accept term: exactly the statuses
-            // every reader counts as a success on its own merits, so a stored entry is sound no matter
-            // who reads it back. Deliberately inline and accept-BLIND by construction rather than a
-            // `ctl.` predicate or a `bypass:` trace event: `runCached` is in the core entry, which
-            // sits under a full bundle budget (scripts/bundle-size.mjs), and neither spelling fits in
-            // the headroom. The skip is silent, but nothing unsound is kept.
-            try {
-                if (status < 400) await op.set(value, status, vary);
-            } catch {
-                // The caller already has its result; a store that refused it only costs the next hit.
-            }
-            // `settle` stays ungated: coalescing is in-process and the coalescer belongs to THIS
-            // stitch, so every follower shares the leader's verdict and its accept list. Sharing one
-            // concurrent accepted `404` among identical callers is the live behaviour they'd each
-            // have got anyway — only the durable write, which outlives the burst and can be read
-            // back by a different reader, is the one the status gate holds back. It comes after the
-            // write so that a call arriving in between finds one or the other.
-            lead?.settle({ data: value, status });
-        };
-    }
+    const publish = async ({
+        value,
+        status,
+        vary,
+    }: Succeeded): Promise<void> => {
+        // What may be WRITTEN is a narrower question than what succeeded (issue #704 §1).
+        // `verdict.accept` makes a declared non-2xx a successful outcome, so gating on `ok` alone
+        // commits the ABSENCE behind a `404` to the store: a record created a second later stays
+        // masked for the whole TTL. And the hit path above replays an entry WITHOUT re-running
+        // `interpret`/`verdict`, so that stored `404` would also reach a reader whose own verdict
+        // rejects it — the entry's accept list belonging to its WRITER rather than its reader.
+        //
+        // `< 400` is `classifyStatus`'s own threshold minus the accept term: exactly the statuses
+        // every reader counts as a success on its own merits, so a stored entry is sound no matter
+        // who reads it back. Deliberately inline and accept-BLIND by construction rather than a
+        // `ctl.` predicate or a `bypass:` trace event: `runCached` is in the core entry, which
+        // sits under a full bundle budget (scripts/bundle-size.mjs), and neither spelling fits in
+        // the headroom. The skip is silent, but nothing unsound is kept.
+        try {
+            if (status < 400) await op.set(value, status, vary);
+        } catch {
+            // The caller already has its result; a store that refused it only costs the next hit.
+        }
+        // `settle` stays ungated: coalescing is in-process and the coalescer belongs to THIS
+        // stitch, so every follower shares the leader's verdict and its accept list. Sharing one
+        // concurrent accepted `404` among identical callers is the live behaviour they'd each
+        // have got anyway — only the durable write, which outlives the burst and can be read
+        // back by a different reader, is the one the status gate holds back. It comes after the
+        // write so that a call arriving in between finds one or the other.
+        lead?.settle({ data: value, status });
+    };
+    // A leading run is not the leader's alone: if this caller aborts, it goes on for the followers
+    // and publishes without us.
+    const end = yield* lead
+        ? lead.run(baseReq, (req) => runFrom(run, req), publish)
+        : runFrom(run, baseReq);
+    if (end.ok) end.after = () => publish(end);
     return end;
 }
 

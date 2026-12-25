@@ -25,6 +25,14 @@ interface JsonRpcMessage {
 }
 ```
 
+### `McpResultOptions`
+
+```ts
+interface McpResultOptions {
+    max?: number | string;
+}
+```
+
 ### `McpServer`
 
 ```ts
@@ -39,6 +47,7 @@ interface McpServer {
 interface McpServerOptions {
     name?: string;
     version?: string;
+    result?: number | string | AtLeastOne<McpResultOptions>;
 }
 ```
 

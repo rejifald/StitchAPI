@@ -117,21 +117,27 @@ class FakeRedisEngine {
     // member scored at or below `at` (ZREMRANGEBYSCORE), then take a slot if this token already
     // holds one (ZSCORE — a renewal) or there is room (ZCARD < limit). Same atomicity argument as
     // the two above. Redis drops an emptied zset, so an all-released semaphore leaves no key.
+    // `keepsLongerExpiry` is whether the script compares PTTL before its PEXPIRE: read off the
+    // script text by `runScript`, so a script that drops the check fails the contract here too.
     leaseScript(
         key: string,
         token: string,
         limit: number,
         ttl: number,
         at: number,
+        keepsLongerExpiry: boolean,
     ): number {
         const members = this.liveZ(key) ?? new Map<string, number>();
         for (const [t, score] of members) if (score <= at) members.delete(t);
         const got = members.has(token) || members.size < limit;
         if (got) {
             members.set(token, at + ttl);
+            const expiresAt = Date.now() + ttl * 2;
             this.zsets.set(key, {
                 members,
-                expiresAt: Date.now() + ttl * 2,
+                expiresAt: keepsLongerExpiry
+                    ? Math.max(expiresAt, this.zsets.get(key)?.expiresAt ?? 0)
+                    : expiresAt,
             });
         } else if (members.size === 0) this.zsets.delete(key);
         else
@@ -182,7 +188,14 @@ const runScript = (
         case 'reserve':
             return engine.reserveScript(key, n(0), n(1), n(2));
         case 'lease':
-            return engine.leaseScript(key, String(args[0]), n(1), n(2), n(3));
+            return engine.leaseScript(
+                key,
+                String(args[0]),
+                n(1),
+                n(2),
+                n(3),
+                String(script).includes("'PTTL'"),
+            );
         case 'release':
             return engine.releaseScript(key, String(args[0]));
     }

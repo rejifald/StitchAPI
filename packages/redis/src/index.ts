@@ -140,7 +140,10 @@ return tostring(at)`;
 // the contract requires that, so a failed attempt never leaves dead holders for the next caller.
 // `ZSCORE` non-nil means this token already holds a slot, which makes the call a renewal: `ZADD`
 // then just moves its score, never adding a second member. The key outlives its longest lease
-// (`ttl * 2`) so a full semaphore cannot evaporate under its own holders.
+// (`ttl * 2`) so a full semaphore cannot evaporate under its own holders. Callers may share a key
+// with different ttls, so the PEXPIRE only ever extends: `PTTL` is -1 on the key a first `ZADD`
+// has just created. (`PEXPIRE … GT` says the same, but needs Redis 7 and skips a key with no
+// expiry.)
 const LEASE_SCRIPT = `local token = ARGV[1]
 local limit = tonumber(ARGV[2])
 local ttl = tonumber(ARGV[3])
@@ -148,7 +151,7 @@ local at = tonumber(ARGV[4])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', at)
 if redis.call('ZSCORE', KEYS[1], token) or redis.call('ZCARD', KEYS[1]) < limit then
   redis.call('ZADD', KEYS[1], at + ttl, token)
-  redis.call('PEXPIRE', KEYS[1], ttl * 2)
+  if redis.call('PTTL', KEYS[1]) < ttl * 2 then redis.call('PEXPIRE', KEYS[1], ttl * 2) end
   return 1
 end
 return 0`;

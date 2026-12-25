@@ -4,10 +4,17 @@
 // eviction, the `sensitive` bypass, principal scope isolation, re-validate-on-hit + the
 // `version` fast path, and the cacheable-method gate (GraphQL opt-in).
 import { graphql, memoryStore, seam, stitch } from '../src';
-import type { Adapter, CacheOptions, StitchConfig } from '../src';
+import type {
+    Adapter,
+    AdapterRequest,
+    CacheOptions,
+    StitchConfig,
+    StitchInput,
+} from '../src';
 import { fingerprinters } from '../src/fingerprint';
 import type { SchemaFingerprinter } from '../src/fingerprint';
 import type { StandardSchemaV1 } from '../src/standard-schema';
+import { manualClock } from '../src/testing';
 
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -237,6 +244,341 @@ describe('cache — in-process coalescing', () => {
         expect(calls()).toBe(3);
         await s(); // but the cache is warm now
         expect(calls()).toBe(3);
+    });
+});
+
+// Identical concurrent calls share one request, and each caller can leave it on its own (ADR 0003
+// decision 6). The transport answers only when told to, so "before the response arrives" is a fact
+// of the test and not a race.
+describe('cache — aborting a call that shares a request (#705)', () => {
+    interface Sent {
+        req: AdapterRequest;
+        answer(body: unknown, status?: number): void;
+        fail(err: Error): void;
+    }
+
+    /** Holds every request until the test answers it. An abort rejects it, unless `deaf`. */
+    function held(deaf = false): { adapter: Adapter; sent: Sent[] } {
+        const sent: Sent[] = [];
+        const adapter: Adapter = (req) =>
+            new Promise((resolve, reject) => {
+                sent.push({
+                    req,
+                    answer: (body, status = 200) => {
+                        resolve({ status, headers: {}, body });
+                    },
+                    fail: reject,
+                });
+                if (!deaf)
+                    req.signal?.addEventListener('abort', () => {
+                        reject(req.signal?.reason as Error);
+                    });
+            });
+        return { adapter, sent };
+    }
+
+    // Everything between a call and its request is promise jobs, so one turn is enough to join.
+    const turn = (): Promise<void> =>
+        new Promise((resolve) => setImmediate(resolve));
+
+    /** Start one call and wait until it has sent, or joined, the request. */
+    async function start<T>(
+        call: (input: StitchInput) => PromiseLike<T>,
+        input: StitchInput = {},
+    ): Promise<{ result: Promise<T>; abort: (why: string) => Error }> {
+        const ctrl = new AbortController();
+        const result = Promise.resolve(call({ signal: ctrl.signal, ...input }));
+        result.catch(() => undefined);
+        await turn();
+        return {
+            result,
+            abort: (why) => {
+                const reason = new Error(why);
+                ctrl.abort(reason);
+                return reason;
+            },
+        };
+    }
+
+    function shared(config: Partial<StitchConfig> = {}, deaf = false) {
+        const { adapter, sent } = held(deaf);
+        const call = stitch({
+            url: URL,
+            adapter,
+            trace: false,
+            cache: { ttl: '60s', tenancy: 'app' },
+            ...config,
+        } as StitchConfig);
+        return { call, sent };
+    }
+
+    test('a follower that aborts leaves at once, and the others notice nothing', async () => {
+        const { call, sent } = shared();
+        const leader = await start(call);
+        const quitter = await start(call);
+        const follower = await start(call);
+
+        const reason = quitter.abort('follower left');
+        await expect(quitter.result).rejects.toMatchObject({ cause: reason });
+
+        sent[0]?.answer({ n: 1 });
+        expect(await leader.result).toEqual({ n: 1 });
+        expect(await follower.result).toEqual({ n: 1 });
+        expect(sent).toHaveLength(1);
+    });
+
+    test('a leader that aborts leaves at once, and the request goes on for the follower', async () => {
+        const { call, sent } = shared();
+        const leader = await start(call);
+        const follower = await start(call);
+
+        const reason = leader.abort('leader left');
+        await expect(leader.result).rejects.toMatchObject({ cause: reason });
+        expect(sent[0]?.req.signal?.aborted).toBe(false);
+
+        sent[0]?.answer({ n: 1 });
+        expect(await follower.result).toEqual({ n: 1 });
+        expect(await call()).toEqual({ n: 1 }); // cached as usual
+        expect(sent).toHaveLength(1);
+    });
+
+    test('a call that arrives after the leader left joins the request still under way', async () => {
+        const { call, sent } = shared();
+        const leader = await start(call);
+        const follower = await start(call);
+        leader.abort('leader left');
+        const late = await start(call);
+        follower.abort('follower left'); // `late` alone keeps it alive now
+
+        sent[0]?.answer({ n: 1 });
+        expect(await late.result).toEqual({ n: 1 });
+        expect(sent).toHaveLength(1);
+    });
+
+    test('when every caller aborts the request is aborted, and the next call sends its own', async () => {
+        const { call, sent } = shared();
+        const leader = await start(call);
+        const follower = await start(call);
+
+        leader.abort('leader left');
+        expect(sent[0]?.req.signal?.aborted).toBe(false);
+        const last = follower.abort('follower left');
+        expect(sent[0]?.req.signal?.aborted).toBe(true);
+        expect(sent[0]?.req.signal?.reason).toBe(last);
+        await expect(leader.result).rejects.toThrow('leader left');
+        await expect(follower.result).rejects.toThrow('follower left');
+
+        const next = await start(call);
+        expect(sent).toHaveLength(2);
+        sent[1]?.answer({ n: 2 });
+        expect(await next.result).toEqual({ n: 2 });
+    });
+
+    test('an answer to a request every caller left is not cached, nor given to the next call', async () => {
+        // The transport ignores the abort, so the abandoned request still comes back.
+        const { call, sent } = shared({}, true);
+        const lone = await start(call);
+        lone.abort('gone');
+        await expect(lone.result).rejects.toThrow('gone');
+
+        const next = await start(call);
+        expect(sent).toHaveLength(2);
+        sent[0]?.answer({ n: 1 });
+        await turn();
+        const follower = await start(call); // still finds the second request, and no cache entry
+        expect(sent).toHaveLength(2);
+        sent[1]?.answer({ n: 2 });
+        expect(await next.result).toEqual({ n: 2 });
+        expect(await follower.result).toEqual({ n: 2 });
+        expect(await call()).toEqual({ n: 2 });
+    });
+
+    test('the leader aborts and the request then fails: the follower re-runs once', async () => {
+        const { call, sent } = shared();
+        const leader = await start(call);
+        const follower = await start(call);
+        leader.abort('leader left');
+
+        sent[0]?.fail(new Error('socket reset'));
+        await turn();
+        expect(sent).toHaveLength(2);
+        sent[1]?.answer({ n: 2 });
+        expect(await follower.result).toEqual({ n: 2 });
+        await expect(leader.result).rejects.toThrow('leader left');
+        expect(sent).toHaveLength(2);
+    });
+
+    test('a caller without a signal keeps the request when every other caller aborts', async () => {
+        const { call, sent } = shared();
+        const leader = await start(call);
+        const steady = Promise.resolve(call());
+        await turn();
+        const follower = await start(call);
+        leader.abort('leader left');
+        follower.abort('follower left');
+        expect(sent[0]?.req.signal?.aborted).toBe(false);
+
+        sent[0]?.answer({ n: 1 });
+        expect(await steady).toEqual({ n: 1 });
+        expect(sent).toHaveLength(1);
+    });
+
+    test('a call whose signal is already aborted never joins', async () => {
+        const { call, sent } = shared();
+        const reason = new Error('too late');
+        const gone = { signal: AbortSignal.abort(reason) };
+        await expect(call(gone)).rejects.toMatchObject({ cause: reason });
+        expect(sent).toHaveLength(0);
+
+        const leader = await start(call);
+        await expect(call(gone)).rejects.toMatchObject({ cause: reason });
+        expect(sent[0]?.req.signal?.aborted).toBe(false);
+        sent[0]?.answer({ n: 1 });
+        expect(await leader.result).toEqual({ n: 1 });
+        expect(sent).toHaveLength(1);
+    });
+
+    test('a leader that aborts while it waits for a throttle slot leaves the follower its place', async () => {
+        const { call, sent } = shared({
+            url: `${URL}/{id}`,
+            throttle: { concurrency: 1 },
+        });
+        const busy = await start(call, { params: { id: 1 } });
+        const leader = await start(call, { params: { id: 2 } });
+        const follower = await start(call, { params: { id: 2 } });
+        expect(sent).toHaveLength(1);
+
+        leader.abort('leader left');
+        await expect(leader.result).rejects.toThrow('leader left');
+        expect(sent).toHaveLength(1); // still queued
+
+        sent[0]?.answer({ n: 1 });
+        await busy.result;
+        await turn();
+        expect(sent).toHaveLength(2);
+        sent[1]?.answer({ n: 2 });
+        expect(await follower.result).toEqual({ n: 2 });
+    });
+
+    test("the request keeps the leader's timeout.total; a follower it fails re-runs on its own", async () => {
+        const clock = manualClock();
+        const { call, sent } = shared({ clock, timeout: { total: '30s' } });
+        const leader = await start(call);
+        const follower = await start(call);
+        leader.abort('leader left');
+
+        await clock.advance(30_000);
+        await turn();
+        expect(sent).toHaveLength(2);
+        sent[1]?.answer({ n: 2 });
+        expect(await follower.result).toEqual({ n: 2 });
+    });
+
+    test("an aborted leader's stream ends in one error, then done", async () => {
+        const { call, sent } = shared();
+        const ctrl = new AbortController();
+        const types: string[] = [];
+        const reading = (async () => {
+            for await (const ev of call.stream({ signal: ctrl.signal }))
+                types.push(ev.type);
+        })();
+        await turn();
+        const follower = await start(call);
+        ctrl.abort(new Error('leader left'));
+        await reading;
+        const closed = [...types];
+        expect(closed.slice(-2)).toEqual(['error', 'done']);
+        expect(closed.filter((t) => t === 'error' || t === 'result')).toEqual([
+            'error',
+        ]);
+
+        // What is left of the run adds nothing to a stream that has ended.
+        sent[0]?.answer({ n: 1 });
+        await follower.result;
+        expect(types).toEqual(closed);
+    });
+
+    test('a leader that aborts without reading on still lets the request finish', async () => {
+        // The reader holds an event when it aborts, and never asks for the next one.
+        const { call, sent } = shared();
+        const ctrl = new AbortController();
+        const events = call.stream({ signal: ctrl.signal });
+        let ev = await events.next();
+        while (
+            !ev.done &&
+            !(ev.value.type === 'progress' && ev.value.phase === 'request')
+        )
+            ev = await events.next();
+        const follower = await start(call);
+        expect(sent).toHaveLength(0); // paused before the send
+
+        ctrl.abort(new Error('leader left'));
+        await turn();
+        expect(sent).toHaveLength(1);
+        sent[0]?.answer({ n: 1 });
+        expect(await follower.result).toEqual({ n: 1 });
+
+        await events.return(undefined); // leaving late changes nothing
+        expect(await call()).toEqual({ n: 1 });
+        expect(sent).toHaveLength(1);
+    });
+
+    test('a reader that aborts once it has the result still leaves it cached', async () => {
+        const { call, sent } = shared();
+        const ctrl = new AbortController();
+        const reading = (async () => {
+            for await (const ev of call.stream({ signal: ctrl.signal }))
+                if (ev.type === 'result') {
+                    ctrl.abort();
+                    break;
+                }
+        })();
+        await turn();
+        sent[0]?.answer({ n: 1 });
+        await reading;
+        expect(await call()).toEqual({ n: 1 });
+        expect(sent).toHaveLength(1);
+    });
+
+    test("an aborted leader's onProgress stops", async () => {
+        const { call, sent } = shared();
+        const seen: number[] = [];
+        const leader = await start(call, {
+            onProgress: (p) => {
+                seen.push(p.loaded);
+            },
+        });
+        const follower = await start(call);
+        sent[0]?.req.onProgress?.({ loaded: 1, direction: 'download' });
+        leader.abort('leader left');
+        sent[0]?.req.onProgress?.({ loaded: 2, direction: 'download' });
+        expect(seen).toEqual([1]);
+
+        sent[0]?.answer({ n: 1 });
+        await follower.result;
+    });
+
+    test('a run whose callers have all left never becomes an unhandled rejection', async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown): void => {
+            unhandled.push(reason);
+        };
+        process.on('unhandledRejection', onUnhandled);
+        try {
+            const { call, sent } = shared({}, true);
+            const leader = await start(call);
+            const follower = await start(call);
+            leader.abort('leader left');
+            follower.abort('follower left');
+            await expect(leader.result).rejects.toThrow('leader left');
+            await expect(follower.result).rejects.toThrow('follower left');
+            sent[0]?.fail(new Error('socket reset'));
+            await turn();
+            await sleep(0);
+        } finally {
+            process.off('unhandledRejection', onUnhandled);
+        }
+        expect(unhandled).toEqual([]);
     });
 });
 
