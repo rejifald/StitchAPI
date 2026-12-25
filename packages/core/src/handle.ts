@@ -33,6 +33,8 @@ export interface StitchSource<T> {
     config(): RedactedStitchConfig;
     /** The full config, for fragment composition. A stub has none. */
     fullConfig?: ResolvedStitchConfig;
+    /** The principal a seam bound (`seam.as(id)`), if any. */
+    principal?: string | undefined;
     /** One run of `input` under the identity `run`. Nothing may happen before the first `next()`. */
     events(
         input: StitchInput,
@@ -395,6 +397,12 @@ export function makeHandle<T>(
         },
         __config: config,
         __rawConfig: source.fullConfig,
+        // What a binding needs to key a call (`stitchKey`, `swrKey`), and `__config` cannot say:
+        // whose call it is, and the input `.with()` bound, merged under a call's own exactly as a
+        // run merges it. Both are as given, secrets included, so a reader digests what it shows.
+        // `__inputOf` is absent on an unbound handle, whose input is the call's.
+        __principal: source.principal,
+        __inputOf: bound && resolve,
         __stitch: true,
     };
     for (const [key, v] of Object.entries(hidden))

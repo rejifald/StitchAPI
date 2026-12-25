@@ -3,7 +3,7 @@
 // tests, so whatever a caller can observe through the handle must be the same on both.
 //
 // Skipped for the stub, because it cannot have one: a cache (the "a real cache" block below).
-import { StitchError, isStitch, secrets, stitch } from '../src';
+import { StitchError, isStitch, seam, secrets, stitch } from '../src';
 import type { Stitch, StitchEvent, StitchInput } from '../src';
 import { all } from '../src/pipe';
 import { RateLimitError } from '../src/resilience';
@@ -417,5 +417,46 @@ describe('a real cache (real stitch only)', () => {
         expect(await s(merged)).toBe(2);
         await bound.cache.invalidate();
         expect(await s(merged)).toBe(3);
+    });
+});
+
+// What the query bindings read to key a call. Not public API: hidden, and digested by its readers.
+describe('the hidden key accessors', () => {
+    interface Keyed {
+        __principal?: string;
+        __inputOf?: (input?: StitchInput) => StitchInput;
+    }
+    const keyed = (s: unknown): Keyed => s as Keyed;
+    const cfg = { url: 'https://api.test/x' };
+
+    test('__principal is what seam.as() bound, through .with()', () => {
+        const member = seam().as('ada').stitch(cfg);
+        expect(keyed(member).__principal).toBe('ada');
+        expect(keyed(member.with({ query: { a: 1 } })).__principal).toBe('ada');
+        expect(keyed(stitch(cfg)).__principal).toBeUndefined();
+        expect(keyed(seam().stitch(cfg)).__principal).toBeUndefined();
+    });
+
+    test.each([
+        ['a stitch', () => stitch<unknown>(cfg)],
+        ['a stub', () => stubStitch(() => 'V')],
+    ])('__inputOf merges as a run of %s does', (_name, make) => {
+        expect(keyed(make()).__inputOf).toBeUndefined();
+        const bound = make()
+            .with({ query: { a: 1, b: 1 } })
+            .with({ params: { id: '1' } });
+        expect(keyed(bound).__inputOf?.({ query: { b: 2 } })).toMatchObject({
+            query: { a: 1, b: 2 },
+            params: { id: '1' },
+        });
+    });
+
+    test('neither is enumerable', () => {
+        const bound = seam()
+            .as('ada')
+            .stitch(cfg)
+            .with({ query: { a: 1 } });
+        expect(Object.keys(bound).join()).not.toMatch(/__principal|__inputOf/);
+        expect(JSON.stringify(bound.__config)).not.toContain('ada');
     });
 });
