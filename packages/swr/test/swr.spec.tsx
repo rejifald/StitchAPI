@@ -10,7 +10,7 @@ import type { StitchLike } from '../src';
 
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, createElement } from 'react';
-import { secrets } from 'stitchapi';
+import { secrets, stitch } from 'stitchapi';
 import { SWRConfig } from 'swr';
 import { describe, expect, test } from 'vitest';
 
@@ -171,6 +171,10 @@ describe('swrKey — no secret leak in the cache key', () => {
         ['x-csrf-token', true],
         ['x-client-secret', true],
         ['x-amz-signature', true],
+        ['x-authorization', true],
+        ['x-auth', true],
+        ['Cf-Access-Jwt-Assertion', true],
+        ['x-passphrase', true],
         ['Idempotency-Key', false],
         ['x-idempotency-key', false],
         ['Sec-WebSocket-Key', false],
@@ -182,6 +186,7 @@ describe('swrKey — no secret leak in the cache key', () => {
         ['user-agent', false],
         ['x-request-id', false],
         ['if-none-match', false],
+        ['x-author', false],
     ])('header name table (mirrors core): %s → secret: %s', (name, secret) => {
         const getUser = unaryStitch(async () => 1, { name: 'getUser' });
         const [, keyInput] = swrKey(getUser, { headers: { [name]: 'value' } });
@@ -215,6 +220,14 @@ describe('swrKey — no secret leak in the cache key', () => {
         expect(headers['x-acme-cred']).toMatch(REDACTED);
         // An unregistered neutral header is untouched, so it still varies the cache.
         expect(headers['x-acme-region']).toBe('eu');
+    });
+
+    test('a name registered after the stitch was built is out of its key', () => {
+        const list = stitch({ url: 'https://h.test/x?acme_late=S-1&page=2' });
+        secrets.register('acme_late');
+        const [name] = swrKey(list, {});
+        expect(name).toContain('acme_late=REDACTED&page=2');
+        expect(name).not.toContain('S-1');
     });
 });
 

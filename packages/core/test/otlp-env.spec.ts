@@ -195,7 +195,7 @@ describe('a send that fails is reported once', () => {
         expect(warn).toHaveBeenCalledTimes(1); // the second failure is not reported
         const message = String(warn.mock.calls[0]![0]);
         expect(message).toContain('collector.test/v1/traces');
-        expect(message).toContain('fetch failed');
+        expect(message).toContain('(TypeError)'); // the kind, not the text
         expect(message).not.toContain('hunter2'); // userinfo is scrubbed from the endpoint
     });
 
@@ -218,14 +218,33 @@ describe('a send that fails is reported once', () => {
             .spyOn(console, 'warn')
             .mockImplementation(() => undefined);
         vi.stubGlobal('fetch', () => {
-            throw new TypeError('invalid header value');
+            throw new TypeError('"Bearer hunter2" is an invalid header value');
         });
 
         await send();
 
-        expect(String(warn.mock.calls[0]![0])).toContain(
-            'invalid header value',
+        const message = String(warn.mock.calls[0]![0]);
+        expect(message).toContain('(TypeError)');
+        expect(message).not.toContain('hunter2');
+    });
+
+    it('a transport error that carries a code is reported by it', async () => {
+        const warn = vi
+            .spyOn(console, 'warn')
+            .mockImplementation(() => undefined);
+        vi.stubGlobal('fetch', () =>
+            Promise.reject(
+                new TypeError('fetch failed', {
+                    cause: Object.assign(new Error('connect'), {
+                        code: 'ECONNREFUSED',
+                    }),
+                }),
+            ),
         );
+
+        await send();
+
+        expect(String(warn.mock.calls[0]![0])).toContain('(ECONNREFUSED)');
     });
 
     it('a throwing custom exporter is reported once too', () => {
@@ -235,7 +254,7 @@ describe('a send that fails is reported once', () => {
         const sink = otlp.sink({
             exporter: {
                 export: () => {
-                    throw new Error('queue full');
+                    throw new RangeError('queue full');
                 },
             },
         });
@@ -258,7 +277,7 @@ describe('a send that fails is reported once', () => {
         run('b');
 
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(String(warn.mock.calls[0]![0])).toContain('queue full');
+        expect(String(warn.mock.calls[0]![0])).toContain('(RangeError)');
     });
 
     it('a successful send says nothing', async () => {

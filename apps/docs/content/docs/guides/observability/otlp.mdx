@@ -220,7 +220,8 @@ case.
 not silent either: the first failure in a process — the collector refusing the
 POST, a network error, a header `fetch` rejects, a custom exporter that throws —
 prints one `console.warn` naming the endpoint (credentials scrubbed) and the
-reason; later failures are not reported. With `STITCH_EXPORT=otlp` the exporter
+reason: the collector's status, or for an error its code or class
+(`ECONNREFUSED`, `TypeError`), not its message. Later failures are not reported. With `STITCH_EXPORT=otlp` the exporter
 loads on first use. Until it has, a sink holds up to 1000 events and then drops
 the oldest, and a chunk that does not load, an exporter that fails to start, or
 that overflow each warn once the same way.

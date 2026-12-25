@@ -259,15 +259,30 @@ describe('classifyDiff', () => {
 describe('validationErrors', () => {
     test('each issue → a fatal error/invalid finding', () => {
         expect(
-            validationErrors([{ path: ['id'], message: 'Required' }]),
+            validationErrors([
+                {
+                    path: ['id'],
+                    message: 'Expected string, received 42',
+                    rule: 'invalid_type: expected string',
+                },
+            ]),
         ).toEqual([
             {
                 level: 'error',
                 path: 'id',
                 change: 'invalid',
-                detail: 'Required',
+                // The rule, not the validator's text: that one can quote the value.
+                detail: 'invalid_type: expected string',
             },
         ]);
+    });
+
+    test('an issue that names no rule has no `detail`', () => {
+        const [finding] = validationErrors([
+            { path: ['id'], message: 'got 42' },
+        ]);
+        expect(finding).not.toHaveProperty('detail');
+        expect(JSON.stringify(finding)).not.toContain('42');
     });
 
     test('a numeric array index renders as []', () => {

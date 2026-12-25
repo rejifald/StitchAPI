@@ -22,6 +22,8 @@ export interface JsonSchemaIssue {
     /** JSON Pointer to the offending value, e.g. `/limit`, or `` (empty) for the root. */
     readonly pointer: string;
     readonly message: string;
+    /** The rule that failed, one word (Ajv's `keyword`): what a drift finding's `detail` shows. */
+    readonly code?: string;
 }
 
 /**
@@ -97,6 +99,7 @@ function adapt<T = unknown>(
                     issues: result.issues.map((issue) => ({
                         message: issue.message,
                         path: pointerToPath(issue.pointer),
+                        ...(issue.code !== undefined && { code: issue.code }),
                     })),
                 };
             },
@@ -140,8 +143,13 @@ function ajvError(error: AjvError): JsonSchemaIssue {
             return {
                 pointer: error.instancePath,
                 message: `must NOT have additional property '${extra}'`,
+                code: error.keyword,
             };
         }
     }
-    return { pointer: error.instancePath, message: error.message ?? 'invalid' };
+    return {
+        pointer: error.instancePath,
+        message: error.message ?? 'invalid',
+        code: error.keyword,
+    };
 }

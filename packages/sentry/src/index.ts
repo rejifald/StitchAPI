@@ -16,8 +16,9 @@
 // own built-in sinks. So this sends **metadata only** (name, method, redacted URL,
 // status, attempt counts, drift path/level/change, phase, timing) and NEVER
 // `event.input` (its headers carry the live `authorization`/`cookie`), `event.data`,
-// or a `delta` chunk. Both the URL userinfo (`user:pass@`) and the query string are
-// dropped — either can carry a credential (`?api_key=…`).
+// or a `delta` chunk. Its text comes from core's `traceView`, not from the event. Both the URL
+// userinfo (`user:pass@`) and the query string are dropped — either can carry a credential
+// (`?api_key=…`).
 import type {
     AtLeastOne,
     StitchEvent,
@@ -125,9 +126,9 @@ function breadcrumbMessage(view: TraceView, event: StitchEvent): string {
         case 'progress':
             return `· ${name} ${event.phase}#${event.attempt}`;
         case 'drift':
-            return `drift ${name} ${event.finding.path} ${event.finding.change}`;
+            return `drift ${name} ${view.fields['path']} ${event.finding.change}`;
         case 'error':
-            return `✗ ${name} ${event.name}: ${event.message}`;
+            return `✗ ${name} ${event.name}: ${view.fields['message']}`;
         case 'done':
             return `done ${name} (${event.ok ? 'ok' : 'failed'}, ${event.elapsed}ms)`;
         default:
@@ -196,7 +197,7 @@ export function sentrySink(
 
             if (event.type === 'error' && captureErrors) {
                 sentry.captureMessage(
-                    `${ctx.name}: ${event.name} — ${event.message}`,
+                    `${ctx.name}: ${event.name} — ${view.fields['message']}`,
                     {
                         level: 'error',
                         tags: compact({
@@ -215,13 +216,13 @@ export function sentrySink(
                 captureDrift
             ) {
                 sentry.captureMessage(
-                    `${ctx.name}: drift ${event.finding.path} ${event.finding.change}`,
+                    `${ctx.name}: drift ${view.fields['path']} ${event.finding.change}`,
                     {
                         level: 'warning',
                         tags: { stitch: ctx.name, drift: event.finding.change },
                         extra: compact({
-                            path: event.finding.path,
-                            detail: event.finding.detail,
+                            path: view.fields['path'],
+                            detail: view.fields['detail'],
                         }),
                     },
                 );

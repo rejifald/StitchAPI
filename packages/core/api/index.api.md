@@ -425,6 +425,7 @@ interface Inspection<T> {
 interface Issue {
     path: (string | number)[];
     message: string;
+    rule?: string;
 }
 ```
 

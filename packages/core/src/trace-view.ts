@@ -6,7 +6,7 @@
 import { compact } from './compact';
 import type { LogLevel } from './trace';
 import type { StitchEvent, TraceContext } from './types';
-import { scrubUrl } from './util';
+import { oneLine, scrubUrl } from './util';
 
 export { redactEventForTransport } from './trace';
 export { scrubUrl } from './util';
@@ -56,7 +56,8 @@ function viewUrl(url: string): string {
 /**
  * Read a {@link StitchEvent} as metadata that is safe to log. A custom `TraceSink` receives the
  * **raw** event; log what this returns instead. No payload is in it: not the request `input`, the
- * result `data`, a `delta` chunk or a drift `sample`. A URL loses its userinfo, its query and its fragment.
+ * result `data`, a `delta` chunk or a drift `sample`. A URL loses its userinfo, its query and its
+ * fragment. Every text is one line: a control character is written as its escape.
  *
  * Returns `null` for an event that is not to be logged: `delta` (raw response data), `info` (a
  * strategy announcement), and any event type this version does not know.
@@ -83,7 +84,18 @@ export function traceView(
         level: LogLevel,
         message: string,
         fields: TraceView['fields'],
-    ): TraceView => ({ type: event.type, level, name, message, fields });
+    ): TraceView => ({
+        type: event.type,
+        level,
+        name,
+        message: oneLine(message),
+        fields: Object.fromEntries(
+            Object.entries(fields).map(([k, v]) => [
+                k,
+                typeof v === 'string' ? oneLine(v) : v,
+            ]),
+        ),
+    });
 
     switch (event.type) {
         case 'start': {

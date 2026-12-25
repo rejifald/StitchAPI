@@ -128,7 +128,7 @@ on the 2026-08-15 re-measure.
 | C4 — credentials safe?            | **PARTIALLY REFUTED, mostly closed by #873** — see below                                                            |
 | C5 — boundary                     | `hooks.onResponse` is the earliest seam, and the **only** one covering the failure path                             |
 | C6 — allowlist                    | **CONFIRMED** — `output` filters 7 → 0 without naming a single PII field                                            |
-| C7 — drift as a signal            | **CONFIRMED**; the ADR 0018 §4 leak is conditional on the validator's wording (see below)                           |
+| C7 — drift as a signal            | **CONFIRMED**; findings carry kinds and rule names, never a value (see below)                                       |
 | C8 — assembled                    | 42 lines, 2 seams, 0 of 9 on both paths                                                                             |
 
 ### Hypotheses that were wrong
@@ -144,14 +144,10 @@ walks every payload with the secret-name rule, so a credential whose key names i
 name no rule catches — C4's `session_cookie` still goes 1 of 3 — until the host names it with
 `secrets.register`.
 
-**And the measurements refuted a shipped ADR — a refutation the Zod 4 bump has since made
-conditional.** ADR 0018 §4 says findings never leak a secret, justified by `detailFor` emitting
-kinds only. That is true of the three soft drift kinds; for hard validation `validationErrors`
-(`drift.ts:50-56`) copies the validator's message verbatim, so the message's wording decides.
-When first measured, Zod's enum message quoted the received value into the two sinks that are
-otherwise 0 of 7. Zod 4 (#589) retired that wording — its enum error names only the expected
-options — so the stock repro no longer fires: C7(g) pins the clean measurement, and C7(h) proves
-the verbatim-copy path still carries the value for a validator whose message echoes it.
+**ADR 0018 §4 holds for both halves of drift.** It says a finding never carries a value,
+justified by `detailFor` emitting kinds only, which covers the three soft kinds. For hard
+validation `validationErrors` (`drift.ts`) writes the rule that failed (`invalid_value`) and not
+the validator's message, so the wording of a message decides nothing.
 
 ### What I got right, for once
 

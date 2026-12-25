@@ -287,10 +287,10 @@ const fileExporter: SpanExporter = {
 One namespace over one denylist. Reach for it when a credential of yours rides
 under a name the built-in list doesn't know. Before an event reaches a sink, the
 value of any secret-bearing key is replaced with `REDACTED` — matched by exact
-name (`key`, `sig`, `access_key`) or by a contained stem (`token`, `secret`,
-`signature`, `credential`, `api_key`), which is how `access_token`,
-`client_secret`, and `x-amz-signature` are all caught without listing every
-vendor spelling. A host that calls its credential `session_ref` matches neither,
+name (`key`, `sig`, `pass`, `pin`, `otp`, `access_key`) or by a contained stem
+(`token`, `secret`, `password`, `signature`, `credential`, `api_key`,
+`private_key`, `jwt`), which is how `access_token`, `client_secret`, and
+`x-amz-signature` are all caught without listing every vendor spelling. A host that calls its credential `member_ref` matches neither,
 so you name it yourself.
 
 `secrets` groups the three calls that share that denylist the same way
@@ -309,8 +309,8 @@ show).
 
 **Register before you build the stitch.** A stitch's `__config` is a snapshot
 taken when the stitch is created, so a name registered afterwards reaches every
-sink, the `serve` / `stitch run` frames and the query keys, but not a `headers`
-value the earlier stitch already shows on `__config`. Register at start-up, ahead
+sink, the `serve` / `stitch run` frames, the query keys and the name of the next
+run, but not a `headers` value the earlier stitch already shows on `__config`. Register at start-up, ahead
 of the stitches that use the name.
 
 The **query bindings** read from it too. `@stitchapi/query-core` derives every
@@ -326,7 +326,7 @@ credential in one outlives the process.
 ```ts twoslash
 import { secrets, stitch } from 'stitchapi';
 
-secrets.register('session_ref');
+secrets.register('member_ref');
 
 const listUsers = stitch({
     baseUrl: 'https://api.example.com',
@@ -334,13 +334,13 @@ const listUsers = stitch({
     trace: 'console',
 });
 
-// The traced URL reads …/users?role=admin&session_ref=REDACTED
-await listUsers({ query: { role: 'admin', session_ref: 'sr_live_x' } });
+// The traced URL reads …/users?role=admin&member_ref=REDACTED
+await listUsers({ query: { role: 'admin', member_ref: 'mr_live_x' } });
 ```
 
 Additive and process-wide, mirroring the built-in list — a name goes in and never
 comes out. Registering the same name twice is a no-op, and the match is
-case-insensitive, so one lowercase registration covers `SESSION_REF` too.
+case-insensitive, so one lowercase registration covers `MEMBER_REF` too.
 
 `apiKey({ in: 'query', name })` registers its configured `name` at construction,
 so a key the [apiKey strategy](/docs/guides/auth/api-key) puts in the URL is
@@ -359,13 +359,13 @@ import { secrets } from 'stitchapi';
 secrets.has('access_token'); // true — carries the `token` stem
 secrets.has('Client_Secret'); // true — the match is case-insensitive
 secrets.has('page'); // false — benign params survive for observability
-secrets.has('session_ref'); // false — until you register it
+secrets.has('member_ref'); // false — until you register it
 ```
 
 <Callout type="warn">
     **Anti-pattern:** don't reach for this as your _only_ test of whether a
     **header** is secret. It answers about query params and body keys, so
-    `secrets.has('authorization')` and `secrets.has('x-api-key')` both come back
+    `secrets.has('cookie')` and `secrets.has('x-session-id')` both come back
     `false` even though both headers are redacted. Headers get their own denylist:
     at the trace-sink boundary you widen it with
     [`redactHeaders`](/docs/guides/observability/trace-sinks#default-secret-redaction),
@@ -386,8 +386,10 @@ secrets.has('session_ref'); // false — until you register it
 
 Deep-clone a value and replace every secret-named key inside it with `REDACTED`,
 so a payload you are about to log or forward carries no credential. It walks
-plain objects and arrays, leaves primitives alone, and hands back a new value —
-the input is never mutated.
+objects and arrays and hands back a new value — the input is never mutated. A
+string is read too: JSON or form text loses the values of its secret names, and a
+URL loses its userinfo and secret query values. Numbers, booleans and text with
+nothing to hide come back as they were.
 
 ```ts twoslash
 import { secrets } from 'stitchapi';
@@ -401,7 +403,9 @@ const safe = secrets.redact({
 
 A second argument adds patterns on top of the shared denylist — an exact key
 name, a dotted path, a `*` single-segment wildcard, or a prefix that claims
-everything under it — for a field only this payload treats as sensitive:
+everything under it — for a field only this payload treats as sensitive. `[]`
+stands for every element of an array, as in the `path` of a drift finding
+(`contacts[].email`); an index (`contacts[1].email`) for one:
 
 ```ts twoslash
 import { secrets } from 'stitchapi';

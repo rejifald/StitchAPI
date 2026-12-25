@@ -470,7 +470,7 @@ describe('scrubUrl — schemeless URLs, nested URLs, awkward userinfo, other sep
         'ask bob@example.com about https://example.com/docs/a@b',
         'select * from t where a=1 and b=2;',
         'key=value; other=thing (see ?help) [1,2,3]',
-        'https://example.com/path;jsessionid=ABC123?page=2',
+        'https://example.com/path;v=2?page=2',
         'C:\\Users\\me\\file.txt and http://localhost:3000/@me',
         'the ratio 3:4 // and 12:30',
         'foo?bar=baz&qux=1#frag',
@@ -499,6 +499,10 @@ const HEADER_NAME_TABLE: readonly (readonly [string, boolean])[] = [
     ['x-csrf-token', true],
     ['x-client-secret', true],
     ['x-amz-signature', true],
+    ['x-authorization', true],
+    ['x-auth', true],
+    ['Cf-Access-Jwt-Assertion', true],
+    ['x-passphrase', true],
     ['Idempotency-Key', false], // a dedupe token worth reading when debugging
     ['x-idempotency-key', false],
     ['Sec-WebSocket-Key', false], // a handshake nonce
@@ -510,6 +514,7 @@ const HEADER_NAME_TABLE: readonly (readonly [string, boolean])[] = [
     ['user-agent', false],
     ['x-request-id', false],
     ['if-none-match', false],
+    ['x-author', false],
 ];
 
 describe('redactKeys — header names', () => {

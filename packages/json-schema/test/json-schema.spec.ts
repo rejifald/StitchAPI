@@ -117,9 +117,11 @@ describe('JsonSchema.adapt feeds core validate/compile (P23)', () => {
         const result = await check({ query: 42 });
         expect(result.ok).toBe(false);
         if (!result.ok) {
+            // `rule` is the keyword that failed, without the value: what a drift finding shows.
             expect(result.issues).toContainEqual({
                 message: expect.any(String),
                 path: ['query'],
+                rule: 'type',
             });
         }
     });

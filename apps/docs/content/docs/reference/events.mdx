@@ -23,7 +23,7 @@ A union table can render sparsely, so here is each of the eight variants and its
 fields. Every event carries an `at` field — a millisecond timestamp.
 
 - **`start`** — the request is about to go out. Fields: `name` (the stitch
-  label), `method`, `url`, `input` (the `StitchInput` for this call),
+  label), `method`, `url` (a secret-named path param reads `REDACTED`), `input` (the `StitchInput` for this call),
   `surface?` (the surface id: `http`, `graphql`, `shell`, …), `transport?`
   (`http` when the HTTP adapter carries the request, else the id of the
   surface that replaces it), `template?` (the stitch's unexpanded path
@@ -49,7 +49,9 @@ fields. Every event carries an `at` field — a millisecond timestamp.
   is an open string, so a sink should ignore topics it doesn't know.
 - **`drift`** — a single contract-drift observation against the response.
   Fields: `finding` (a `DriftFinding` with `level`, `path`, `change`,
-  `detail?`, `sample?`), `at`. `sample` is present when `path` goes through an
+  `detail?`, `sample?`), `at`. `detail` holds kinds and rule names, never a value:
+  `string -> number`, or `invalid_type: expected string` for a hard `invalid`
+  finding, where it is absent if the validator names no rule. `sample` is present when `path` goes through an
   array, and is a concrete path such as `data[41].status` for `data[].status`: on
   a soft summary, the first occurrence; on a hard `invalid` finding, the element
   that failed.

@@ -1,11 +1,38 @@
 // A tiny adapter that makes validation flexible: a `Validator` can be backed by
 // Zod (`safeParse`), any Standard Schema (`~standard`), or a plain predicate.
 // This is how we honour "Zod-first projects keep Zod" while also accepting Valibot/ArkType.
+import { compact } from './compact';
 import { isStandardSchema } from './standard-schema';
 
 export interface Issue {
     path: (string | number)[];
+    /** The validator's own text. It can quote the value that failed. */
     message: string;
+    /**
+     * Which check failed, without the value: `invalid_type: expected string`, `too_small`, `email`.
+     * Built from the fields a validator sets beside its text (`code` or `type`, `expected` or
+     * `format`), so it is what a drift finding's `detail` and an input error's message carry. Absent
+     * when the validator sets none of them.
+     */
+    rule?: string;
+}
+
+// Only a single short word is read: a validator is free to build `expected` as a sentence, and a
+// sentence can quote the value.
+const word = (v: unknown): string | undefined =>
+    typeof v === 'string' && /^[\w.-]{1,64}$/.test(v) ? v : undefined;
+
+function toIssue(path: Issue['path'], issue: { message: string }): Issue {
+    const i = issue as Partial<
+        Record<'code' | 'type' | 'expected' | 'format', unknown>
+    >;
+    const code = word(i.code ?? i.type);
+    const expected = word(i.expected ?? i.format);
+    return compact({
+        path,
+        message: issue.message,
+        rule: code && (expected ? `${code}: expected ${expected}` : code),
+    });
 }
 
 export type ValidationResult<T> =
@@ -65,10 +92,9 @@ export function toValidator(schema: unknown): Validator | undefined {
                     if (r.success) return { ok: true, value: r.data };
                     return {
                         ok: false,
-                        issues: (r.error?.issues ?? []).map((i) => ({
-                            path: i.path ?? [],
-                            message: i.message,
-                        })),
+                        issues: (r.error?.issues ?? []).map((i) =>
+                            toIssue(i.path ?? [], i),
+                        ),
                     };
                 },
             },
@@ -85,14 +111,16 @@ export function toValidator(schema: unknown): Validator | undefined {
                     if ('issues' in r && r.issues) {
                         return {
                             ok: false,
-                            issues: r.issues.map((i) => ({
-                                path: (i.path ?? []).map((p) =>
-                                    typeof p === 'object'
-                                        ? (p.key as string | number)
-                                        : (p as string | number),
+                            issues: r.issues.map((i) =>
+                                toIssue(
+                                    (i.path ?? []).map((p) =>
+                                        typeof p === 'object'
+                                            ? (p.key as string | number)
+                                            : (p as string | number),
+                                    ),
+                                    i,
                                 ),
-                                message: i.message,
-                            })),
+                            ),
                         };
                     }
                     return { ok: true, value: (r as { value: unknown }).value };
@@ -112,7 +140,11 @@ export function toValidator(schema: unknown): Validator | undefined {
                     return {
                         ok: false,
                         issues: [
-                            { path: [], message: 'Predicate returned false' },
+                            {
+                                path: [],
+                                message: 'Predicate returned false',
+                                rule: 'predicate',
+                            },
                         ],
                     };
                 },

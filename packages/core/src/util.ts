@@ -1,6 +1,12 @@
 // Small dependency-free helpers shared across the prototype.
 import { processWide } from './process-wide';
-import type { ArrayFormat, Clock, RunContext } from './types';
+import type {
+    AdapterRequest,
+    ArrayFormat,
+    Clock,
+    RunContext,
+    StitchInput,
+} from './types';
 
 export const now = (): number => Date.now();
 
@@ -800,7 +806,9 @@ export function buildQuery(
     let qs = '';
     for (const [k, v] of flattenParams(q, arrayFormat))
         qs += `${qs ? '&' : '?'}${encodeURIComponent(k)}=${encodeURIComponent(v)}`;
-    return qs;
+    // `encodeURIComponent` keeps `'`, which text around a URL reads as a closing quote. A URL parser
+    // writes it as `%27` in a query too, so the request is the same.
+    return qs.replace(/'/g, '%27');
 }
 
 function appendParam(
@@ -925,8 +933,15 @@ export interface NodeFs {
     existsSync(path: string): boolean;
     readFileSync(path: string, encoding: 'utf8'): string;
     writeFileSync(path: string, data: string): void;
-    appendFileSync(path: string, data: string): void;
-    mkdirSync(path: string, options: { recursive: true }): string | undefined;
+    appendFileSync(
+        path: string,
+        data: string,
+        options?: { mode: number },
+    ): void;
+    mkdirSync(
+        path: string,
+        options: { recursive: true; mode?: number },
+    ): string | undefined;
 }
 
 /** Lazily load node:fs (Node ≥ 20.16 / 22.3); undefined in the browser. */
@@ -942,16 +957,24 @@ export function dirnameOf(path: string): string {
     return i === 0 ? path.slice(0, 1) : path.slice(0, i);
 }
 
-// Query keys whose values are secrets when they ride in a URL: redacted before a
-// URL reaches a trace sink (OTLP `url.full`, the JSONL `start.url`). A key matches
-// if (case-insensitively) it is one of the exact names (`key|sig|auth|pwd|code|sas|access_key`)
-// or CONTAINS one of the stems (`token|secret|password|…`) — so `access_token`, `refresh_token`,
-// `client_secret`, `x-amz-signature`, and `apikey` are all caught without listing every vendor
-// spelling. Over-matching a benign param is the safe direction here. (A pattern of fixed words —
-// no nested quantifier, so no backtracking blow-up.)
-const SECRET_QUERY_KEYS =
-    /^(key|sig|auth|pwd|code|sas|access_key)$|token|secret|password|passwd|signature|credential|api_?key/;
+// THE rule for what a secret is called — every output reads it, through `isSecretKey` (a name in a
+// URL query or an object), `isSecretHeader` (a name→value map, which adds the header rules) or
+// `isSecretPayloadKey` (a body, which spares a few words that are data there). A name matches if
+// (case-insensitively) it IS one of the short words, or CONTAINS one of the stems — so
+// `access_token`, `client_secret`, `x-amz-signature` and `apikey` are all caught without listing
+// every vendor spelling. The short words match whole, so `author`, `monkey`, `compass` and `pinned`
+// do not. Over-matching a benign name is the safe direction here. (Fixed words and no nested
+// quantifier, so no backtracking blow-up.)
+const SECRET_KEYS =
+    /^(key|sig|(x[-_])?auth|pwd|pass|passcode|pin|otp|code|sas|access[-_]?key)$|token|secret|password|passwd|passphrase|signature|credential|(api|private)[-_]?key|jwt|assertion$|(^|[-_])authorization$/;
 const URL_REDACTED = 'REDACTED';
+
+// A query spells a nested field in brackets (`filter[token]`, `sig[0]`), where an object nests it:
+// the name is judged whole and by each of its parts, so both spellings get one answer.
+const someName = (name: string, is: (part: string) => boolean): boolean => {
+    const k = name.toLowerCase();
+    return is(k) || (k.includes('[') && k.split(/[[\]]+/).some(is));
+};
 
 // Caller-registered query-param names that carry a secret value — the escape hatch for a
 // credential whose param name the built-in set/stems don't catch. `apiKey({ in: 'query', name })`
@@ -991,9 +1014,9 @@ export function registerSecretKey(name: string): void {
  * {@link registerSecretKey} (e.g. `apiKey({ in: 'query', name })`).
  */
 export function isSecretKey(key: string): boolean {
-    const k = key.toLowerCase();
-    return SECRET_QUERY_KEYS.test(k) || registeredSecretKeys().has(k);
+    return someName(key, (k) => SECRET_KEYS.test(k) || isRegistered(k));
 }
+const isRegistered = (k: string): boolean => registeredSecretKeys().has(k);
 
 /**
  * Scrub half of {@link secrets}; the namespace carries the contract. Internal — the
@@ -1001,46 +1024,54 @@ export function isSecretKey(key: string): boolean {
  *
  * Deep-clone `value` and replace any object key that matches {@link isSecretKey}
  * (or the caller's `extra` name/path patterns via {@link matchPath}) with the
- * `'REDACTED'` sentinel. Returns a new value — the input is **never mutated**.
+ * `'REDACTED'` sentinel. A string is read as well: a URL in it loses its credentials
+ * ({@link scrubUrl}), and form or JSON text loses the values of its secret names.
+ * Returns a new value — the input is **never mutated**.
  * Walks arrays and plain objects recursively; leaves primitives as-is unless they
  * sit under a redacted key. Used by `.inspect({ redact })` to scrub `raw` before
  * the caller logs or forwards it.
  *
  * @param value - the value to deep-clone and scrub.
  * @param extra - optional extra key-name/path patterns (reuses the {@link matchPath}
- *   grammar: exact, `*` wildcard, or prefix). Added on top of the shared denylist;
- *   the denylist is always applied.
+ *   grammar: exact, `*` wildcard, or prefix). An array element is `[]`, as in a drift
+ *   finding's `path` (`contacts[].email`), or its index (`contacts[1].email`). Added on
+ *   top of the shared denylist; the denylist is always applied.
  */
 export function redactSecretsDeep(value: unknown, extra?: string[]): unknown {
     return redactDeep(
         value,
         (k, _v, path) =>
-            isSecretKey(k) || matchAny(extra, k) || matchAny(extra, path),
-        URL_REDACTED,
+            isSecretKey(k) ||
+            matchAny(extra, k) ||
+            matchAny(extra, path) ||
+            matchAny(extra, path.replace(/\[\d+\]/g, '[]')),
+        () => URL_REDACTED,
     );
 }
 
-// The ONE deep walker behind every secret scrub ({@link redactSecretsDeep} and {@link redactKeys}):
-// clone `value`, treating each entry `flag(key, value, path)` flags in one of two ways. By default
-// the entry's whole value becomes `mark`. With `taint` (`false` at the root — the caller's opt-in)
-// a flagged entry instead TAINTS what is beneath it: every non-empty string there, at any depth and
-// whatever its own key — an array element included — becomes `mark`, while numbers, booleans and
-// `null` stay readable. Walks arrays and objects — a class instance (a DTO, a model) by its own
-// enumerable fields, as `JSON.stringify` would — but not a `Date`, which has none and would come
-// out as `{}`. `path` is where in the tree `value` sits (`a.b[0].c`), so a caller's pattern can
-// match full paths; at the root a key IS its own path.
-function redactDeep(
+// The ONE deep walker behind every secret scrub ({@link redactSecretsDeep}, {@link redactKeys} and
+// {@link scrubText}): clone `value`, treating each entry `flag(key, value, path)` flags in one of two
+// ways. By default the entry's whole value becomes `mark(value)`. With `taint` (`false` at the root —
+// the caller's opt-in) a flagged entry instead TAINTS what is beneath it: every non-empty string
+// there, at any depth and whatever its own key — an array element included — is marked, while
+// numbers, booleans and `null` stay readable (a number that IS a secret, a `pin` or an `otp`, is
+// marked too). Any other string is read by `redactText`. Walks arrays and objects — a class instance
+// (a DTO, a model) by its own enumerable fields, as `JSON.stringify` would — but not a `Date`, which
+// has none and would come out as `{}`. `path` is where in the tree `value` sits (`a.b[0].c`), so a
+// caller's pattern can match full paths; at the root a key IS its own path.
+export function redactDeep(
     value: unknown,
     flag: (key: string, value: unknown, path: string) => boolean,
-    mark: string,
+    mark: (value: unknown) => unknown,
     path?: string,
     taint?: boolean,
 ): unknown {
-    if (typeof value === 'string') return taint && value ? mark : value;
+    const walk = (v: unknown, at = path, t = taint): unknown =>
+        redactDeep(v, flag, mark, at, t);
+    if (typeof value === 'string')
+        return taint && value ? mark(value) : redactText(value, walk);
     if (Array.isArray(value))
-        return value.map((v, i) =>
-            redactDeep(v, flag, mark, `${path ?? ''}[${i}]`, taint),
-        );
+        return value.map((v, i) => walk(v, `${path ?? ''}[${i}]`));
     if (!isObj(value) || value instanceof Date) return value;
     return Object.fromEntries(
         Object.entries(value).map(([k, v]) => {
@@ -1048,19 +1079,99 @@ function redactDeep(
             const hit = flag(k, v, at);
             return [
                 k,
-                hit && taint === undefined
-                    ? mark
-                    : redactDeep(
-                          v,
-                          flag,
-                          mark,
-                          at,
-                          taint === undefined ? taint : taint || hit,
-                      ),
+                hit &&
+                (taint === undefined ||
+                    (typeof v === 'number' &&
+                        /^(pin|otp|pass(code|word)?)$/i.test(k)))
+                    ? mark(v)
+                    : walk(v, at, taint === undefined ? taint : taint || hit),
             ];
         }),
     );
 }
+
+// A string inside a value. A body often arrives already encoded: JSON text is walked like the object
+// it spells, and a string that is wholly `name=value` text is read as a query. Anything else is text
+// that may quote a URL. Text with nothing to hide comes back as it was written.
+function redactText(text: string, walk: (value: unknown) => unknown): string {
+    if (/^\s*[[{]/.test(text))
+        try {
+            const value: unknown = JSON.parse(text);
+            const safe = JSON.stringify(walk(value));
+            return safe === JSON.stringify(value) ? text : safe;
+        } catch {
+            /* not JSON, or cut short: read it as text */
+        }
+    return /^[^\s=&?#;{}\\]+=\S*\s*$/.test(text)
+        ? scrubUrl(`&${text}`).slice(1)
+        : scrubUrl(text);
+}
+
+/**
+ * `text` that someone else wrote about a request (a transport's message, a vendor's error), without
+ * the credentials it may quote: every URL is scrubbed, and every value the request holds under a
+ * secret name reads `REDACTED` wherever the text repeats it. `input` is what the caller passed,
+ * `req` what was sent, and `base` the request before auth ran: a header auth added or changed is a
+ * credential whatever its name. A value shorter than four characters is left: too much ordinary
+ * text would match it.
+ */
+export function scrubText(
+    text: string,
+    input: StitchInput = {},
+    req?: AdapterRequest,
+    base = req,
+): string {
+    const held = new Set<string>();
+    const hold = (value: unknown): unknown => {
+        // Also without its scheme word (`Bearer …`), and as a one-line message shows it.
+        const v = String(value).trim();
+        for (const s of [v, v.replace(/^\S+\s+/, '')]) {
+            if (s.length < 4) continue;
+            held.add(s).add(oneLine(s));
+            try {
+                held.add(encodeUnreserved(s)); // as a path or a query spells it
+            } catch {
+                /* half a surrogate pair: no URL can hold it */
+            }
+        }
+        return value;
+    };
+    redactDeep(
+        [input.headers, input.query, req?.headers],
+        (k, v) =>
+            isSecretHeader(k) || (!!req?.headers[k] && v !== base?.headers[k]),
+        hold,
+        undefined,
+        false,
+    );
+    redactDeep(
+        [input.params, input.body, input.variables, req?.body],
+        isSecretPayloadKey,
+        hold,
+        undefined,
+        false,
+    );
+    // One pass, longest first: a value that contains another is replaced whole.
+    const values = [...held]
+        .sort((a, b) => b.length - a.length)
+        .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return scrubUrl(
+        values.length
+            ? text.replace(new RegExp(values.join('|'), 'g'), URL_REDACTED)
+            : text,
+    );
+}
+
+/**
+ * `text` on one line: a control character (a line break, a terminal escape sequence) is written as
+ * its escape, so text from outside cannot start a line of its own or drive a terminal.
+ */
+export const oneLine = (text: string): string =>
+    text.replace(/[\p{Cc}\u2028\u2029]/gu, (c) =>
+        c === '\n'
+            ? '\\n'
+            : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
 
 /**
  * The trace-redaction escape hatch — one namespace for one denylist (ADR 0018; ADR 0021
@@ -1069,25 +1180,27 @@ function redactDeep(
  * named at the call site, rather than three verb-prefixed functions for one decision.
  *
  * Before an event reaches a sink, the value of any secret-bearing key is replaced with
- * `REDACTED` — matched by exact name (`key`, `sig`, `access_key`) or by a contained stem
- * (`token`, `secret`, `signature`, `credential`, `api_key`), which is how `access_token`,
- * `client_secret` and `x-amz-signature` are all caught without listing every vendor
- * spelling. A credential riding under a name neither rule catches is named by the host:
+ * `REDACTED` — matched by exact name (`key`, `sig`, `pass`, `pin`, `otp`, `access_key`) or by
+ * a contained stem (`token`, `secret`, `password`, `signature`, `credential`, `api_key`,
+ * `private_key`, `jwt`), which is how `access_token`, `client_secret` and `x-amz-signature`
+ * are all caught without listing every vendor spelling. A credential riding under a name
+ * neither rule catches is named by the host:
  *
  * - `secrets.register(name)` widens the denylist, so that name is scrubbed in every trace
  *   sink (the JSONL/console `start.url`, the OTLP `url.full`, the structured `input.query`,
- *   and the traced request body). `apiKey({ in: 'query', name })` calls it automatically at
+ *   and the traced payloads — `code`, `key` and `auth` too, which a payload otherwise keeps
+ *   readable). `apiKey({ in: 'query', name })` calls it automatically at
  *   construction, so this is the manual hook for a credential core never placed.
  * - `secrets.has(name)` is the matching predicate — audit which of your query params and
  *   body keys the scrubbers already cover before deciding what is left to register.
  * - `secrets.redact(value, extra?)` scrubs a plain value against that denylist, deep and
- *   without mutating its input. It is what `.inspect({ redact })` hands the caller.
+ *   without mutating its input; a string is scrubbed as text that may quote a URL. It is
+ *   what `.inspect({ redact })` hands the caller.
  *
- * **Not for headers.** All three answer about query params and body keys, so
- * `secrets.has('authorization')` is `false` even though every built-in sink redacts that
- * header: headers are matched against their own denylist at the sink boundary, widened with
- * `redactHeaders` rather than here. The old `isSecretKey` name invited exactly that mistake
- * and needed the warning spelled out at each use; it is stated once here instead.
+ * **Not the whole answer for a header.** All three answer about query params and body keys. A
+ * header name is matched by this rule and by more of its own (`cookie`, a name that ends in
+ * `-key`, one that names a session), so `secrets.has('cookie')` is `false` even though every
+ * built-in sink redacts that header. `redactHeaders` widens the header list for one sink.
  */
 export const secrets = {
     register: registerSecretKey,
@@ -1095,14 +1208,16 @@ export const secrets = {
     redact: redactSecretsDeep,
 } as const;
 
-// The key of a `k=v` query pair, decoded so the denylist sees `api_key` in `api%5Fkey`; a stray `%`
-// matches the raw spelling rather than give up on the pair.
+// The name in a `k=v` query pair, decoded so the denylist sees `api_key` in `api%5Fkey` (and through
+// the second encoding a URL inside a URL has); a stray `%` stops it at the spelling it has reached.
 function decodeKey(key: string): string {
     try {
-        return decodeURIComponent(key);
+        for (let i = 0; i < 4 && key.includes('%'); i++)
+            key = decodeURIComponent(key);
     } catch {
-        return key;
+        /* as far as it decodes */
     }
+    return key;
 }
 
 /**
@@ -1110,7 +1225,7 @@ function decodeKey(key: string): string {
  * documented as safe to show: a trace sink, the public `__config`, an error's JSON, an error
  * message, an MCP tool result. Removes userinfo (`https://user:pass@host` → `https://host`) and
  * replaces the VALUE of every secret-bearing query pair (`api_key`, `access_token`, `signature`, …,
- * by the shared {@link isSecretKey} denylist, which includes every name registered process-wide)
+ * by the rule a `headers` or `query` map is redacted by, so the URL and the map never disagree)
  * with `REDACTED`, while keeping benign pairs (`page`, `sort`) intact for observability.
  *
  * Textual, not parsed: the string is rewritten in place, so ONE function covers every shape a
@@ -1124,46 +1239,37 @@ function decodeKey(key: string): string {
  *
  * What it reaches, beyond a well-formed `https://u:p@h/x?k=v`:
  * - a schemeless or relative URL (`//u:p@h/x`, `/v1?api_key=K`);
- * - a URL nested in a benign value (`next=https://o/?token=…`): a second pass stops at `?`, so the
- *   nested pairs are scanned as pairs (the first lets a secret value run through a raw `?`);
+ * - a URL nested in a benign value (`next=https://o/?token=…`): the scan goes on inside a benign
+ *   value, so the nested pairs are read as pairs, while a secret value runs through a raw `?`;
+ * - that nested URL percent-encoded, up to four times (`next=https%3A%2F%2Fo%2F%3Ftoken%3D…`, which is
+ *   how the engine writes a query): its separators are matched in their encoded spelling, and the
+ *   rest of the text stays as it is;
  * - a raw `/`, `?` or `#` in a userinfo password (base64), unless what follows the colon is a port
  *   (`host:8080/@pkg`) — so a password of only digits is not told from one and is left;
  * - `;` separators, a JSON-escaped `https:\/\/…` and the escaped ampersand Go's JSON encoder writes
  *   (backslash, `u0026`) between pairs;
  * - a pair after `?`, `&`, `;` or `#` (a fragment carries an OAuth `#access_token=`).
  *
- * Where a value ends. It runs to whitespace, a quote, `<` `>`, a backslash, `&`, `#` or `}` (a `}`
- * is the end of the text around the URL — `{u: https://h/x?token=S}` keeps its brace; a `{` opens a
+ * Where a value ends. It runs to whitespace, a double quote or a backtick, `<` `>`, a backslash,
+ * `&`, `#` or `}` (a `}` is the end of the text around the URL — `{u: https://h/x?token=S}` keeps its brace; a `{` opens a
  * template slot and leaves the pair alone), and a `;` that begins another pair (`;k=`). Only a
  * TRAILING run of `) ] , . ;` is cut off: punctuation that ends a sentence or closes a bracket
  * around the URL is not part of it, so `(…?key=K), retry` keeps its `), retry`; but a credential
  * can hold those characters inside (a JWT is dotted), and leaving the tail of a secret in the clear
- * is worse than eating the comma after it.
+ * is worse than eating the comma after it. An apostrophe is legal in a URL, so it ends a value or a
+ * userinfo only where it closes a quotation: before whitespace, punctuation or the end.
  *
- * Not reached, each a known limit: a nested URL that is itself percent-encoded
- * (`next=https%3A%2F%2Fo%2F%3Ftoken%3D…`, which is how the engine re-serialises a query), and a
- * secret that contains a raw `;k=`.
+ * Not reached, a known limit: a secret that contains a raw `;k=`.
  * Idempotent: a scrubbed string scrubs to itself.
  *
  * Linear on untrusted text (a transport's message, a vendor's error body): every pattern starts at a
- * fixed marker (`//` after a non-word character, or `?` `&` `#` `;`) and its character classes
- * exclude the markers, so a scan runs to the next one and no further; the trailing run is found by
- * backing off from the end of ONE value, not by retrying from every position. None matches a
+ * fixed marker (`//` after a non-word character, or `?` `&` `#` `;`, raw or encoded) and its character
+ * classes exclude the markers, so a scan runs to the next one and no further; the trailing run is
+ * found by backing off from the end of ONE value, not by retrying from every position. None matches a
  * scheme — the quadratic shape a `/[a-z][a-z\d+.-]*:\/\/…/g` sweep has on a long run of letters.
  */
 export function scrubUrl(text: string): string {
-    // One pair: a secret key keeps its name and loses its value. `{page,token}` has no `=` and
-    // never matches; a `{` in the value opens a template slot, not a literal credential.
-    const scrubPair = (
-        pair: string,
-        sep: string,
-        key: string,
-        value: string,
-    ): string =>
-        value.includes('{') || !isSecretKey(decodeKey(key))
-            ? pair
-            : `${sep}${key}=${URL_REDACTED}`;
-    return (
+    return scrubPairs(
         text
             // Userinfo, after a `//` that opens an authority (`://`, a leading `//`, JSON's
             // `:\/\/`). Per the WHATWG parser it runs to the LAST `@` before the authority ends
@@ -1171,24 +1277,49 @@ export function scrubUrl(text: string): string {
             // runs to the first `@` — unless the text after the colon is a port (`host:8080/@pkg`).
             // A `{` ends the match: a templated userinfo is a param slot.
             .replace(
-                /((?:^|[^\w/])(?:\\?\/){2})(?:[^\s/?#\\{"'<>`]*|[^\s/?#\\{"'<>`@:]*:(?!\d+(?!\w))[^\s\\{"'<>`@:]*)@/g,
+                /((?:^|[^\w/])(?:\\?\/){2})(?:[^\s/?#\\{"<>`']*(?:'(?![\s)\]},.;:"<>`]|$)[^\s/?#\\{"<>`']*)*|[^\s/?#\\{"<>`@:']*(?:'(?![\s)\]},.;:"<>`]|$)[^\s/?#\\{"<>`@:']*)*:(?!\d+(?!\w))[^\s\\{"<>`@:']*(?:'(?![\s)\]},.;:"<>`]|$)[^\s\\{"<>`@:']*)*)@/g,
                 '$1',
             )
-            // A `k=v` pair after `?`, `&`, `;`, `#` or the six characters `\` `u` `0` `0` `2` `6`
-            // (how Go's JSON encoder writes `&`). The value is any run of value characters (a `;`
-            // only if no pair follows it) ending in a character that is not closing punctuation.
-            // This pass lets a value run through `?`, so a secret holding a raw `?` goes whole…
+            // The same, percent-encoded. The group is how often: none for `%2F`, `25` for `%252F`.
             .replace(
-                /([?&#;]|\\u0026)([^\s=&#?;{}\\]+)=((?:(?:[^\s&#;"'<>`\\}]|;(?![^\s=&#?;{}\\]+=))*[^\s&#;"'<>`\\}).,\]])?)/g,
-                scrubPair,
-            )
-            // …and this one stops at it, so a URL nested in a benign value (`next=https://o/?token=…`)
-            // is scanned as the pairs it holds.
-            .replace(
-                /([?&#;]|\\u0026)([^\s=&#?;{}\\]+)=((?:(?:[^\s&#;?"'<>`\\}]|;(?![^\s=&#?;{}\\]+=))*[^\s&#;?"'<>`\\}).,\]])?)/g,
-                scrubPair,
-            )
+                /(%((?:25){0,3})2f%\2(?:2f))[^\s/?#&"'<>`\\{}%]*(?:%(?!\2(?:2f|3f|23))[^\s/?#&"'<>`\\{}%]*)*%\2(?:40)/gi,
+                '$1',
+            ),
     );
+}
+
+// The start of a `k=v` pair, up to its value: a separator (`?`, `&`, `;`, `#`, or the six characters
+// `\` `u` `0` `0` `2` `6`, how Go's JSON encoder writes `&`), the name, and `=`. A URL encoded into
+// another spells its separators `%3F`, `%26`…, or `%253F` when encoded twice; the group is the `25`s.
+const PAIR =
+    /(?:[?&#;]|\\u0026|%((?:25){0,3})(?:3f|26|23|3b))([^\s=&#?;{}\\%]*(?:%(?!(?:25){0,3}(?:3f|26|23|3b))[^\s=&#?;{}\\%]*)*)(?:=|%\1(?:3d))/gi;
+
+// Take the value out of every secret pair. After a benign name the scan goes on INSIDE its value, so
+// a URL nested there is read as the pairs it holds; a secret value goes whole, a raw `?` included.
+function scrubPairs(text: string): string {
+    const pair = new RegExp(PAIR);
+    let out = '';
+    let from = 0;
+    for (let m = pair.exec(text); m; m = pair.exec(text)) {
+        const [, level, key = ''] = m;
+        if (!isSecretHeader(decodeKey(key))) continue;
+        // The value runs to a character no value holds, a `;` that begins another pair, a `'` that
+        // closes a quotation, or the next `&` or `#` in this pair's own spelling. Then it gives back
+        // closing punctuation. (A search and a step back, not one pattern: nothing to backtrack.)
+        const stop = new RegExp(
+            `[\\s&#"<>\`\\\\{}]|;(?=[^\\s=&#?;{}\\\\]+=)|'(?=[\\s)\\]},.;:"<>\`]|$)` +
+                (level === undefined ? '' : `|%${level}2[36]`),
+            'g',
+        );
+        const at = (stop.lastIndex = pair.lastIndex);
+        let end = stop.exec(text)?.index ?? text.length;
+        // A `{` opens a template slot: a param's name, not a literal credential.
+        if (text[end] === '{') continue;
+        while (end > at && `').,;]`.includes(text.charAt(end - 1))) end--;
+        out += text.slice(from, at) + URL_REDACTED;
+        from = pair.lastIndex = end;
+    }
+    return out + text.slice(from);
 }
 
 // Header names whose values are secrets — the built-in header denylist every output that echoes
@@ -1211,20 +1342,45 @@ export const SECRET_HEADERS = [
 // reading while debugging), `Sec-WebSocket-Key` (a handshake nonce), `Surrogate-Key` and
 // `X-Cache-Key` (CDN tags) — and are exempt. `@stitchapi/query-core` and `@stitchapi/swr` mirror
 // this rule set (`secrets.has` is their handle on the stems), each pinned by the same name table
-// in its spec.
-const isSecretHeader = (name: string): boolean =>
-    /^(?!.*(?:idempotency|websocket|surrogate|cache)-key$).*-key$|session/i.test(
+// in its spec. The name of a `k=v` pair in a URL is judged by it too (`scrubUrl`), so a URL and the
+// `query` map beside it read the same.
+export const isSecretHeader = (name: string): boolean =>
+    someName(
         name,
+        (k) =>
+            SECRET_HEADERS.includes(k) ||
+            /^(?!.*(?:idempotency|websocket|surrogate|cache)-key$).*-key$|session/.test(
+                k,
+            ),
     ) || isSecretKey(name);
+
+/** `params` with every secret-named value replaced, or `undefined` when there is none to replace. */
+export function redactParams(
+    params: Record<string, unknown> = {},
+    mark = URL_REDACTED,
+): Record<string, unknown> | undefined {
+    return Object.keys(params).some(isSecretPayloadKey)
+        ? Object.fromEntries(
+              Object.entries(params).map(([k, v]) => [
+                  k,
+                  v != null && isSecretPayloadKey(k) ? mark : v,
+              ]),
+          )
+        : undefined;
+}
 
 // The exact names `isSecretKey` over-matches in a PAYLOAD — a status or entity `code`, a cache or
 // sort `key`, an `auth` block — and which stay secret in a URL query, where `code` / `key` /
 // `auth` ARE credentials. A string under a stem match (`next_page_token`, `tokenizer`) stays
 // redacted: over-matching a string is the safe direction, and a count or flag under one is spared
-// because only STRINGS are redacted.
-const PAYLOAD_EXEMPT = /^(code|key|auth)$/i;
-const isSecretPayloadKey = (key: string): boolean =>
-    isSecretKey(key) && !PAYLOAD_EXEMPT.test(key);
+// because only STRINGS are redacted. A host that registers one of the three means it.
+const PAYLOAD_EXEMPT = /^(code|key|auth)$/;
+export const isSecretPayloadKey = (key: string): boolean =>
+    someName(
+        key,
+        (k) =>
+            isRegistered(k) || (SECRET_KEYS.test(k) && !PAYLOAD_EXEMPT.test(k)),
+    );
 
 /**
  * Deep-clone `value`, replacing the value of every secret-bearing key with `[REDACTED]`. Two
@@ -1239,7 +1395,8 @@ const isSecretPayloadKey = (key: string): boolean =>
  *   taints what is beneath it, and every NON-EMPTY STRING there is redacted, at any depth and
  *   whatever its own key — `api_keys: ['A1']`, `credentials: { pass: 'P1', key: 'K1' }` and
  *   `apiKeys: [{ key: 'sk-…' }]` all go. Counts and flags under such a key are not secrets and
- *   stay readable (`usage.output_tokens: 12`, `max_tokens: 1000`, `signature_valid: true`).
+ *   stay readable (`usage.output_tokens: 12`, `max_tokens: 1000`, `signature_valid: true`), except a
+ *   numeric `pin`, `otp` or `passcode`.
  *
  * `denylist` (lower-case names — {@link SECRET_HEADERS}, possibly widened by `redactHeaders`)
  * redacts a matching key in both. Non-mutating: the live value keeps its secrets; only the copy a
@@ -1257,8 +1414,17 @@ export function redactKeys(
         (k, v) =>
             (denylist.includes(k.toLowerCase()) || secretName(k)) &&
             (payload || v !== ''),
-        '[REDACTED]',
+        () => '[REDACTED]',
         undefined,
         payload ? false : undefined,
     );
 }
+
+/**
+ * What a run that ended in this error said of it: its text and URL without the secrets only that run
+ * could recognise. Keyed by the error a transport threw, or by the `StitchError` itself. Internal.
+ */
+export const safeErrors = /* @__PURE__ */ new WeakMap<
+    object,
+    { message: string; url?: string }
+>();

@@ -2012,7 +2012,7 @@ shape, not as today's surface: nothing on the surface carries an alias.
     no budget raise. The same facade discipline is what recovered the token grammars' regression.
 
     _One caveat had to move rather than be dropped:_ the old predicate's name implied it answered
-    about headers, and it does not — `secrets.has('authorization')` is `false` even though every
+    about headers, and it does not — `secrets.has('cookie')` is `false` even though every
     built-in sink redacts that header (`redactHeaders` widens that one, at the sink boundary). A
     verbose name carrying a warning is still a warning that must be repeated at each call site; it
     now sits once on the namespace's JSDoc and once in the reference page, the same relocation

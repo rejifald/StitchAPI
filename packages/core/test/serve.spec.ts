@@ -279,7 +279,7 @@ describe('serve SSE withholds the trace fields that name the upstream unless `di
     const LEAK = `getaddrinfo ENOTFOUND ${HOST}`;
     const SECRET = 'UPSTREAM-SECRET-VALUE-42';
     // A validator whose issue message echoes the value it received (valibot does, and so does
-    // zod for an enum), so the hard `drift` finding's `detail` carries upstream data.
+    // zod for an enum). The finding carries the rule beside it, never that message.
     const echoing = {
         '~standard': {
             version: 1 as const,
@@ -289,6 +289,7 @@ describe('serve SSE withholds the trace fields that name the upstream unless `di
                     {
                         message: `expected number, received ${String((v as { id: unknown }).id)}`,
                         path: ['id'],
+                        type: 'number',
                     },
                 ],
             }),
@@ -489,15 +490,16 @@ describe('serve SSE withholds the trace fields that name the upstream unless `di
         ]);
     });
 
-    test('`disclose: true` sends the `drift` detail with the echoed upstream value', async () => {
+    test('`disclose: true` sends the `drift` detail: the rule that failed, not the value', async () => {
         const body = await stream('drifts', true);
+        expect(body).not.toContain(SECRET);
         expect(framesOf(body, 'drift')).toEqual([
             expect.objectContaining({
                 finding: {
                     level: 'error',
                     path: 'id',
                     change: 'invalid',
-                    detail: `expected number, received ${SECRET}`,
+                    detail: 'number',
                 },
             }),
         ]);

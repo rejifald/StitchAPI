@@ -17,6 +17,7 @@
 // One word for the concept, everywhere (CONTRACT.md P1): it is `level` on the option, on the
 // finding, and in every helper below. `severity` used to name the authoring half and `level` the
 // read-back half, which made one knob read as two.
+import { compact } from './compact';
 import { type Diff, diff } from './diff';
 import type {
     DriftFinding,
@@ -47,22 +48,28 @@ function renderConcretePath(path: (string | number)[]): string {
     return out;
 }
 
+/** One failed issue as text that is safe to log: where it failed and which rule, never the value. */
+export const issueText = ({ path, rule }: Issue): string =>
+    [renderConcretePath(path), rule && `(${rule})`].filter(Boolean).join(' ') ||
+    'value rejected';
+
 /**
- * A hard validation failure → `error` / `invalid` findings (one per issue). Not leveled or
- * suppressible: a contract violation fails the call. The engine throws on any of these.
+ * A hard validation failure → `error` / `invalid` findings (one per issue). `detail` is the rule that
+ * failed, never the validator's own text, which can quote the value: a finding goes to every sink.
+ * Not leveled or suppressible: a contract violation fails the call. The engine throws on any of these.
  */
 export function validationErrors(issues: Issue[]): DriftFinding[] {
     return issues.map((iss) => {
         const path = renderPath(iss.path);
         const sample = renderConcretePath(iss.path);
-        return {
+        return compact({
             level: 'error',
             path,
             change: 'invalid',
-            detail: iss.message,
+            detail: iss.rule,
             // The two renderings differ only on a path through an array.
-            ...(path !== sample && { sample }),
-        };
+            sample: path === sample ? undefined : sample,
+        });
     });
 }
 

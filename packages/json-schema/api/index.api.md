@@ -49,6 +49,7 @@ type JsonSchemaEngine = {
 interface JsonSchemaIssue {
     readonly pointer: string;
     readonly message: string;
+    readonly code?: string;
 }
 ```
 

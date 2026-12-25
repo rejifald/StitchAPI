@@ -26,6 +26,7 @@ import type {
 import {
     appendQueryString,
     buildQuery,
+    isSecretKey,
     nodeFs,
     now,
     parseDuration,
@@ -352,7 +353,9 @@ export function apiKey(optsOrSecret: ApiKeyOptions | Secret): AuthStrategy {
         const name = opts.name ?? 'api_key';
         // Teach the trace scrubber this param name carries a secret, so the key never reaches a
         // sink in the clear — even when `name` is a vendor spelling the built-in stems don't catch.
-        registerSecretKey(name);
+        // A name they do catch needs no entry, and `key` must not get one: registering it would
+        // redact every payload field called `key` as well.
+        if (!isSecretKey(name)) registerSecretKey(name);
         return {
             name: 'apiKey',
             scheme: { type: 'apiKey', in: 'query', name },

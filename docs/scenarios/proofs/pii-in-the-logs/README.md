@@ -19,15 +19,12 @@ they measured otherwise before it.
 changed, and it was the cache. Across the whole of `packages/core/src` there is exactly **one**
 read of the value.
 
-Two ADR claims were refuted by measurement:
+Two ADR claims were put to the measurement:
 
-- **ADR 0018 §4** — "`findings` never leak a secret even when `redact` is off". True of soft drift,
-  conditional for hard validation, where the finding `detail` is the validator's own message copied
-  verbatim — so the message's wording decides. Stock Zod 4 (the workspace's validator since #589)
-  no longer echoes the received value and every sink measures clean (C7(g)); a message that does
-  embed the input — a custom `refine`/`check` message here, Zod 3's enum wording at the time this
-  was first measured — reaches `consoleSink` and `loggerSink`, the two sinks C1 measured as
-  carrying nothing (C7(h)).
+- **ADR 0018 §4** — "`findings` never leak a secret even when `redact` is off". It holds: a soft
+  finding's `detail` is kinds only and a hard one's is the rule that failed. The scripts are the
+  measurement of 2026-08-15, when a hard finding quoted the validator's message and `redact` had no
+  `[]`, so C3(d), C6(c), C7(g) and C7(h) assert those values and report a difference today.
 - **`DriftOptions.level`** — "soft drift is always non-fatal". At the type level yes
   (`Exclude<DriftLevel, 'error'>` excludes `error`); at runtime `level: { undeclared: 'error' }`
   re-levels the

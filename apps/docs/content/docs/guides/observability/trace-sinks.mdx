@@ -211,8 +211,8 @@ Those five are the fixed list. The same redaction also covers a header whose nam
 **ends in `-key`** (`api-key`, `Ocp-Apim-Subscription-Key`, `X-RapidAPI-Key`,
 `x-goog-api-key` — the dashes defeat the `api_key` stem), one that **names a
 session** (`x-session-id`), and one that carries a **secret stem**
-(`x-auth-token`, `x-csrf-token`, `x-client-secret`, `x-amz-signature`) or a name
-you `secrets.register`. A few `-key` headers are not credentials and stay
+(`x-auth-token`, `x-csrf-token`, `x-client-secret`, `x-amz-signature`,
+`x-authorization`) or a name you `secrets.register`. A few `-key` headers are not credentials and stay
 readable: `Idempotency-Key` (a dedupe token worth having when you debug a
 retry), `Sec-WebSocket-Key`, `Surrogate-Key` and `X-Cache-Key`.
 
@@ -223,8 +223,8 @@ the trace copy is scrubbed.
 
 The JSONL sink applies the same `[REDACTED]` to any **secret-named key** at any
 depth of the record — the shared [`secrets`](/docs/reference/helpers) denylist
-(`password`, `client_secret`, `access_token`, `api_key`, `signature`, … and any
-name you `secrets.register`) — and that covers the payloads: the request body,
+(`password`, `pass`, `pin`, `otp`, `client_secret`, `access_token`, `api_key`,
+`private_key`, `jwt`, `signature`, … and any name you `secrets.register`) — and that covers the payloads: the request body,
 GraphQL variables, the response `data` and every streamed `chunk`. An OAuth
 password-grant body or a token response therefore reaches disk as
 `{"grant_type":"password","password":"[REDACTED]"}` and
@@ -238,15 +238,24 @@ A payload is not a headers map, so two rules differ from the header and URL ones
   `apiKeys: [{ key: "sk-…" }]` reach disk as `[REDACTED]` strings — at any depth,
   whatever the inner keys are called. A token _count_ (`usage.output_tokens`,
   `max_tokens`), a flag (`signature_valid: true`), a `null` or an empty string
-  sits under a secret-looking name but is not a secret, and stays readable.
+  sits under a secret-looking name but is not a secret, and stays readable. A
+  numeric `pin`, `otp` or `passcode` is the exception: there the number is the
+  secret.
 - **`code`, `key` and `auth` are ordinary fields in a payload** (a status `code`, a
   cache `key`) and stay readable there. In a URL query they are credentials, so
   `?code=…` and `?key=…` are redacted in the `url` and in the structured
-  `input.query`.
+  `input.query`. Register one of the three with `secrets.register` and it is
+  redacted in payloads too.
 
-The match is by key name only — a secret under an innocuous name, or inside a
-free-text string, is not caught. A string under a name that merely _contains_ a
-stem (`next_page_token`) is still redacted: over-matching is the safe direction.
+A string inside a payload is read as well. A body sent as JSON or form text loses
+the values of its secret names, and a URL in any field loses its credentials;
+text with nothing to hide is written as it is.
+
+The match is by key name — a secret under an innocuous name is not caught. A
+string under a name that merely _contains_ a stem (`next_page_token`) is still
+redacted: over-matching is the safe direction. The short words (`key`, `pass`,
+`pin`, `otp`, `auth`) match a whole name only, so `author`, `monkey`, `compass`
+and `pinned` stay readable.
 
 The same boundary scrubs **URLs**: a `start` event's resolved URL has any userinfo
 (`https://user:pass@host`) removed and the values of secret-bearing query params
@@ -254,17 +263,35 @@ The same boundary scrubs **URLs**: a `start` event's resolved URL has any userin
 JSONL `url` field and the OTLP [`url.full`](/docs/guides/observability/otlp)
 attribute. The matching keys in the `start` event's structured `input.query` are
 redacted the same way, so the two views can't disagree; benign params (`page`,
-`sort`) survive for observability. The scrub is textual, so it reaches a relative
-or protocol-relative URL, a URL nested in another param's value, `;`-separated
-pairs and a JSON-escaped URL too — not only a well-formed absolute one.
+`sort`) survive for observability. A name in brackets is judged by each of its
+parts, so `filter[token]` reads like `{ filter: { token } }`. The scrub is textual,
+so it reaches a relative or protocol-relative URL, a URL nested in another param's
+value (percent-encoded or not), `;`-separated pairs and a JSON-escaped URL too —
+not only a well-formed absolute one.
+
+A **path param** with a secret name is redacted as well: a call to
+`/reset/{token}` is traced as `/reset/REDACTED`, in the `url` every sink receives
+and in `input.params`. `code`, `key` and `auth` are data in a path, as in a
+payload, so `/countries/{code}` keeps its value.
 
 The URL also shows up in failure text: a transport writes the URL it called into its
 own error message, and with `apiKey({ in: 'query' })` that URL carries the key. The
 engine scrubs it before the `error` event is built, so a `.message` that quotes a
 URL — absolute, schemeless or relative — (and the `retry` progress `detail` that quotes the same
-text) reads `?api_key=REDACTED` for every sink, a custom one included. The `start`
-event's raw `url` is a different field: a custom sink still has to scrub that one
-itself.
+text) reads `?api_key=REDACTED` for every sink, a custom one included. A value the
+request holds under a secret name — a header auth added, a `password` in the body —
+reads `REDACTED` wherever that text repeats it, if it is four characters or longer.
+The `start` event's raw `url` is a different field: a custom sink still has to scrub
+its query itself.
+
+**One event, one line.** The console, the logger sinks and `traceView` write a
+control character (a line break, a terminal escape) as its escape, `\n` or
+`\u001b`. A `format` of your own is logged as you wrote it.
+
+**The JSONL file is for its owner.** The sink creates the file with mode `0600` and
+a missing directory with `0700`. An existing file or directory keeps its mode, so
+to let a log shipper under another account read the trace, create the file first
+with the mode it needs.
 
 Need to redact a header whose name none of those rules catches (say a partner's
 `x-acme-ref`)? Widen the denylist — you can extend it but never shrink it — with

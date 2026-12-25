@@ -641,7 +641,9 @@ function nameOf(stitch: unknown): string {
     const method =
         typeof cfg.method === 'string' ? cfg.method.toUpperCase() : 'GET';
     if (method !== 'GET') parts.push(method);
-    const endpoint = endpointOf(cfg);
+    // Scrubbed again here: `__config` was scrubbed when the stitch was built, and a name may have been
+    // registered with `secrets.register` since.
+    const endpoint = secrets.redact(endpointOf(cfg)) as string;
     if (endpoint) parts.push(endpoint);
     if (typeof cfg.document === 'string')
         parts.push(`doc:${digest(cfg.document)}`);

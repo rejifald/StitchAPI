@@ -154,10 +154,18 @@ const warned = (): Set<string> =>
 function warnOnce(where: string, why: unknown): void {
     if (warned().size) return;
     warned().add(where);
+    // An error is named by its code or its class and not by its message: a transport's message quotes
+    // the endpoint or the header it refused, and either can hold the collector's credential.
+    const e = why as { code?: unknown; cause?: { code?: unknown } };
+    const code = e.code ?? e.cause?.code;
+    const reason =
+        why instanceof Error
+            ? typeof code === 'string'
+                ? code
+                : why.name
+            : String(why);
     console.warn(
-        `stitchapi: the OTLP export to ${where} failed (${
-            why instanceof Error ? why.message : String(why)
-        }), so spans are dropped. Later failures are not reported.`,
+        `stitchapi: the OTLP export to ${where} failed (${reason}), so spans are dropped. Later failures are not reported.`,
     );
 }
 
