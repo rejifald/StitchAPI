@@ -1142,6 +1142,10 @@ export interface RetryOptions {
      */
     respect?: boolean;
 }
+/**
+ * The limits of a stitch or a `seam`. There is no priority option: no field lets one call overtake
+ * another inside a shared budget. A custom `store` can.
+ */
 export interface ThrottleOptions {
     /**
      * Target pace as a `"count/interval"` string — `'2/s'`, `'1000/h'`, `'100/15m'`, `'2/500ms'`.
@@ -1177,6 +1181,9 @@ export interface ThrottleOptions {
      * verbs (ADR 0025) — `memoryStore`, `@stitchapi/redis`, `@stitchapi/deno-kv` — with no config
      * change: `concurrency: 10` then means ten in flight across every worker on that store, not
      * ten each. See {@link ThrottleOptions.lease} for the one knob that comes with it.
+     *
+     * Waiting calls are admitted first-in, first-out with no `store`, or a store without the lease
+     * verbs. On a store that has them (a `seam` given none included) they poll, in no fixed order.
      */
     concurrency?: number;
     /**
