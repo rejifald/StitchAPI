@@ -163,6 +163,17 @@ const fixtures: FingerprintFixtures = {
 };
 
 describe('@stitchapi/fingerprint-zod', () => {
+    it('abstains on a check that holds a nested schema', () => {
+        for (const min of [1, 9]) {
+            const schema = z4
+                .object({ a: z4.string() })
+                .check(z4.property('a', z4.string().min(min)));
+            expect(
+                zodFingerprinter.fingerprint(schema as never).token,
+            ).toBeNull();
+        }
+    });
+
     it('passes the fingerprint conformance contract (Zod v3 + v4)', () => {
         const report = conformance.fingerprint(zodFingerprinter, fixtures);
         expect(report.violations).toEqual([]);
@@ -242,6 +253,42 @@ describe('@stitchapi/fingerprint-zod', () => {
             'exactOptional',
             z4.string().optional(),
             z4.exactOptional(z4.string()),
+        ],
+        [
+            'v4 infinite bound',
+            z4.number().max(Infinity),
+            z4.number().max(-Infinity),
+        ],
+        [
+            'v3 infinite bound',
+            z.number().max(Infinity),
+            z.number().max(-Infinity),
+        ],
+        ['v3 infinite literal', z.literal(Infinity), z.literal(-Infinity)],
+        ['v4 infinite literal', z4.literal(Infinity), z4.literal(-Infinity)],
+        ['v3 trim order', z.string().trim().min(3), z.string().min(3).trim()],
+        // The first matching option decides which keys survive the parse.
+        [
+            'v3 union order',
+            z.union([
+                z.object({ a: z.string() }),
+                z.object({ a: z.string(), b: z.string() }),
+            ]),
+            z.union([
+                z.object({ a: z.string(), b: z.string() }),
+                z.object({ a: z.string() }),
+            ]),
+        ],
+        [
+            'v4 union order',
+            z4.union([
+                z4.object({ a: z4.string() }),
+                z4.object({ a: z4.string(), b: z4.string() }),
+            ]),
+            z4.union([
+                z4.object({ a: z4.string(), b: z4.string() }),
+                z4.object({ a: z4.string() }),
+            ]),
         ],
         ...(
             [

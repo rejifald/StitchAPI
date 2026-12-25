@@ -2,7 +2,7 @@
 //
 // Tokens are cache keys. This file pins the exact token each representative schema
 // hashes to today, so a walker change that moves ANY token fails here until the
-// `efp1` tag in `src/index.ts` is bumped AND `golden.json` is regenerated
+// `efp2` tag in `src/index.ts` is bumped AND `golden.json` is regenerated
 // (`UPDATE_GOLDEN=1 pnpm --filter @stitchapi/fingerprint-effect test`). The tag is
 // hashed into every token, so the pin covers the tag as well as the walker.
 import { effectFingerprinter } from '../src';

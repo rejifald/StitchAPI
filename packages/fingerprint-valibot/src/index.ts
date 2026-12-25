@@ -28,13 +28,26 @@ type AnyRec = Record<string, unknown>;
 
 const key = (k: string): string => JSON.stringify(k);
 
+// A function is logic, and a class instance (a nested schema, an `Intl.Locale`)
+// keeps state its own keys don't show. Only plain data can be written out.
+function isOpaque(value: unknown): boolean {
+    if (typeof value === 'function') return true;
+    if (!value || typeof value !== 'object') return false;
+    if (Array.isArray(value) || value instanceof RegExp) return false;
+    const proto: unknown = Object.getPrototypeOf(value);
+    return proto !== Object.prototype && proto !== null;
+}
+
 // Canonical JSON for action requirements / literals: sort object keys, encode
 // RegExp/bigint, and ABSTAIN on any function value (opaque logic in disguise).
 function stableJson(value: unknown): string {
     const out = JSON.stringify(value, (_k, val: unknown) => {
-        if (typeof val === 'function') throw ABSTAIN;
+        if (isOpaque(val)) throw ABSTAIN;
         if (val instanceof RegExp) return `re:${val.source}/${val.flags}`;
         if (typeof val === 'bigint') return `bi:${val.toString()}`;
+        // JSON writes `Infinity`, `-Infinity` and `NaN` all as `null`.
+        if (typeof val === 'number' && !Number.isFinite(val))
+            return `num:${String(val)}`;
         if (val && typeof val === 'object' && !Array.isArray(val)) {
             const o = val as AnyRec;
             const sorted: AnyRec = {};
@@ -51,6 +64,7 @@ function stableJson(value: unknown): string {
 function literal(v: unknown): string {
     if (v === null) return 'null';
     const t = typeof v;
+    if (typeof v === 'number' && !Number.isFinite(v)) return `num:${String(v)}`;
     if (t === 'string' || t === 'number' || t === 'boolean')
         return JSON.stringify(v);
     if (t === 'bigint') return `bi:${(v as bigint).toString()}`;
@@ -222,7 +236,8 @@ function schemaBody(s: AnyRec, type: string): string {
                 type === 'variant' && typeof s['key'] === 'string'
                     ? `key=${key(s['key'])};`
                     : '';
-            return `union{${tag}${opts.map(describe).sort().join('|')}}`;
+            // The first matching option decides the output, so order counts.
+            return `union{${tag}${opts.map(describe).join('|')}}`;
         }
         case 'intersect':
             return `and{${((s['options'] as readonly unknown[]) ?? [])

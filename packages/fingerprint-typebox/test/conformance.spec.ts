@@ -235,6 +235,15 @@ describe('@stitchapi/fingerprint-typebox', () => {
         expect(typeboxFingerprinter.range).toContain('0.34');
     });
 
+    it('separates infinite bounds', () => {
+        const token = (maximum: number): string | null =>
+            typeboxFingerprinter.fingerprint(
+                std(Type.Number({ maximum })) as never,
+            ).token;
+        expect(token(Infinity)).not.toBeNull();
+        expect(token(-Infinity)).not.toBe(token(Infinity));
+    });
+
     it('abstains (null) on an opaque transform but fingerprints its base shape', () => {
         const base = typeboxFingerprinter.fingerprint(
             std(Type.String()) as never,

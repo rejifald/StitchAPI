@@ -276,16 +276,21 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `bypass: streaming response`. It emitted nothing. The stream is still not cached.
 - **Schema fingerprints no longer give two different schemas one token.** A cache kept serving
   entries validated against the old schema after a change the walker did not read. An abstaining
-  schema is not cached unless `cache.fingerprint` opts in. The `zfp2`, `vfp2` and `tbfp2` format
-  tags mean entries cached under these three packages are fetched again once. Fixed per package:
+  schema is not cached unless `cache.fingerprint` opts in. The `zfp2`, `vfp2`, `efp2` and `tbfp2`
+  format tags mean entries cached under these four packages are fetched again once. Fixed per package:
     - `@stitchapi/fingerprint-zod`: array lengths and set sizes on Zod 3; coercing dates and bigints
       on Zod 3; number and bigint formats (`z.int()`, `z.int64()`, …), URL and JWT options,
       `partialRecord`, `looseRecord`, `xor`, `exactOptional` and `.refine` on an enum, `any` or
       `null` on Zod 4. A custom string format (`z.stringFormat`, `z.hex()`, `z.hostname()`, `z.hash()`)
-      is a function, so it now abstains.
+      is a function, so it now abstains. Also: the order of union options; the order of Zod 3 `trim`,
+      `toLowerCase` and `toUpperCase` among the other string checks; infinite bounds and literals;
+      and a check that holds a nested schema, such as `z.property` (now abstains).
     - `@stitchapi/fingerprint-valibot`: `v.fallback` (now abstains), a pipe nested in a pipe, and the
-      locale of the word actions.
-    - `@stitchapi/fingerprint-typebox`: a kind registered in `TypeRegistry` (now abstains).
+      locale of the word actions. Also: the order of union options; infinite bounds and literals; and a
+      parameter that is a class instance, such as an `Intl.Locale` (now abstains).
+    - `@stitchapi/fingerprint-effect`: the order of union members.
+    - `@stitchapi/fingerprint-typebox`: a kind registered in `TypeRegistry` (now abstains),
+      and infinite bounds.
 - **A hard drift finding under an array names the element that failed.**
   ([#703](https://github.com/rejifald/StitchAPI/issues/703)) An `output` rejection collapsed the
   index into `path` (`data[].status`) and kept nothing else. The finding now carries `sample`

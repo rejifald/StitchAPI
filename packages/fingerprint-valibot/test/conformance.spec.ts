@@ -258,6 +258,43 @@ describe('@stitchapi/fingerprint-valibot', () => {
         expect(token('ja')).not.toBe(token('en'));
     });
 
+    it('abstains (null) on a parameter that is a class instance', () => {
+        for (const locale of ['en', 'ja']) {
+            const schema = v.pipe(
+                v.string(),
+                v.words(new Intl.Locale(locale), 2),
+            );
+            expect(
+                valibotFingerprinter.fingerprint(schema as never).token,
+            ).toBeNull();
+        }
+    });
+
+    it('separates infinite bounds and literals', () => {
+        const token = (schema: unknown): string | null =>
+            valibotFingerprinter.fingerprint(schema as never).token;
+        for (const [a, b] of [
+            [
+                v.pipe(v.number(), v.maxValue(Infinity)),
+                v.pipe(v.number(), v.maxValue(-Infinity)),
+            ],
+            [v.literal(Infinity), v.literal(-Infinity)],
+        ]) {
+            expect(token(a)).not.toBeNull();
+            expect(token(b)).not.toBe(token(a));
+        }
+    });
+
+    // The first matching option decides which keys survive the parse.
+    it('separates the order of overlapping union options', () => {
+        const token = (schema: unknown): string | null =>
+            valibotFingerprinter.fingerprint(schema as never).token;
+        const a = v.object({ a: v.string() });
+        const b = v.object({ a: v.string(), b: v.string() });
+        expect(token(v.union([a, b]))).not.toBeNull();
+        expect(token(v.union([b, a]))).not.toBe(token(v.union([a, b])));
+    });
+
     it('reads the actions of a nested pipe', () => {
         const token = (schema: unknown): string | null =>
             valibotFingerprinter.fingerprint(schema as never).token;

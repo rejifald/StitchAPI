@@ -125,6 +125,9 @@ function describe(value: unknown): string {
     }
     if (typeof value === 'function') throw ABSTAIN;
     if (typeof value === 'bigint') return `bi:${value.toString()}`;
+    // JSON writes `Infinity`, `-Infinity` and `NaN` all as `null`.
+    if (typeof value === 'number' && !Number.isFinite(value))
+        return `num:${String(value)}`;
     // string | number | boolean → JSON-encoded scalar.
     return JSON.stringify(value);
 }

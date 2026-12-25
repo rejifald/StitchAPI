@@ -21,13 +21,26 @@ const ABSTAIN = Symbol('abstain');
 type AnyRec = Record<string, unknown>;
 /* eslint-disable @typescript-eslint/no-explicit-any -- foreign untyped internals */
 
+// A function is logic, and a class instance (a nested schema, an `Intl.Locale`)
+// keeps state its own keys don't show. Only plain data can be written out.
+function isOpaque(value: unknown): boolean {
+    if (typeof value === 'function') return true;
+    if (!value || typeof value !== 'object') return false;
+    if (Array.isArray(value) || value instanceof RegExp) return false;
+    const proto: unknown = Object.getPrototypeOf(value);
+    return proto !== Object.prototype && proto !== null;
+}
+
 // Canonical JSON for check params / literals: sort keys, encode RegExp/bigint,
 // and ABSTAIN on any function value (i.e. opaque logic hiding in a "check").
 function stableJson(value: unknown): string {
     const out = JSON.stringify(value, (_k, v: unknown) => {
-        if (typeof v === 'function') throw ABSTAIN;
+        if (isOpaque(v)) throw ABSTAIN;
         if (v instanceof RegExp) return `re:${v.source}/${v.flags}`;
         if (typeof v === 'bigint') return `bi:${v.toString()}`;
+        // JSON writes `Infinity`, `-Infinity` and `NaN` all as `null`.
+        if (typeof v === 'number' && !Number.isFinite(v))
+            return `num:${String(v)}`;
         if (v && typeof v === 'object' && !Array.isArray(v)) {
             const o = v as AnyRec;
             const sorted: AnyRec = {};
@@ -44,6 +57,7 @@ function stableJson(value: unknown): string {
 function literal(v: unknown): string {
     if (v === null) return 'null';
     const t = typeof v;
+    if (typeof v === 'number' && !Number.isFinite(v)) return `num:${String(v)}`;
     if (t === 'string' || t === 'number' || t === 'boolean')
         return JSON.stringify(v);
     if (t === 'bigint') return `bi:${(v as bigint).toString()}`;
@@ -59,16 +73,26 @@ const coerceTag = (def: any): string => (def.coerce ? ';coerce' : '');
 
 // ---- Zod 3 (`_def` + `typeName`) ------------------------------------------
 
+// Zod 3 checks that change the value they are given.
+const REWRITING_CHECKS = new Set<unknown>([
+    'trim',
+    'toLowerCase',
+    'toUpperCase',
+]);
+
 function v3Checks(checks: unknown): string {
     const arr = (checks as any[] | undefined) ?? [];
-    return arr
-        .map((c: any) => {
-            const rest = { ...(c as AnyRec) };
-            delete rest['message']; // error message doesn't change what's valid
-            return stableJson(rest);
-        })
-        .sort()
-        .join(',');
+    const out = arr.map((c: any) => {
+        const rest = { ...(c as AnyRec) };
+        delete rest['message']; // error message doesn't change what's valid
+        return stableJson(rest);
+    });
+    // Some Zod 3 "checks" rewrite the value, so the ones after them see the
+    // result: with one present, the written order is part of the contract.
+    const rewrites = arr.some((c) =>
+        REWRITING_CHECKS.has((c as AnyRec)['kind']),
+    );
+    return (rewrites ? out : out.sort()).join(',');
 }
 
 // Array lengths and set sizes sit on the def as `{ value, message }`, not in
@@ -126,7 +150,8 @@ function v3(def: any): string {
             return `lit(${literal(def.value)})`;
         case 'ZodUnion':
         case 'ZodDiscriminatedUnion':
-            return `union{${(def.options as unknown[]).map(describe).sort().join('|')}}[${v3Checks(def.checks)}]`;
+            // The first matching option decides the output, so order counts.
+            return `union{${(def.options as unknown[]).map(describe).join('|')}}[${v3Checks(def.checks)}]`;
         case 'ZodIntersection':
             return `and(${describe(def.left)},${describe(def.right)})[${v3Checks(def.checks)}]`;
         case 'ZodReadonly':
@@ -269,7 +294,11 @@ function v4(def: any): string {
             const { inclusive, discriminator } = def as AnyRec;
             const xor =
                 inclusive === false && discriminator === undefined ? 'x' : '';
-            return `${xor}union{${(def.options as unknown[]).map(describe).sort().join('|')}}[${v4Checks(def.checks)}]`;
+            // The first matching option decides the output, so order counts;
+            // under `xor` only one can match.
+            const options = (def.options as unknown[]).map(describe);
+            if (xor) options.sort();
+            return `${xor}union{${options.join('|')}}[${v4Checks(def.checks)}]`;
         }
         case 'intersection':
             return `and(${describe(def.left)},${describe(def.right)})[${v4Checks(def.checks)}]`;
