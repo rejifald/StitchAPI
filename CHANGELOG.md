@@ -265,6 +265,23 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **Schema fingerprints no longer give two different schemas one token.** A cache kept serving
+  entries validated against the old schema after a change the walker did not read. An abstaining
+  schema is not cached unless `cache.fingerprint` opts in. The `zfp2`, `vfp2` and `tbfp2` format
+  tags mean entries cached under these three packages are fetched again once. Fixed per package:
+    - `@stitchapi/fingerprint-zod`: array lengths and set sizes on Zod 3; coercing dates and bigints
+      on Zod 3; number and bigint formats (`z.int()`, `z.int64()`, …), URL and JWT options,
+      `partialRecord`, `looseRecord`, `xor`, `exactOptional` and `.refine` on an enum, `any` or
+      `null` on Zod 4. A custom string format (`z.stringFormat`, `z.hex()`, `z.hostname()`, `z.hash()`)
+      is a function, so it now abstains.
+    - `@stitchapi/fingerprint-valibot`: `v.fallback` (now abstains), a pipe nested in a pipe, and the
+      locale of the word actions.
+    - `@stitchapi/fingerprint-typebox`: a kind registered in `TypeRegistry` (now abstains).
+- **A hard drift finding under an array names the element that failed.**
+  ([#703](https://github.com/rejifald/StitchAPI/issues/703)) An `output` rejection collapsed the
+  index into `path` (`data[].status`) and kept nothing else. The finding now carries `sample`
+  (`data[41].status`), as soft findings do. The drift guide and the fingerprint READMEs now say
+  that a schema its strategy abstains on is not cached by default.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the

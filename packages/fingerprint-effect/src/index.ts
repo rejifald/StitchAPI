@@ -11,9 +11,10 @@
 // `token: null`) on anything else — a node with an `encoding` (a transformation
 // or applied default), a node with `checks` (opaque filters such as
 // `isMinLength`), `Suspend` (lazy/recursive), `Declaration`, or any unknown
-// `_tag`. Abstain is sound: the cache falls back to
-// re-validate-on-hit rather than trust a token that might collide across
-// semantically-different schemas. Soundness beats coverage.
+// `_tag`. Abstain is sound: the response is then not cached by default (or is
+// re-validated on hit, when the caller opts in), rather than trusted to a token
+// that might collide across semantically-different schemas. Soundness beats
+// coverage.
 //
 // `effect` is a PEER dependency and is never imported here — the strategy reads
 // the schema instance it is handed, so it works against whichever Effect the app

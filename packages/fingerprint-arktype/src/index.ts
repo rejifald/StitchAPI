@@ -22,7 +22,8 @@
 //     cache would store, so trusting a token here would under-invalidate. Abstain.
 //
 // This is an ALLOWLIST in spirit: only schemas whose JSON is fully deterministic
-// and value-preserving get a token; everything else falls back to re-validation.
+// and value-preserving get a token; for everything else the response is not
+// cached by default (or is re-validated on hit, when the caller opts in).
 // A false-negative (same token for different contracts) is the only unsafe outcome,
 // so abstaining is always the safe choice.
 //
@@ -44,7 +45,7 @@ const ABSTAIN = Symbol('abstain');
 // these is opaque and value-transforming, so its presence anywhere in the JSON is
 // disqualifying. Matching the prefix (not the exact `$ark.fn`) is deliberately
 // broad so no built-in slips through — and it's the SAFE direction: a false
-// abstain merely falls back to the version/revalidate ladder. Scope/type aliases
+// abstain only costs the cache unless the caller versions it or opts in. Scope/type aliases
 // (`$<alias>`, e.g. `$node`) lack the `ark.` segment, so they are unaffected.
 const ARK_REF = '$ark.';
 

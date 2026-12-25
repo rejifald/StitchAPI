@@ -174,6 +174,44 @@ const fixtures: FingerprintFixtures = {
             label: 'optional-default',
             schema: () => v.optional(v.string(), 'fallback'),
         },
+        // A fallback replaces a failing value, the way Zod's `.catch` does.
+        // Whatever it is set to, the schema no longer says what comes out.
+        {
+            label: 'fallback-value',
+            schema: () => v.fallback(v.string(), 'x'),
+        },
+        {
+            label: 'fallback-function',
+            schema: () => v.fallback(v.string(), () => 'x'),
+        },
+        {
+            label: 'fallback-undefined',
+            schema: () => v.fallback(v.optional(v.string()), undefined),
+        },
+        {
+            label: 'fallback-async',
+            schema: () => v.fallbackAsync(v.string(), 'x'),
+        },
+        {
+            label: 'fallback-field',
+            schema: () => v.object({ a: v.fallback(v.string(), 'x') }),
+        },
+        {
+            label: 'fallback-then-pipe',
+            schema: () => v.pipe(v.fallback(v.string(), 'x'), v.minLength(1)),
+        },
+        // A transform inside a nested pipe is still a transform.
+        {
+            label: 'nested-pipe-transform',
+            schema: () =>
+                v.pipe(
+                    v.pipe(
+                        v.string(),
+                        v.transform((x) => `${x}!`),
+                    ),
+                    v.maxLength(9),
+                ),
+        },
         // Branding is a transformation action → abstain.
         {
             label: 'brand',
@@ -200,6 +238,39 @@ describe('@stitchapi/fingerprint-valibot', () => {
     it('declares the valibot vendor and a supported range', () => {
         expect(valibotFingerprinter.vendor).toBe('valibot');
         expect(valibotFingerprinter.range).toBe('^1.0.0');
+    });
+
+    // The word actions keep their locale beside `requirement`.
+    it.each([
+        ['words', v.words],
+        ['minWords', v.minWords],
+        ['maxWords', v.maxWords],
+        ['notWords', v.notWords],
+    ])('separates `%s` by locale', (_name, action) => {
+        const token = (locale: string): string | null =>
+            valibotFingerprinter.fingerprint(
+                v.pipe(
+                    v.string(),
+                    (action as typeof v.words)(locale, 2),
+                ) as never,
+            ).token;
+        expect(token('en')).not.toBeNull();
+        expect(token('ja')).not.toBe(token('en'));
+    });
+
+    it('reads the actions of a nested pipe', () => {
+        const token = (schema: unknown): string | null =>
+            valibotFingerprinter.fingerprint(schema as never).token;
+        const nested = v.pipe(
+            v.pipe(v.string(), v.minLength(2)),
+            v.maxLength(5),
+        );
+        expect(token(nested)).toBe(
+            token(v.pipe(v.string(), v.minLength(2), v.maxLength(5))),
+        );
+        expect(token(nested)).not.toBe(
+            token(v.pipe(v.string(), v.maxLength(5))),
+        );
     });
 
     it('abstains (null) on an opaque check but fingerprints its base shape', () => {
