@@ -70,6 +70,25 @@ describe('findings per response', () => {
         });
     });
 
+    test('an `info` among the rest outranks a `verbose` before it', async () => {
+        const defaulted = z.object(
+            Object.fromEntries(
+                Object.keys(wide(150)).map((k) => [k, z.number().default(0)]),
+            ),
+        );
+        const s = stitch({
+            url,
+            output: drift(z.object({ one: defaulted, two: z.object({}) })),
+            adapter: answers({ one: {}, two: wide(50) }),
+        });
+        const { drifts } = await collectEvents(s.stream());
+        expect(drifts.at(-1)).toMatchObject({
+            level: 'info',
+            change: 'undeclared',
+            detail: '100 more findings',
+        });
+    });
+
     test('a contract violation of any size fails the run', async () => {
         const s = stitch({
             url,

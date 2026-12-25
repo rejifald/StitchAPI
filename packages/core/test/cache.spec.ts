@@ -916,6 +916,46 @@ describe('cache — re-validate on hit vs version fast path', () => {
         expect(calls()).toBe(2);
     });
 
+    test('a hit that a validator rejects without an issue is refetched', async () => {
+        const { adapter, calls } = counting();
+        const store = memoryStore();
+        const seen: unknown[] = [];
+        const base = {
+            url: URL,
+            name: 'reval-no-issue',
+            adapter,
+            store,
+            trace: false as const,
+            cache: {
+                ttl: '60s',
+                tenancy: 'app' as const,
+                fingerprint: { fallback: 'revalidate' as const },
+            },
+        };
+        const writer = stitch({
+            ...base,
+            output: (v: unknown): v is object => typeof v === 'object',
+        });
+        const reader = stitch({
+            ...base,
+            output: {
+                validate: (v: unknown) => {
+                    seen.push(v);
+                    return Promise.resolve(
+                        seen.length === 1
+                            ? { ok: false as const, issues: [] }
+                            : { ok: true as const, value: v },
+                    );
+                },
+            },
+        });
+
+        expect(await writer()).toEqual({ n: 1 }); // call 1, cached
+        expect(await reader()).toEqual({ n: 2 }); // the hit is rejected → refetch (call 2)
+        expect(seen).toEqual([{ n: 1 }, { n: 2 }]);
+        expect(calls()).toBe(2);
+    });
+
     test('a bare cache.fingerprint pins the schema — a hit is trusted, not re-validated', async () => {
         const { adapter, calls } = counting({
             body: (n) => ({ n: n === 1 ? 'oops' : 7 }),

@@ -59,6 +59,11 @@ One response reports at most 100 findings. Past that, one more finding with an e
 `path` counts the rest (`"4900 more findings"`) at the most serious level among
 them.
 
+Comparing a body with its validated value visits each node once. The paths it writes
+down may hold 4,000,000 characters together, and the differences after that are only
+counted: one finding per kind with an empty `path`, such as
+`"differences not listed: 97520"`. `level` applies to it, and `ignore` does not.
+
 Soft drift findings are **always non-fatal**. To make a change fatal, declare
 the field required in the schema — it will surface as `invalid` / `error` from
 validation, not drift.

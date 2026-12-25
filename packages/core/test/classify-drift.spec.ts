@@ -297,3 +297,47 @@ describe('validationErrors: sample (#703)', () => {
         expect(finding).not.toHaveProperty('sample');
     });
 });
+
+describe('classifyDiff: differences that are counted, not listed', () => {
+    const key = 'k'.repeat(1_500_000);
+    const raw = { [key]: { a: '1', b: '2', c: '3', d: 4 } };
+    const validated = { [key]: { a: 1, b: 2, c: 3 } };
+
+    test('one finding per kind gives their number', () => {
+        const rest = classifyDiff(raw, validated).filter((f) => !f.path);
+        expect(rest).toEqual([
+            {
+                level: 'warn',
+                path: '',
+                change: 'coerced',
+                detail: 'differences not listed: 1',
+            },
+            {
+                level: 'info',
+                path: '',
+                change: 'undeclared',
+                detail: 'differences not listed: 1',
+            },
+        ]);
+    });
+
+    test('`level` applies to it', () => {
+        const rest = classifyDiff(raw, validated, { level: 'warn' }).filter(
+            (f) => !f.path,
+        );
+        expect(rest.map((f) => f.change)).toEqual(['coerced']);
+    });
+
+    test('the elements that are listed are then not called `all`', () => {
+        const rows = (row: object) => ({
+            [key]: Array.from({ length: 5 }, () => ({ ...row })),
+        });
+        const details = classifyDiff(rows({ x: 1 }), rows({})).map(
+            (f) => f.detail,
+        );
+        expect(details).toEqual([
+            '2 elements: undeclared field (number)',
+            'differences not listed: 3',
+        ]);
+    });
+});

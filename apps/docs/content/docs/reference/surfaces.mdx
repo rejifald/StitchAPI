@@ -219,7 +219,8 @@ meaningful for `decode: 'bytes'` (raw and unbuffered).
 
 A streaming run keeps every chunk it delivers, because its final result is the array of
 all of them. That holds for `.stream()` too, whose `result` event carries the same array,
-so memory grows for as long as the server sends. For a feed with no end, or one too large
+so memory grows for as long as the server sends. An awaited stream has no default cap
+on how much it collects. For a feed with no end, or one too large
 to hold, set `retain: false` and read the deltas:
 
 ```ts
@@ -243,7 +244,8 @@ a token refresh on `401`), [`retry`](/docs/guides/resilience/retry),
 [`circuit`](/docs/guides/resilience/circuit-breaker) and
 [`throttle`](/docs/guides/resilience/throttle) all apply until the response headers
 arrive. None of them applies to the live body, which only the caller's `signal`
-ends. One difference: opening a stream **charges the rate limiter** but **never
+ends: there is no idle timeout, so a server that goes quiet keeps the stream open. One
+difference: opening a stream **charges the rate limiter** but **never
 holds a concurrency slot**, so a long-lived connection can't pin a
 [seam](/docs/concepts/the-seam)'s concurrency budget.
 

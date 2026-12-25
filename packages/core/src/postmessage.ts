@@ -1319,7 +1319,7 @@ function makeChannel(
             reply: opts?.reply ?? `${type}-result`,
         };
         // Coerce each schema to a Validator up front (the same path `stitch`'s `input`/`output`
-        // take), so `passes` validates every flavour — Standard Schema, Zod, a `toValidator`
+        // take), so `parsed` validates every flavour — Standard Schema, Zod, a `toValidator`
         // Validator, or a predicate — uniformly instead of only `~standard`.
         const input = toValidator(opts?.input);
         if (input !== undefined) responder.input = input;

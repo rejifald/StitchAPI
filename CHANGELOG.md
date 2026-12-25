@@ -305,6 +305,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   or use a schema that passes unknown keys through.
 - **One response reports at most 100 drift or validation findings.** One more, with an empty `path`,
   counts the rest at the most serious level among them. A violation of any size still fails the call.
+- **`drift()` records paths up to 4,000,000 characters per response.** The differences after that are
+  counted, not listed: one finding per kind, with an empty `path`, that reads
+  `differences not listed: N`.
 - **A stream ends when its `output` schema throws on a value**, as it does when the schema rejects one.
   `sse.reconnect` does not reopen it. To skip a value instead, handle it in the schema.
 - **A trace sink gets a `done` event when a consumer stops reading a stream**, with `ok: false` unless
@@ -505,7 +508,7 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   and `sse` read each received character once, so a long line or value in many small chunks takes
   time in proportion to its length.
 - **Comparing a body with its validated value skips the parts they share**, so `drift()` over a deep
-  body costs one visit per node.
+  body costs one visit per node and time in proportion to its size.
 - **A validator that answers `ok: false` with no issues fails the call**, with one finding that reads
   `validation failed`.
 - **`stitchapi/pipe`: `all`, `any` and `race` leave no listener on the caller's `signal`** once they

@@ -5,8 +5,9 @@ export type DiffOp = 'create' | 'remove' | 'change';
 export interface Diff {
     op: DiffOp;
     path: (string | number)[];
-    value?: unknown; // present for 'create' and 'change'
-    oldValue?: unknown; // present for 'remove' and 'change'
+    value?: unknown; // set for 'create' and 'change'
+    oldValue?: unknown; // set for 'remove' and 'change'
+    unlisted?: number; // stands for this many differences recorded without a path or a value
 }
 
 type Key = string | number;
@@ -25,44 +26,66 @@ const has = (c: Container, key: Key): boolean =>
         ? (key as number) < c.length
         : Object.prototype.hasOwnProperty.call(c, key);
 
-// `path` is one stack for the whole walk, copied only where a difference is recorded: an equal node
-// costs its visit, whatever its depth.
-function walk(before: unknown, after: unknown, path: Key[], out: Diff[]): void {
-    // A part of the body the schema passes through is the same object on both sides.
-    if (Object.is(before, after)) return;
-    const kind = kindOf(before);
-    // A changed leaf, or mismatched kinds (object↔array, object↔primitive, null↔anything, etc.):
-    // always a change — do NOT recurse.
-    if ((kind !== 'object' && kind !== 'array') || kind !== kindOf(after)) {
-        out.push({
-            op: 'change',
-            path: [...path],
-            oldValue: before,
-            value: after,
-        });
-        return;
-    }
-    const b = before as Container;
-    const a = after as Container;
-    const visit = (key: Key): void => {
-        path.push(key);
-        if (!has(a, key))
-            out.push({ op: 'remove', path: [...path], oldValue: b[key] });
-        else if (!has(b, key))
-            out.push({ op: 'create', path: [...path], value: a[key] });
-        else walk(b[key], a[key], path, out);
-        path.pop();
-    };
-    if (kind === 'array') {
-        for (let i = 0; has(b, i) || has(a, i); i++) visit(i);
-        return;
-    }
-    for (const key of Object.keys(b)) visit(key);
-    for (const key of Object.keys(a)) if (!has(b, key)) visit(key);
-}
+// Characters of path the recorded differences of one comparison may hold together. A body can make a
+// path long (a deep one, a long key) and then differ under it many times over, so what is bounded is
+// the product; differences at ordinary paths fit by the hundred thousand.
+const MAX_PATH_CHARS = 4_000_000;
 
+/**
+ * The differences between two values. Every node is visited once and a path is written down only for a
+ * difference that is recorded, so the cost follows the size of the body, whatever its shape. The
+ * differences whose path no longer fits {@link MAX_PATH_CHARS} share one entry per `op`, which holds
+ * their number (`unlisted`) and an empty path.
+ */
 export function diff(before: unknown, after: unknown): Diff[] {
     const out: Diff[] = [];
-    walk(before, after, [], out);
+    const path: Key[] = []; // one stack for the whole walk
+    const rest: Partial<Record<DiffOp, Diff & { unlisted: number }>> = {};
+    let left = MAX_PATH_CHARS;
+
+    // `chars` is the length of the path to here.
+    const record = (
+        op: DiffOp,
+        chars: number,
+        oldValue?: unknown,
+        value?: unknown,
+    ): void => {
+        const more = rest[op];
+        if (chars <= left) {
+            left -= chars;
+            out.push({ op, path: [...path], oldValue, value });
+        } else if (more) more.unlisted++;
+        else out.push((rest[op] = { op, path: [], unlisted: 1 }));
+    };
+
+    const walk = (before: unknown, after: unknown, chars: number): void => {
+        // A part of the body the schema passes through is the same object on both sides.
+        if (Object.is(before, after)) return;
+        // A changed leaf, or mismatched kinds (object↔array, object↔primitive, null↔anything, etc.):
+        // always a change — do NOT recurse.
+        if (
+            before === null ||
+            typeof before !== 'object' ||
+            kindOf(before) !== kindOf(after)
+        ) {
+            record('change', chars, before, after);
+            return;
+        }
+        const b = before as Container;
+        const a = after as Container;
+        const keys: Iterable<Key> = Array.isArray(before)
+            ? Array(Math.max(before.length, a['length'] as number)).keys()
+            : new Set([...Object.keys(b), ...Object.keys(a)]);
+        for (const key of keys) {
+            const next = chars + `${key}`.length + 1;
+            path.push(key);
+            if (!has(a, key)) record('remove', next, b[key]);
+            else if (!has(b, key)) record('create', next, undefined, a[key]);
+            else walk(b[key], a[key], next);
+            path.pop();
+        }
+    };
+
+    walk(before, after, 0);
     return out;
 }

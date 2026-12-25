@@ -1188,7 +1188,10 @@ const MAX_FINDINGS = 100;
 function* report(findings: DriftFinding[]): Generator<StitchEvent, boolean> {
     const shown = findings.slice(0, MAX_FINDINGS);
     const rest = findings.slice(MAX_FINDINGS);
-    const top = rest.find((f) => f.level === 'warn') ?? rest[0];
+    const top =
+        rest.find((f) => f.level === 'warn') ??
+        rest.find((f) => f.level === 'info') ??
+        rest[0];
     if (top)
         shown.push({
             level: top.level,

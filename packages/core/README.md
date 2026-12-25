@@ -323,7 +323,7 @@ const getOneUser = stitch({
 });
 ```
 
-Merge semantics: scalars (`path`, `method`, `baseUrl`, `pick`) replace; objects (`retry`, `throttle`, `timeout`, `input`) deep-merge; `hooks` chain across layers (`onRequest` runs base→child, the rest unwind child→base).
+Merge semantics: scalars (`path`, `method`, `baseUrl`, `pick`) replace; objects (`retry`, `throttle`, `timeout`) deep-merge; `output` and each `input` slot are taken whole from the last layer that sets them; `hooks` chain across layers (`onRequest` runs base→child, the rest unwind child→base).
 
 `.with()` pre-binds part of the input and returns a new stitch that reuses the same runtime — so cookies, tokens, and throttle state persist across the bound and unbound forms:
 
@@ -765,7 +765,7 @@ const status = await git({ body: ['status', '--porcelain'] }); // stdout string
 
 > **Experimental.** `stitchapi/postmessage` ships in the 1.x line but may change shape or behaviour in a minor release, with each change and its migration listed in the changelog. [Stability](https://stitchapi.dev/docs/reference/stability) says what that means and how a surface graduates.
 
-`postmessage` is a typed iframe ↔ parent RPC + event surface (ADR 0009). Build a channel over a `Window` (or `MessagePort`) — `origins` is the security gate, and a wildcard is forbidden by the type _and_ at construction — then `request()` returns a stitch whose `auth` / `retry` / `timeout` / `output` validation compose like any other surface:
+`postmessage` is a typed iframe ↔ parent RPC + event surface (ADR 0009). Build a channel over a `Window` (or `MessagePort`) — `origins` is the security gate, and a wildcard is forbidden by the type _and_ at construction — then `request()` returns a stitch whose `auth` / `retry` / `timeout` / `output` validation compose like any other surface. A `request` has no default timeout, so set `timeout` or pass a `signal` when the peer may never answer:
 
 ```ts
 import { channel } from 'stitchapi/postmessage';
