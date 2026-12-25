@@ -50,6 +50,9 @@ handle(result.value); // `unknown` — a runtime schema carries no static shape
 The adapted schema is a plain Standard Schema: pass it to a stitch's `input`/`output`, to
 `validate`/`compile`, or to any other Standard-Schema consumer — they all treat it identically.
 
+`adapt` never changes its input: your engine works on a copy, and `result.value` is that copy with any
+defaults, removals and conversions in it. A `Date`, bytes or any other class instance is passed through, not copied.
+
 `JsonSchema.adapt<T>()` takes an optional type argument. Leave it `unknown` for a
 runtime-obtained schema; pass `T` only when you already know the shape at authoring time.
 

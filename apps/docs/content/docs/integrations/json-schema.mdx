@@ -69,6 +69,9 @@ if (!result.ok) {
 handle(result.value); // `unknown` — a runtime schema carries no static shape
 ```
 
+`adapt` never changes its input: your engine works on a copy, and `result.value` is that copy with any
+defaults, removals and conversions in it. A `Date`, bytes or any other class instance is passed through, not copied.
+
 `JsonSchema.adapt<T>()` takes an optional type argument. Leave it `unknown` for a runtime-obtained
 schema; pass `T` only when you already know the shape at authoring time.
 
@@ -106,7 +109,7 @@ Ajv configuration is stateful and app-specific — custom keywords, formats, `$r
 draft you target. An engine this package instantiated itself would **throw or silently mis-validate**
 a schema that relies on your setup: "works everywhere except through the adapter." So the engine
 isn't hidden — you pass the instance you already use, and the schema is checked with those exact
-semantics. It also keeps `ajv` out of this package's bundle (the adapter is ~1.6 kB minified) and off your
+semantics. It also keeps `ajv` out of this package's bundle (the adapter is ~2.1 kB minified) and off your
 dependency tree unless you use it.
 
 ## Bring your own engine

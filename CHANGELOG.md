@@ -296,6 +296,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   verdict synchronously, so it refuses the schema. Migrate: remove `$async` from the schema. The
   README and the docs page list the Ajv settings for schemas from outside your app, such as a
   linear-time engine for `pattern`.
+- **BREAKING (pre-GA): `JsonSchema.adapt` never changes its input.** (`@stitchapi/json-schema`) The
+  engine works on a copy, and the result's `value` is that copy with any defaults, removals and
+  conversions in it. Migrate: read the edits from the result's `value`, not from the object you passed.
 
 ### Fixed
 

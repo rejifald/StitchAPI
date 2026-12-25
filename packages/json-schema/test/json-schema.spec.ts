@@ -352,3 +352,143 @@ describe('JsonSchema.adapt and `pattern`', () => {
         expect(await accepts(schema, { sku: 'ab' })).toBe(false);
     });
 });
+
+function deepFreeze<V>(value: V): V {
+    if (typeof value === 'object' && value !== null) {
+        Object.values(value).forEach(deepFreeze);
+        Object.freeze(value);
+    }
+    return value;
+}
+
+describe('JsonSchema.adapt never changes its input', () => {
+    const line = {
+        type: 'object',
+        properties: {
+            sku: { type: 'string' },
+            count: { type: 'integer', default: 1 },
+        },
+        additionalProperties: false,
+    };
+    const lines = {
+        type: 'object',
+        properties: { lines: { type: 'array', items: line } },
+    };
+
+    it.each([
+        [
+            'useDefaults',
+            { useDefaults: true },
+            { sku: 'a' },
+            { sku: 'a', count: 1 },
+        ],
+        [
+            'removeAdditional',
+            { removeAdditional: true },
+            { sku: 'a', count: 2, extra: true },
+            { sku: 'a', count: 2 },
+        ],
+        [
+            'coerceTypes',
+            { coerceTypes: true },
+            { sku: 7, count: '2' },
+            { sku: '7', count: 2 },
+        ],
+    ])(
+        '%s edits the result, at any depth, and not the input',
+        async (_option, options, before, after) => {
+            const schema = JsonSchema.adapt(lines, { ajv: new Ajv(options) });
+            const input = deepFreeze({ lines: [before] });
+            const snapshot = JSON.stringify(input);
+            expect(await validate(schema, input)).toEqual({
+                ok: true,
+                value: { lines: [after] },
+            });
+            expect(JSON.stringify(input)).toBe(snapshot);
+        },
+    );
+
+    it('leaves the input as it was when validation fails', async () => {
+        const schema = JsonSchema.adapt(
+            { ...lines, required: ['id'] },
+            { ajv: new Ajv({ useDefaults: true, allErrors: true }) },
+        );
+        const input = { lines: [{ sku: 'a' }] };
+        expect((await validate(schema, input)).ok).toBe(false);
+        expect(input).toEqual({ lines: [{ sku: 'a' }] });
+    });
+
+    it('holds for a custom keyword and for a custom check', async () => {
+        const stamp = (data: unknown): boolean => {
+            (data as Record<string, unknown>)['stamped'] = true;
+            return true;
+        };
+        const custom = new Ajv();
+        custom.addKeyword({
+            keyword: 'stamp',
+            validate: (_: unknown, data: unknown) => stamp(data),
+        });
+        const input = deepFreeze({ id: 1 });
+        for (const schema of [
+            JsonSchema.adapt({ stamp: true }, { ajv: custom }),
+            JsonSchema.adapt(
+                {},
+                { check: (value) => ({ valid: stamp(value), issues: [] }) },
+            ),
+        ])
+            expect(await validate(schema, input)).toEqual({
+                ok: true,
+                value: { id: 1, stamped: true },
+            });
+    });
+
+    it('keeps values that are not plain data', async () => {
+        class Money {
+            constructor(readonly amount: number) {}
+        }
+        class Tags extends Array<string> {}
+        const input = {
+            at: new Date(0),
+            bytes: new Uint8Array([1, 2]),
+            price: new Money(5),
+            tags: Tags.from(['a']),
+            missing: undefined,
+            bare: Object.assign(Object.create(null) as object, { a: 1 }),
+        };
+        const result = await validate(
+            JsonSchema.adapt({}, { ajv: new Ajv() }),
+            input,
+        );
+        const value = (result as unknown as { value: typeof input }).value;
+        expect(value).not.toBe(input);
+        expect(value).toStrictEqual(input);
+        for (const key of ['at', 'bytes', 'price', 'tags'] as const)
+            expect(value[key]).toBe(input[key]);
+        expect(Object.getPrototypeOf(value.bare)).toBeNull();
+    });
+
+    it('keeps a `__proto__` key, shared and circular references, and deep nesting', async () => {
+        const schema = JsonSchema.adapt({}, { ajv: new Ajv() });
+        const run = async (input: unknown): Promise<unknown> =>
+            ((await validate(schema, input)) as { value?: unknown }).value;
+
+        const text = '{"__proto__":{"a":{"b":1}}}';
+        const parsed = await run(JSON.parse(text));
+        expect(JSON.stringify(parsed)).toBe(text);
+        expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+
+        const node: Record<string, unknown> = {};
+        node['self'] = node;
+        const loop = (await run({ a: node, b: node })) as Record<
+            string,
+            Record<string, unknown>
+        >;
+        expect(loop['a']).not.toBe(node);
+        expect(loop['a']).toBe(loop['b']);
+        expect(loop['a']?.['self']).toBe(loop['a']);
+
+        let deep: unknown = 1;
+        for (let depth = 0; depth < 100_000; depth++) deep = [deep];
+        expect(Array.isArray(await run(deep))).toBe(true);
+    });
+});

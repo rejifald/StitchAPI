@@ -89,6 +89,10 @@ export type JsonSchemaEngine =
  * shape, so the honest result is `unknown` — validate it, don't pretend to type it. Pass `T`
  * explicitly only when you already know the shape at authoring time.
  *
+ * The engine works on a copy, so the input never changes. The result's `value` is that copy, with
+ * the defaults, removals and conversions the engine made. A `Date`, bytes or any other class
+ * instance is passed through, not copied.
+ *
  * With `{ ajv }`:
  * - The schema can `$ref` what you registered in the instance, but is not registered itself: its
  *   `$id`s stay free for the next schema. A schema you registered yourself stays registered.
@@ -108,7 +112,8 @@ function adapt<T = unknown>(
         '~standard': {
             version: 1,
             vendor: 'stitchapi-json-schema',
-            validate(value) {
+            validate(input) {
+                const value = copyData(input);
                 const result = check(value);
                 if (result.valid) return { value: value as T };
                 return {
@@ -127,6 +132,47 @@ function adapt<T = unknown>(
  * StitchSchema; the namespace leaves room for more verbs (`is`, `deref`) as they earn their place.
  */
 export const JsonSchema = { adapt };
+
+/**
+ * Copy the plain objects and arrays in `value`; anything else (a primitive, a `Date`, bytes, a class
+ * instance) is kept as it is. Always done: an engine does not show reliably whether it edits, since
+ * a custom keyword can do so without declaring it. The queue (a `Map` visits what is added while it
+ * is read) handles any depth and keeps shared and circular references as they were.
+ */
+function copyData(value: unknown): unknown {
+    const copies = new Map<object, Record<string, unknown>>();
+    const copyOf = (node: unknown): unknown => {
+        if (!isPlain(node)) return node;
+        let copy = copies.get(node);
+        if (!copy) {
+            copy = shallowCopy(node);
+            copies.set(node, copy);
+        }
+        return copy;
+    };
+    const root = copyOf(value);
+    for (const copy of copies.values())
+        for (const key of Object.keys(copy)) copy[key] = copyOf(copy[key]);
+    return root;
+}
+
+function shallowCopy(node: object): Record<string, unknown> {
+    if (Array.isArray(node))
+        return node.slice() as unknown as Record<string, unknown>;
+    // Spread defines own keys, so a key named `__proto__` stays data.
+    return Object.getPrototypeOf(node) === null
+        ? { __proto__: null, ...node }
+        : { ...node };
+}
+
+/** A plain object or array, from this realm or another; not an instance of a class. */
+function isPlain(node: unknown): node is object {
+    if (typeof node !== 'object' || node === null) return false;
+    let proto = Object.getPrototypeOf(node) as object | null;
+    if (Array.isArray(node) && proto)
+        proto = Object.getPrototypeOf(proto) as object | null;
+    return proto === null || Object.getPrototypeOf(proto) === null;
+}
 
 /** Decode a JSON Pointer (`/items/0/name`) into a Standard Schema path (`['items', 0, 'name']`). */
 function pointerToPath(pointer: string): (string | number)[] {
