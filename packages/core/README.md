@@ -472,7 +472,7 @@ const listAnnouncements = stitch({
 });
 ```
 
-Concurrent identical in-flight calls in one process **coalesce** onto a single shared run (set `coalesce: false` to opt out). Caching is sound by construction: a stitch with an `output` schema caches only when that schema can be fingerprinted (a registered `@stitchapi/fingerprint-*` strategy) or you pin a `version` — otherwise it **refuses to cache** rather than risk serving a stale shape. Mark one-time tokens or compliance-bound data `sensitive: true` to opt a stitch out of the cache entirely.
+Concurrent identical in-flight calls in one process **coalesce** onto a single shared run (set `coalesce: false` to opt out). A caller that aborts leaves at once with its own reason and the others notice nothing, whichever of them made the request; the request itself is aborted only when the last caller leaves, and a caller without a `signal` never does. Caching is sound by construction: a stitch with an `output` schema caches only when that schema can be fingerprinted (a registered `@stitchapi/fingerprint-*` strategy) or you pin a `version` — otherwise it **refuses to cache** rather than risk serving a stale shape. Mark one-time tokens or compliance-bound data `sensitive: true` to opt a stitch out of the cache entirely.
 
 ## Auth as a boundary
 
