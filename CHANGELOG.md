@@ -265,6 +265,14 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **A zero, past or malformed `Retry-After` no longer means "retry now".**
+  ([#689](https://github.com/rejifald/StitchAPI/issues/689)) **Behaviour change: `Retry-After: 0`
+  now waits the configured `backoff`.** So do an HTTP-date at or before the clock (a vendor clock
+  that runs behind), and values like `+120`, `1.5`, `-5` or an ISO 8601 date, which `Date.parse`
+  read as past dates. With `throttle.delegate`, such a value leaves `RateLimitError.retryAfter`
+  `undefined`, so a served stitch sends no `Retry-After`; `cookieSession`'s `onFailure` omits it too,
+  and now measures a dated header on the stitch's `clock`. An asctime date is read as UTC, not in the
+  host's time zone, and an RFC 850 year more than 50 years ahead is read as the past century.
 - **A finished wait no longer leaves a listener on the abort signal.** Each backoff sleep added one
   to the caller's signal and kept it, so a long-lived signal collected them. A lease poll would have
   added one about every 25 ms.

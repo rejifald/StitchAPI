@@ -1,4 +1,5 @@
 import { stitch } from '../src';
+import { manualClock } from '../src/test-clock';
 import type { StitchEvent } from '../src/types';
 import { startMockServer } from './support/mock-server';
 import type { MockServer } from './support/mock-server';
@@ -149,6 +150,35 @@ test('timeout.total bounds a long Retry-After instead of waiting it out', async 
     expect(elapsed).toBeLessThan(3_000); // NOT the 30s the server asked for
     expect(server.callCount('/parked')).toBe(1); // never got to the second attempt
 }, 15000);
+
+// ── 3d. An unusable Retry-After falls back to the backoff (#689) ────────────
+test.each(['0', 'Tue, 14 Nov 2023 22:00:00 GMT'])(
+    'Retry-After: %s waits the configured backoff, not zero',
+    async (header) => {
+        const clock = manualClock(Date.UTC(2023, 10, 14, 22, 13, 20));
+        let calls = 0;
+        const call = stitch({
+            url: 'https://api.test/unusable',
+            adapter: async () =>
+                ++calls === 1
+                    ? {
+                          status: 503,
+                          headers: { 'retry-after': header },
+                          body: null,
+                      }
+                    : { status: 200, headers: {}, body: { ok: true } },
+            clock,
+            retry: { attempts: 2, backoff: { curve: 'fixed', base: '10s' } },
+        });
+
+        const pending = call.safe();
+        await clock.advance(9_999);
+        expect(calls).toBe(1);
+        await clock.advance(1);
+        expect(calls).toBe(2);
+        await expect(pending).resolves.toMatchObject({ data: { ok: true } });
+    },
+);
 
 // ── 4. Throttle rate spacing ───────────────────────────────────────────────
 test('throttle rate spaces sequential calls and emits throttled progress', async () => {

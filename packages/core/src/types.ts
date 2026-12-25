@@ -1118,6 +1118,9 @@ export interface RetryOptions {
      * ignoring it means guessing at a number the server already told us. Set `false` to force the
      * computed curve regardless.
      *
+     * A zero, past or malformed value (anything but positive delta-seconds or a future HTTP-date)
+     * counts as no header, so the computed `backoff` applies: it never means "retry now".
+     *
      * There is deliberately NO ceiling on the honored wait — `timeout.total` already bounds every
      * sleep in the attempt loop (one patience budget, not two), and the wait aborts with the
      * request signal. A stitch with no `timeout.total` waits as long as the server asks.

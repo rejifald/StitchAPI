@@ -441,6 +441,10 @@ const KB = 1024;
 // takes its abort listener with it, and a delay past `setTimeout`'s ceiling is waited out in steps
 // instead of firing at once. The last two live in `util`, which `stitchapi/auth` reaches too.
 // A MINIMUM step (under 10 B each), trimmed first. The advertised figures do not move.
+// Raised again for `Retry-After` (#689; 21.50→21.70 / 18.70→18.85 / auth 5.40→5.55 KB; measured
+// 21.66 / 18.83 / 5.53). The parser is core path and `auth` bundles it: only the three HTTP-date
+// spellings reach `Date.parse`, asctime is read as UTC and an RFC 850 year is resolved against the
+// clock. Trimmed first; the step is the measured value rounded up to the next 0.05 KB.
 // `advertised: true` means the READMEs/docs quote this scenario's rounded gzip kB — see the
 // `--json` note below for why that flag, not the row's presence, drives the drift tether.
 // `defer` names lazy subpath chunks the scenario treats as deferred (an async chunk in a
@@ -449,21 +453,21 @@ const SCENARIOS = [
     {
         name: 'stitchapi — whole entry',
         code: `export * from './index.mjs';`,
-        budget: 21.5 * KB,
+        budget: 21.7 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'import { stitch }',
         code: `export { stitch } from './index.mjs';`,
-        budget: 18.7 * KB,
+        budget: 18.85 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'stitchapi/auth — whole surface',
         code: `export * from './auth.mjs';`,
-        budget: 5.4 * KB,
+        budget: 5.55 * KB,
     },
     // The lazy chunks the root scenarios defer. Each is gated as the whole subpath, which is what
     // you pay if you `export *` from it; the root scenarios above are what you pay before either loads.
