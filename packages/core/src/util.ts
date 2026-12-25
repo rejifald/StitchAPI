@@ -730,15 +730,34 @@ function expandTemplateVar(
     return out;
 }
 
-/** Expand an RFC 6570 template (`/users/{id}`, `/files{/path*}`, `{?q,sort}`, …) against `params`. */
+/** An endpoint the stitch can't call as asked. */
+export function configError(message: string): Error {
+    const e = new Error(message);
+    e.name = 'StitchConfigError';
+    return e;
+}
+
+// A `.` or `..` path segment (`%2e` is the same dot to a URL parser) that is not made of template
+// text alone, whose dots arrive here as `|`. The path ends at the first `?` or `#`.
+const DOT_SEGMENT =
+    /^(?:[^?#]*\/)?(?!\|+(?:[/?#]|$))(?:[.|]|%2e){1,2}(?:[/?#]|$)/i;
+
+/**
+ * Expand an RFC 6570 template (`/users/{id}`, `/files{/path*}`, `{?q,sort}`, …) against `params`.
+ * Throws when a value adds a `.` or `..` path segment: the URL parser would resolve it, and the
+ * request would go to another endpoint than the one the template names. Dots the template itself
+ * holds, and a dot inside a longer segment (`v1.2`, `...`), are left alone.
+ */
 export function expandPath(
     tpl: string,
     params: Record<string, unknown> = {},
 ): string {
-    return tpl.replace(
+    const out = tpl.replace(
         /\{([^{}]+)\}|([^{}]+)/g,
         (_m, expr: string | undefined, literal: string | undefined) => {
-            if (expr === undefined) return encodeReserved(literal ?? '');
+            // `|` never survives the encoding, so it can stand for a dot the author wrote.
+            if (expr === undefined)
+                return encodeReserved(literal ?? '').replace(/\./g, '|');
             let body = expr;
             let op: string | null = null;
             if (TEMPLATE_OPERATORS.includes(body.charAt(0))) {
@@ -760,6 +779,9 @@ export function expandPath(
             return values.join(',');
         },
     );
+    if (DOT_SEGMENT.test(out))
+        throw configError('a path value adds a dot segment');
+    return out.replace(/\|/g, '.');
 }
 
 // ---- urlencoded serialisation ---------------------------------------------
@@ -833,8 +855,10 @@ function appendParam(
 
 // How `baseUrl` and `path` become one endpoint. One rule, read by the engine for the request it
 // sends and by `config-summary` for the request it names.
+export const isAbsoluteUrl = (url: string): boolean =>
+    /^https?:\/\//i.test(url);
 export function joinUrl(base: string, path: string): string {
-    if (/^https?:\/\//i.test(path)) return path;
+    if (isAbsoluteUrl(path)) return path;
     if (!base) return path;
     // Strip trailing slashes from base with a linear scan rather than a regex.
     // `/\/+$/` backtracks polynomially on an all-slashes string (js/polynomial-redos);

@@ -187,6 +187,8 @@ await getUser({ params: { id: 1 }, query: { expand: 'roles' } });
 // → GET https://api.example.com/users/1?expand=roles
 ```
 
+A value in the path never picks the host: with a `baseUrl`, an expanded absolute URL is accepted only on that same origin, and a value that would add a `.` or `..` path segment fails the call. A variable written inside the host part of a `url` does choose the host, so give it only values from your own code.
+
 The query builder serializes nested objects and arrays `qs`-style — `{ filter: { type: 'admin' }, ids: [1, 2] }` → `filter[type]=admin&ids[0]=1&ids[1]=2`. Query defaults can be baked into the path; call-time query keys merge over them:
 
 ```ts

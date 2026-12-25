@@ -37,7 +37,7 @@ await getUser({ params: { id: 1 } });
 >
 > A relative `url` is **not** joined to `baseUrl`. `url: '/users/{id}'` overrides
 > the base and resolves to the bare `/users/{id}`, which isn't fetchable — it
-> fails at call time with a `StitchConfigError` ("request URL … is not absolute").
+> fails at call time with a `StitchError` whose `cause` is a `StitchConfigError` ("request URL … is not absolute").
 > When you mean "relative to `baseUrl`", use `path`, not `url`.
 
 ## Path templates
@@ -62,6 +62,27 @@ Template variables are filled from `params`; `params`, `query`, `headers`, and
 | query    | `{?id,sort}` | append `?id=…&sort=…`                       |
 | explode  | `{list*}`    | one `key=value` pair per array/object entry |
 | prefix   | `{id:1}`     | take only the first _n_ characters          |
+
+### What a value can change
+
+A value fills in the variable you wrote, and that is all it does:
+
+- **The host comes from the template.** With a `baseUrl`, a value that expands
+  `{+path}` to an absolute URL is accepted only on the origin of that `baseUrl`,
+  so an absolute "next page" link from the same API works and any other host
+  fails. In a `url`, a `{+value}` right after the host can't extend the host. A
+  variable you put _inside_ the host does choose that part of it: use the simple
+  form (`https://{region}.example.com`), end the host with a `/`, and pass only
+  values your own code chose.
+- **No added dot segments.** A value that would put a `.` or `..` segment in the
+  path fails, `%2e` spellings included. `v1.2`, `a.b` and `...` are ordinary
+  values, dots you write in the template stay yours, and the query is untouched.
+
+Both fail at call time with a `StitchError` whose `cause` is a
+`StitchConfigError`, before auth runs and before
+anything is sent. A template that is nothing but a variable
+(`url: '{+endpoint}'`) has no host of its own: it goes wherever the value says,
+with the stitch's credential, so pass it only URLs your own code chose.
 
 ## Query serialization
 

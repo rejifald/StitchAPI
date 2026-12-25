@@ -446,9 +446,8 @@ function warnConstruction(cfg: ResolvedStitchConfig): void {
         | undefined;
     if (circuit?.halfOpenAfter !== undefined)
         console.warn(
-            `stitchapi: \`${name}\` sets \`circuit.halfOpenAfter\`, which was removed — it goes ` +
-                `half-open after \`cooldown\` (${String(circuit.cooldown)}) now. Move the value ` +
-                `you want to \`cooldown\`.`,
+            `stitchapi: \`${name}\` sets \`circuit.halfOpenAfter\`, which was removed — set ` +
+                `\`cooldown\` (${String(circuit.cooldown)}).`,
         );
     const idem = cfg.idempotency;
     // `cfg.kind` is always set now (it defaults to `httpSurface`), so the "a surface owns its own
