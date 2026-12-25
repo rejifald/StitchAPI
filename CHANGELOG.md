@@ -265,6 +265,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **An abandoned call stops polling for a fleet-wide slot.** ([#693](https://github.com/rejifald/StitchAPI/issues/693))
+  With `throttle.concurrency` on a store that leases, a caller that aborted or ran out of
+  `timeout.total` was freed, but the poll behind it kept calling `store.lease`, for ever on a store
+  that never granted. It now stops: `AcquireOptions` gains `signal`. An acquire that rejects also
+  holds nothing now. A store that threw from `reserve` or `increment` left the slot taken (without
+  the lease verbs, for good), and a seam member's own gate could leave the shared bucket's slot held.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the
