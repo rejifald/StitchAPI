@@ -1,7 +1,6 @@
 // A tiny adapter that makes validation flexible: a `Validator` can be backed by
 // Zod (`safeParse`), any Standard Schema (`~standard`), or a plain predicate.
 // This is how we honour "Zod-first projects keep Zod" while also accepting Valibot/ArkType.
-import { compact } from './compact';
 import { isStandardSchema } from './standard-schema';
 
 export interface Issue {
@@ -11,28 +10,31 @@ export interface Issue {
     /**
      * Which check failed, without the value: `invalid_type: expected string`, `too_small`, `email`.
      * Built from the fields a validator sets beside its text (`code` or `type`, `expected` or
-     * `format`), so it is what a drift finding's `detail` and an input error's message carry. Absent
-     * when the validator sets none of them.
+     * `format`), so it is what a drift finding's `detail` carries. Absent when the validator sets
+     * none of them.
      */
     rule?: string;
 }
 
 // Only a single short word is read: a validator is free to build `expected` as a sentence, and a
 // sentence can quote the value.
-const word = (v: unknown): string | undefined =>
-    typeof v === 'string' && /^[\w.-]{1,64}$/.test(v) ? v : undefined;
+const isWord = (v: unknown): v is string =>
+    typeof v === 'string' && /^[\w.-]{1,64}$/.test(v);
 
-function toIssue(path: Issue['path'], issue: { message: string }): Issue {
-    const i = issue as Partial<
-        Record<'code' | 'type' | 'expected' | 'format', unknown>
-    >;
-    const code = word(i.code ?? i.type);
-    const expected = word(i.expected ?? i.format);
-    return compact({
-        path,
-        message: issue.message,
-        rule: code && (expected ? `${code}: expected ${expected}` : code),
-    });
+function toIssue(issue: {
+    message: string;
+    path?: readonly (PropertyKey | { key: PropertyKey })[] | undefined;
+}): Issue {
+    const i = issue as typeof issue &
+        Partial<Record<'code' | 'type' | 'expected' | 'format', unknown>>;
+    const rule = [i.code ?? i.type, i.expected ?? i.format].filter(isWord);
+    return {
+        path: (i.path ?? []).map(
+            (p) => (typeof p === 'object' ? p.key : p) as string | number,
+        ),
+        message: i.message,
+        ...(rule[0] && { rule: rule.join(': expected ') }),
+    };
 }
 
 export type ValidationResult<T> =
@@ -92,9 +94,7 @@ export function toValidator(schema: unknown): Validator | undefined {
                     if (r.success) return { ok: true, value: r.data };
                     return {
                         ok: false,
-                        issues: (r.error?.issues ?? []).map((i) =>
-                            toIssue(i.path ?? [], i),
-                        ),
+                        issues: (r.error?.issues ?? []).map(toIssue),
                     };
                 },
             },
@@ -111,16 +111,7 @@ export function toValidator(schema: unknown): Validator | undefined {
                     if ('issues' in r && r.issues) {
                         return {
                             ok: false,
-                            issues: r.issues.map((i) =>
-                                toIssue(
-                                    (i.path ?? []).map((p) =>
-                                        typeof p === 'object'
-                                            ? (p.key as string | number)
-                                            : (p as string | number),
-                                    ),
-                                    i,
-                                ),
-                            ),
+                            issues: r.issues.map(toIssue),
                         };
                     }
                     return { ok: true, value: (r as { value: unknown }).value };

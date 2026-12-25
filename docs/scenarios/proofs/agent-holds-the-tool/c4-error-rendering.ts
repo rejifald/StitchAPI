@@ -142,7 +142,7 @@ async function main(): Promise<void> {
     );
     note(
         'the schema’s own issue text is rendered',
-        'a message that echoes the offending value would reach the model with it',
+        'a message that quotes a value reaches the model with it, unless the input holds it under a secret name',
     );
 
     const strictApi = seam({ baseUrl: BASE, adapter: wire.adapter() });

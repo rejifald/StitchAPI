@@ -225,12 +225,16 @@ beforeAll(async () => {
             variables: { user: 'ada', password: secret('variable') },
         });
         if (failed.error) errors.push(failed.error);
-        await callTool(createMcpServer({ query }), 'query', {
-            variables: { password: secret('variable') },
+        await callTool(createMcpServer({ query }), 'run_stitch', {
+            name: 'query',
+            input: { variables: { password: secret('variable') } },
         });
         const server = createMcpServer(stitches);
         for (const name of ['refused', 'broken', 'own', 'rejecting'])
-            await callTool(server, name, { ...input, body });
+            await callTool(server, 'run_stitch', {
+                name,
+                input: { ...input, body },
+            });
         for (const name of Object.keys(stitches))
             await callTool(server, 'describe_stitch', { name });
         await otlpSink.flush?.();
@@ -288,7 +292,11 @@ const outputs: { name: string; read: () => string; shows: string }[] = [
         shows: 'HTTP 401',
     },
     { name: '.report()', read: () => reports.join('\n'), shows: 'page=2' },
-    { name: 'the MCP server', read: () => mcp.join('\n'), shows: 'page=2' },
+    {
+        name: 'the MCP server',
+        read: () => mcp.join('\n'),
+        shows: 'plain-reason',
+    },
     {
         name: '__config',
         read: () =>
@@ -358,14 +366,147 @@ describe('no secret of a call reaches an output that is safe to log', () => {
         ]);
     });
 
-    test('a rejected input names the field and the rule, and keeps the text on the cause', () => {
+    test('a rejected input keeps its author’s message, without the secret values', () => {
         const rejected = errors.find((e) =>
             e.message.startsWith('invalid body'),
         )!;
         expect(rejected.message).toBe(
-            'invalid body: amount (invalid_type: expected number)',
+            `invalid body: amount: expected number, received ${JSON.stringify({
+                user: 'ada',
+                pass: 'REDACTED',
+                login: { passphrase: 'REDACTED', private_key: 'REDACTED' },
+                callback: 'https://o.test/?token=REDACTED',
+            })}`,
         );
+        // What the validator wrote, for a caller that reads it on purpose.
         const { issues } = rejected.cause as { issues: { message: string }[] };
         expect(issues[0]!.message).toContain(secret('body'));
+    });
+});
+
+describe('the message of a rejected input', () => {
+    // `quote` is the schema author's text, given the value.
+    const reject = (
+        value: unknown,
+        quote: (value: never) => string,
+        path: string[] = [],
+    ): Stitch =>
+        stitch({
+            url: 'https://api.test/x',
+            method: 'POST',
+            input: {
+                body: asValidator({
+                    '~standard': {
+                        version: 1,
+                        vendor: 'test',
+                        validate: () => ({
+                            issues: [{ message: quote(value as never), path }],
+                        }),
+                    },
+                }),
+            },
+            adapter: answer(200, {}),
+        });
+    const messageOf = async (
+        value: unknown,
+        quote: (value: never) => string,
+        path?: string[],
+    ): Promise<string | undefined> =>
+        (await reject(value, quote, path).safe({ body: value })).error?.message;
+
+    test('tells the caller which field and why', async () => {
+        const quote = (v: { plan: string }): string =>
+            `use "free" or "team", not "${v.plan}"`;
+        const body = { plan: 'gold', items: [] };
+        const text = 'invalid body: plan: use "free" or "team", not "gold"';
+        expect(await messageOf(body, quote, ['plan'])).toBe(text);
+        // A model corrects its next call by it.
+        const res = (await createMcpServer({
+            order: reject(body, quote, ['plan']),
+        }).handle({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+                name: 'run_stitch',
+                arguments: { name: 'order', input: { body } },
+            },
+        })) as JsonRpcMessage;
+        expect(res.result).toMatchObject({
+            content: [{ type: 'text', text }],
+        });
+    });
+
+    test.each<[string, unknown, (value: never) => string, string]>([
+        [
+            'a string under a secret name',
+            { password: 'hunter22' },
+            (v: { password: string }) => `"${v.password}" is too weak`,
+            '"REDACTED" is too weak',
+        ],
+        [
+            'a string that JSON escapes',
+            { password: 'a"b\nc' },
+            (v: object) => `got ${JSON.stringify(v)}`,
+            'got {"password":"REDACTED"}',
+        ],
+        [
+            'a number that is the secret',
+            { pin: 482913, token: 771204 },
+            (v: object) => `got ${JSON.stringify(v)}`,
+            'got {"pin":REDACTED,"token":REDACTED}',
+        ],
+        [
+            'a string under a secret parent',
+            { credentials: { user: 'svc-acct', value: ['s3cr3t'] } },
+            (v: object) => `got ${JSON.stringify(v)}`,
+            'got {"credentials":{"user":"REDACTED","value":["REDACTED"]}}',
+        ],
+        [
+            'a body sent as JSON text',
+            '{"password":"hunter22"}',
+            (v: string) => `got ${v}`,
+            'got {"password":"REDACTED"}',
+        ],
+        [
+            'a body sent as form text',
+            'user=ada&password=hunter22',
+            (v: string) => `got ${v}`,
+            'got user=ada&password=REDACTED',
+        ],
+        [
+            'counts, codes and ordinary fields, which stay',
+            { max_tokens: 4096, tokenCount: 1250, code: 'E-1001', name: 'Ada' },
+            (v: object) => `got ${JSON.stringify(v)}`,
+            'got {"max_tokens":4096,"tokenCount":1250,"code":"E-1001","name":"Ada"}',
+        ],
+        [
+            'a value under four characters, which stays',
+            { pin: 'abc' },
+            (v: { pin: string }) => `"${v.pin}" is not a number`,
+            '"abc" is not a number',
+        ],
+    ])('%s', async (_name, value, quote, text) => {
+        expect(await messageOf(value, quote)).toBe(`invalid body: ${text}`);
+    });
+
+    test('a body that holds itself, or bytes, keeps the message', async () => {
+        const loop: Record<string, unknown> = {};
+        loop['password'] = 'hunter22';
+        loop['self'] = loop;
+        // Before and after the field that closes the loop.
+        loop['token'] = 'hunter33';
+        expect(
+            await messageOf(
+                loop,
+                (v: Record<string, string>) =>
+                    `${v['password']} ${v['token']} refused`,
+            ),
+        ).toBe('invalid body: REDACTED REDACTED refused');
+        const from = process.cpuUsage();
+        expect(
+            await messageOf(new Uint8Array(2_000_000), () => 'no bytes'),
+        ).toBe('invalid body: no bytes');
+        expect(process.cpuUsage(from).user / 1000).toBeLessThan(500);
     });
 });

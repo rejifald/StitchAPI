@@ -78,7 +78,7 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   Sinks, `serve` and `stitch run` frames, `__config`, error messages and JSON, the MCP server and the
   query keys all read it. To keep a field readable, give it a name the rule does not match; to add one,
   `secrets.register(name)`.
-    - `pass`, `pin`, `otp`, `passcode`, `x-auth`, `accessKey`, `authorization` with or without a prefix,
+    - `pass`, `pin`, `otp`, `passcode`, `cookie`, `x-auth`, `accessKey`, `authorization` with or without a prefix,
       and names that contain `passphrase`, `private_key` or `jwt` or end in `assertion` are secrets. Short words match a whole name, so `author`, `monkey` and `pinned` are not.
       `secrets.has('authorization')` is `true`.
     - A URL query is judged by the header rules too: a name that ends in `-key` or contains `session`
@@ -88,15 +88,18 @@ increase-if-necessary`, so it leaves a range that already admits the new release
       `key` and `auth` are data in a path.
     - A string in a payload is read too: JSON or form text loses the values of its secret names, and a
       URL its credentials. This applies to `secrets.redact` and `.inspect({ redact })` as well.
-    - A numeric `pin`, `otp` or `passcode` is redacted. Query and SWR keys of such an input change once.
+    - A number is redacted where the name ends in the word for the secret (`pin`, `otp`, `password`,
+      `api_key`, `token`); a count (`max_tokens`) stays. Query and SWR keys of such an input change once.
     - An error message, a `retry` detail and an auth `info` detail read `REDACTED` where they repeat a
-      value the request holds under a secret name.
-- **BREAKING CHANGE (pre-GA): a validation failure is reported by its rule, not by the validator's
-  text.** That text can quote the value. A hard drift finding's `detail` is the rule
-  (`invalid_type: expected string`), absent when the validator names none, and a rejected input reads
-  `invalid body: name (invalid_type: expected string)`. To migrate, read the text from
-  `err.cause.issues` for an input, or from `validate(schema, value)` for a response. A Standard Schema
-  names its rule with `code` or `type` on an issue; `@stitchapi/json-schema` passes the Ajv keyword.
+      value the request holds under a secret name, if it is four characters or longer.
+- **BREAKING CHANGE (pre-GA): a hard drift finding names the rule that failed, not the validator's
+  text.** That text can quote the response, and a finding goes to every sink. `detail` is the rule
+  (`invalid_type: expected string`), absent when the validator names none. To migrate, read the text
+  from `validate(schema, value)`. A Standard Schema names its rule with `code` or `type` on an issue;
+  `@stitchapi/json-schema` passes the Ajv keyword.
+- **A rejected input names the field beside the schema's own message**:
+  `invalid body: name: name is required`. A value of a secret-named field that the message quotes
+  reads `REDACTED`. The validator's issues are on `err.cause.issues`.
 - **BREAKING CHANGE (pre-GA): `StitchError.url` is not enumerable**, like `body`. `err.url` and
   `JSON.stringify(err)` work as before; code that spreads an error or lists its keys reads `err.url`
   by name.

@@ -197,7 +197,7 @@ tracing off — these are treated as the off switch, not as a path, so no file n
 ## Default secret redaction
 
 Before any event is written to the built-in JSONL (or console) sink, header values
-for a fixed denylist are replaced with the literal `[REDACTED]`, matched
+for the credential headers are replaced with the literal `[REDACTED]`, matched
 case-insensitively wherever headers appear in the event payload (the `start`
 event's input headers, response headers, and so on):
 
@@ -207,9 +207,8 @@ event's input headers, response headers, and so on):
 - `set-cookie`
 - `x-api-key`
 
-Those five are the fixed list. The same redaction also covers a header whose name
-**ends in `-key`** (`api-key`, `Ocp-Apim-Subscription-Key`, `X-RapidAPI-Key`,
-`x-goog-api-key` — the dashes defeat the `api_key` stem), one that **names a
+The same redaction also covers a header whose name **ends in `-key`** (`api-key`,
+`Ocp-Apim-Subscription-Key`, `X-RapidAPI-Key`, `x-goog-api-key`), one that **names a
 session** (`x-session-id`), and one that carries a **secret stem**
 (`x-auth-token`, `x-csrf-token`, `x-client-secret`, `x-amz-signature`,
 `x-authorization`) or a name you `secrets.register`. A few `-key` headers are not credentials and stay
@@ -223,7 +222,7 @@ the trace copy is scrubbed.
 
 The JSONL sink applies the same `[REDACTED]` to any **secret-named key** at any
 depth of the record — the shared [`secrets`](/docs/reference/helpers) denylist
-(`password`, `pass`, `pin`, `otp`, `client_secret`, `access_token`, `api_key`,
+(`password`, `pass`, `pin`, `otp`, `cookie`, `client_secret`, `access_token`, `api_key`,
 `private_key`, `jwt`, `signature`, … and any name you `secrets.register`) — and that covers the payloads: the request body,
 GraphQL variables, the response `data` and every streamed `chunk`. An OAuth
 password-grant body or a token response therefore reaches disk as
@@ -238,9 +237,10 @@ A payload is not a headers map, so two rules differ from the header and URL ones
   `apiKeys: [{ key: "sk-…" }]` reach disk as `[REDACTED]` strings — at any depth,
   whatever the inner keys are called. A token _count_ (`usage.output_tokens`,
   `max_tokens`), a flag (`signature_valid: true`), a `null` or an empty string
-  sits under a secret-looking name but is not a secret, and stays readable. A
-  numeric `pin`, `otp` or `passcode` is the exception: there the number is the
-  secret.
+  sits under a secret-looking name but is not a secret, and stays readable. The
+  exception is a name that ends in the word for the secret itself (`pin`, `otp`,
+  `password`, `passcode`, `secret`, `api_key`, `token`): there the number is the
+  secret, so a numeric `token` goes and `max_tokens` stays.
 - **`code`, `key` and `auth` are ordinary fields in a payload** (a status `code`, a
   cache `key`) and stay readable there. In a URL query they are credentials, so
   `?code=…` and `?key=…` are redacted in the `url` and in the structured
@@ -280,9 +280,10 @@ engine scrubs it before the `error` event is built, so a `.message` that quotes 
 URL — absolute, schemeless or relative — (and the `retry` progress `detail` that quotes the same
 text) reads `?api_key=REDACTED` for every sink, a custom one included. A value the
 request holds under a secret name — a header auth added, a `password` in the body —
-reads `REDACTED` wherever that text repeats it, if it is four characters or longer.
-The `start` event's raw `url` is a different field: a custom sink still has to scrub
-its query itself.
+reads `REDACTED` wherever that text repeats it. A value **shorter than four
+characters** is left in such text, because it would match too much ordinary text; in
+its own field it is redacted at any length. The `start` event's raw `url` is a
+different field: a custom sink still has to scrub its query itself.
 
 **One event, one line.** The console, the logger sinks and `traceView` write a
 control character (a line break, a terminal escape) as its escape, `\n` or

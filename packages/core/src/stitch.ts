@@ -758,7 +758,7 @@ export function redactConfig(cfg: ResolvedStitchConfig): RedactedStitchConfig {
         redacted.authScheme = redactDeep(
             cfg.auth.scheme,
             () => false,
-            String,
+            '',
         ) as SecurityScheme;
     // Normalise the surface to its id string so __config round-trips as JSON (ADR 0005 Decision 11):
     // never expose the live Surface (its hooks don't serialise), only its identity.

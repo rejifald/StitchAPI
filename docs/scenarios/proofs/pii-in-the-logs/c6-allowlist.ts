@@ -245,13 +245,9 @@ async function main(): Promise<void> {
         );
         const strictProbe = await call.inspect();
         check(
-            "the schema's complaint rides the FINDINGS instead",
-            strictProbe.findings.some((f) => /ssn/.test(f.detail ?? '')),
-            true,
-        );
-        note(
-            'the finding detail',
+            'the rule that failed rides the FINDINGS instead',
             strictProbe.findings.find((f) => f.change === 'invalid')?.detail,
+            'unrecognized_keys',
         );
         check(
             'and no finding carries a VALUE',
@@ -259,7 +255,7 @@ async function main(): Promise<void> {
             0,
         );
         note(
-            "→ NOT IN THE CLAIMS: `.strict()`'s complaint enumerates the undeclared KEY NAMES into a `DriftFinding.detail` that every sink logs — `Unrecognized key(s) in object: 'name', 'email', 'ssn', …`. Names, never values (0 sentinels), but the strictest allowlist is also the one that writes a field inventory of the vendor's response into your log",
+            "→ NOT IN THE CLAIMS: `.strict()`'s own message lists the undeclared KEY NAMES, and a `DriftFinding.detail` does not repeat it: a hard finding carries the rule (`unrecognized_keys`) and no text of the schema's. So the strictest allowlist writes neither a value nor a field inventory of the vendor's response into the log. For the names, run `validate(schema, value)`, or use `drift()` (e), whose findings name each field by path",
         );
         const strictSink = tempFileSink();
         const traced = stitch({
@@ -272,11 +268,16 @@ async function main(): Promise<void> {
         });
         await traced.safe();
         check(
-            'and the JSONL does log that message, sentinel-free',
+            'and the JSONL logs that finding, sentinel-free',
             scan(strictSink.text(), SENTINELS).size,
             0,
         );
-        check('with the key names in it', /ssn/.test(strictSink.text()), true);
+        check(
+            'with the rule in it',
+            strictSink.text().includes('unrecognized_keys'),
+            true,
+        );
+        check('and no key names', /ssn/.test(strictSink.text()), false);
         strictSink.cleanup();
     }
 
@@ -402,7 +403,7 @@ async function main(): Promise<void> {
 
     finish(
         'C6',
-        "CONFIRMED — an allowlist is expressible, it genuinely filters, and it is the only mechanism in this directory that survives a vendor adding a field. A four-field Zod `output` schema takes the JSONL sink, the `result` event / raw spine, the console line, the cache entry, `.inspect().data` and the whole `.inspect()` wrapper from 7 sentinels to 0, at depth (`profile.contact` gone) and inside array elements (`contacts[].email` gone), with no PII field name written anywhere. This confirms scenario 20 on the output side: the engine serves `value = validated` (engine.ts:1264 as of this re-measure), so a stripping `output` schema is a real filter and not merely a check — and since #663 closed #648, an `input` schema shapes its request the same way. Wrapped in `drift()` it also emits a value-free inventory of everything it stripped — 7 `undeclared` findings whose paths name the fields and whose details are KINDS only (`undeclared field (string)`), 0 sentinels across every finding and every drift event. The residue is exactly two destinations and both are structural: `.inspect().raw` stays at 7/7 by design (it is captured before validation — it exists to show what the vendor really sent), and `StitchError.body` stays at 7/7 on any non-2xx because output validation is stage 7 and a failure never reaches it. Mode notes: `.passthrough()` returns the JSONL to 5/7 rather than 7/7, because it is SHALLOW — the two sentinels behind a nested `z.object` stay stripped; and `.strict()` fails the call rather than filtering, its message being the engine's `contract violation (drift)` while the schema's complaint rides a `DriftFinding.detail` that enumerates the undeclared KEY NAMES into every sink — names, never values. One finding outside the claims: on the failure path `JSON.stringify(inspection)` goes back to 7/7 through the enumerable `error` field, because `StitchError` assigns `this.body` in its constructor and `JSON.stringify(err)` therefore emits the whole response body (`err.stack` and `String(err)` stay clean)",
+        "CONFIRMED — an allowlist is expressible, it genuinely filters, and it is the only mechanism in this directory that survives a vendor adding a field. A four-field Zod `output` schema takes the JSONL sink, the `result` event / raw spine, the console line, the cache entry, `.inspect().data` and the whole `.inspect()` wrapper from 7 sentinels to 0, at depth (`profile.contact` gone) and inside array elements (`contacts[].email` gone), with no PII field name written anywhere. This confirms scenario 20 on the output side: the engine serves `value = validated` (engine.ts:1264 as of this re-measure), so a stripping `output` schema is a real filter and not merely a check — and since #663 closed #648, an `input` schema shapes its request the same way. Wrapped in `drift()` it also emits a value-free inventory of everything it stripped — 7 `undeclared` findings whose paths name the fields and whose details are KINDS only (`undeclared field (string)`), 0 sentinels across every finding and every drift event. The residue is exactly two destinations and both are structural: `.inspect().raw` stays at 7/7 by design (it is captured before validation — it exists to show what the vendor really sent), and `StitchError.body` stays at 7/7 on any non-2xx because output validation is stage 7 and a failure never reaches it. Mode notes: `.passthrough()` returns the JSONL to 5/7 rather than 7/7, because it is SHALLOW — the two sentinels behind a nested `z.object` stay stripped; and `.strict()` fails the call rather than filtering, its message being the engine's `contract violation (drift)` while a `DriftFinding.detail` carries the rule that failed (`unrecognized_keys`) into every sink — neither the key names nor a value. One finding outside the claims: on the failure path `JSON.stringify(inspection)` goes back to 7/7 through the enumerable `error` field, because `StitchError` assigns `this.body` in its constructor and `JSON.stringify(err)` therefore emits the whole response body (`err.stack` and `String(err)` stay clean)",
     );
 }
 

@@ -39,7 +39,7 @@ function renderPath(path: (string | number)[]): string {
 }
 
 /** Render a diff path keeping concrete numeric indices (e.g. `items[3].x`). Used for `sample`: array summaries (ADR 0017) and hard findings. */
-function renderConcretePath(path: (string | number)[]): string {
+export function renderConcretePath(path: (string | number)[]): string {
     let out = '';
     for (const seg of path) {
         if (typeof seg === 'number') out += `[${seg}]`;
@@ -47,11 +47,6 @@ function renderConcretePath(path: (string | number)[]): string {
     }
     return out;
 }
-
-/** One failed issue as text that is safe to log: where it failed and which rule, never the value. */
-export const issueText = ({ path, rule }: Issue): string =>
-    [renderConcretePath(path), rule && `(${rule})`].filter(Boolean).join(' ') ||
-    'value rejected';
 
 /**
  * A hard validation failure → `error` / `invalid` findings (one per issue). `detail` is the rule that

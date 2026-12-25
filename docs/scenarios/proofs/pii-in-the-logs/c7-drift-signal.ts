@@ -3,13 +3,10 @@
 // itself contain the PII value?
 //
 // The answer to the first is yes, with one hard precondition and one hard limit. The answer to the
-// second is no for SOFT drift (paths and kinds only, never values, exactly as ADR 0018 §4 claims)
-// and VALIDATOR-DEPENDENT for hard validation: `validationErrors` copies the validator's own
-// message into `detail` verbatim, so the message's wording decides. Stock Zod 4 (the workspace's
-// validator since #589) no longer echoes the received value — its enum error names only the
-// expected options, and every sink measures clean (g). A validator whose message DOES embed the
-// input — a custom refine/check message here, Zod 3's enum wording historically — still carries it
-// into `consoleSink` and `loggerSink`, the two destinations C1 measured as carrying nothing (h).
+// second is no, for SOFT drift (paths and kinds only, as ADR 0018 §4 claims) and for hard validation
+// alike: `validationErrors` writes the rule that failed into `detail`, not the validator's message,
+// so the wording of a message decides nothing. (g) measures it with a stock Zod 4 enum, whose message
+// does not quote the value, and (h) with a custom message that does.
 //
 //   pnpm exec tsx docs/scenarios/proofs/pii-in-the-logs/c7-drift-signal.ts
 import { drift, stitch } from '../../../../packages/core/src/index';
@@ -363,17 +360,14 @@ async function main(): Promise<void> {
     }
 
     heading(
-        "C7 (g) — a HARD finding's `detail` is the validator's message; stock Zod 4 does not echo the value",
+        "C7 (g) — a HARD finding's `detail` is the rule that failed, measured with a stock Zod 4 enum",
     );
     {
         // ADR 0018 §4: "`detailFor` emits kinds only, never values … so `findings` never leak a
-        // secret even when `redact` is off." That holds for the three SOFT kinds, which is all
-        // `detailFor` produces. Hard failures do not go through `detailFor`: `validationErrors`
-        // (drift.ts:50) copies the VALIDATOR's message into `detail` verbatim, so whether a value
-        // escapes is the validator's wording, not this repo's. Zod 3's enum message quoted the
-        // received value; Zod 4 — the workspace's validator since #589 — names only the expected
-        // options. Both halves get pinned: here the stock enum stays clean end to end, and (h)
-        // proves the verbatim-copy path still carries a message that does echo.
+        // secret even when `redact` is off." `detailFor` produces the three SOFT kinds. Hard failures
+        // go through `validationErrors` (drift.ts), which writes the rule the validator names beside
+        // its text (Zod's `code` and `expected`), so §4 holds for both halves. Here the validator's
+        // message is value-free anyway; (h) is the same measurement with one that is not.
         const ENUMED = z.object({
             id: z.string(),
             plan: z.enum(['enterprise', 'free']),
@@ -390,9 +384,9 @@ async function main(): Promise<void> {
         const invalid = w.findings.find((f) => f.change === 'invalid');
         check('there is a hard `invalid` finding', invalid !== undefined, true);
         checkStr(
-            "its `detail` is Zod 4's enum message — expected options only",
+            'its `detail` is the rule, not the message',
             invalid?.detail ?? '',
-            'Invalid option: expected one of "enterprise"|"free"',
+            'invalid_value',
         );
         check(
             'and it does NOT contain the received value',
@@ -487,18 +481,17 @@ async function main(): Promise<void> {
         );
         check('OTLP too — it drops `detail` regardless', otlpRow.hits.size, 0);
         note(
-            "→ so with the workspace's stock validator the repro this claim originally REFUTED ADR 0018 §4 with no longer fires: Zod 4's enum message (\"Invalid option: expected one of …\") names the expected options and never the received value, and all four sinks measure 0 of 7. That is a fact about Zod 4's wording, not about this repo — nothing between the validator and the sinks changed, which is what (h) pins",
+            '→ all four sinks measure 0 of 7, and `detail` reads `invalid_value`. The text of the message (`Invalid option: expected one of …`) is not in a finding; `validate(schema, value)` returns it to a caller that wants it',
         );
     }
 
     heading(
-        'C7 (h) — the verbatim-copy path is intact: a validator that echoes DOES leak',
+        'C7 (h) — the wording of a message decides nothing: a validator that echoes the value',
     );
     {
-        // Same body, same failing slot — but the schema's failure message embeds the received
-        // value, the way Zod 3's enum message did and any custom refine/check message can. If
-        // `validationErrors` (drift.ts:50) still copies `iss.message` verbatim, the value must
-        // reach every detail-carrying sink; if the copy path had been fixed, this stays clean.
+        // Same body, same failing slot, but the schema's message embeds the received value, as any
+        // custom refine/check message can. A finding holds no text of the validator's, so no sink
+        // may see the value.
         const ECHOING = z.object({
             id: z.string(),
             plan: z.string().refine((v) => v === 'enterprise' || v === 'free', {
@@ -518,9 +511,9 @@ async function main(): Promise<void> {
         const invalid = w.findings.find((f) => f.change === 'invalid');
         check('there is a hard `invalid` finding', invalid !== undefined, true);
         check(
-            'and its `detail` contains the RECEIVED VALUE',
+            'and its `detail` does NOT contain the received value',
             (invalid?.detail ?? '').includes(SSN),
-            true,
+            false,
         );
         note('the finding detail', invalid?.detail);
 
@@ -540,7 +533,7 @@ async function main(): Promise<void> {
             SENTINELS,
             'JSONL on disk',
         );
-        check('the JSONL carries the value', fileRow.hits.has('ssn'), true);
+        check('the JSONL stays clean', fileRow.hits.size, 0);
         t.cleanup();
 
         const cap = captureStderr();
@@ -563,7 +556,7 @@ async function main(): Promise<void> {
             SENTINELS,
             'stderr — the sink C1 measured at 0/7',
         );
-        check('consoleSink carries it too', consoleRow.hits.has('ssn'), true);
+        check('consoleSink stays clean too', consoleRow.hits.size, 0);
         note(
             'the stderr line',
             cap
@@ -589,7 +582,7 @@ async function main(): Promise<void> {
             SENTINELS,
             'the messages handed to pino/winston',
         );
-        check('and loggerSink', loggerRow.hits.has('ssn'), true);
+        check('and loggerSink', loggerRow.hits.size, 0);
 
         const spans: OtelSpan[] = [];
         const d = stitch({
@@ -609,13 +602,9 @@ async function main(): Promise<void> {
             SENTINELS,
             'OTLP exports level/path/change only',
         );
-        check(
-            'OTLP alone stays clean — it drops `detail`',
-            otlpRow.hits.size,
-            0,
-        );
+        check('OTLP too — it drops `detail` regardless', otlpRow.hits.size, 0);
         note(
-            "→ ADR 0018 §4's scoping, stated plainly: `findings` never leak a value is true of the three SOFT kinds (`detailFor`, drift.ts:77) and conditional for the HARD kind (`validationErrors`, drift.ts:50, which copies `iss.message` verbatim). Whether a value escapes depends on the SCHEMA LIBRARY's message wording, not on anything in this repo. The workspace's stock validator stopped echoing when #589 moved it to Zod 4; the copy path did not change, so a message that echoes — custom refine/check wording, another library, a future Zod — rides into the JSONL, `consoleSink` and `loggerSink`, the two sinks documented as payload-free, because a finding is metadata by classification. Only OTLP drops `detail`",
+            "→ ADR 0018 §4 holds without a condition: `findings` never carry a value, for the three SOFT kinds (`detailFor`) and for the HARD kind (`validationErrors`, which writes `iss.rule`). A finding is metadata by classification, and the schema library's wording cannot change that. The message itself stays available to a caller that asks: `validate(schema, value)` for a response, `err.cause.issues` for a rejected input",
         );
     }
 
@@ -624,14 +613,14 @@ async function main(): Promise<void> {
         `\n  hard-validation finding detail: ${hard.leaking} of ${hard.leaking + hard.clean} destinations carry the received VALUE.`,
     );
     check(
-        'every leaking destination sits behind the echoing validator, none behind stock Zod 4',
+        'no destination carries the received value, behind either validator',
         hard.leaking,
-        3,
+        0,
     );
 
     finish(
         'C7',
-        "CONFIRMED for the soft signal, with two qualifications and one CONDITIONAL leak on the hard path. The signal works and is precise: when the vendor adds `taxId` at the top level, one level down, and inside every array element, `drift()` emits exactly three NEW `undeclared` findings — `taxId`, `profile.taxId`, `contacts[].taxId` — at level `info`, and the finding contains NO value (0 of 1 new-field sentinel and 0 of 7 PII sentinels across the findings array, the raw drift events, the JSONL, stderr, the logger and OTLP). Qualification one: the signal is noisy at rest — the same schema produces 7 `undeclared` findings on the UNCHANGED response, so \"a new field appeared\" is a diff against a baseline, not an alert. Qualification two: it is schema-anchored, so with no `output` (or with `output` but no `drift()` wrapper) the same changed response yields 0 findings — C7 is a property of C6, not an independent safety net. A limit worth recording: `level: { undeclared: 'error' }` is a TYPE error (`Exclude<DriftLevel, 'error'>` excludes `error`, and the JSDoc says soft drift is always non-fatal) but a WORKING kill-switch at runtime — through a cast it re-levels the finding and fails the call. And the hard path: ADR 0018 §4 claims `findings` never leak a secret because `detailFor` emits kinds only. That holds for the three soft kinds; for hard validation the truth is CONDITIONAL, because `validationErrors` (drift.ts:50) copies the validator's own message into `detail` verbatim and the wording decides. With stock Zod 4 (the workspace's validator since #589) nothing escapes — the enum message ('Invalid option: expected one of \"enterprise\"|\"free\"') names only the expected options, and all four sinks measure 0 of 7. With a validator whose message echoes the input — a custom refine/check message here, Zod 3's enum wording historically — the received value reaches the JSONL file, `consoleSink` and `loggerSink` — the two sinks C1 measured at 0 of 7 — while OTLP alone stays clean because it exports level/path/change and drops `detail`. The Zod-enum repro died with #589; the verbatim-copy mechanism did not",
+        "CONFIRMED for the soft signal, with two qualifications, and the hard path carries no value either. The signal works and is precise: when the vendor adds `taxId` at the top level, one level down, and inside every array element, `drift()` emits exactly three NEW `undeclared` findings — `taxId`, `profile.taxId`, `contacts[].taxId` — at level `info`, and the finding contains NO value (0 of 1 new-field sentinel and 0 of 7 PII sentinels across the findings array, the raw drift events, the JSONL, stderr, the logger and OTLP). Qualification one: the signal is noisy at rest — the same schema produces 7 `undeclared` findings on the UNCHANGED response, so \"a new field appeared\" is a diff against a baseline, not an alert. Qualification two: it is schema-anchored, so with no `output` (or with `output` but no `drift()` wrapper) the same changed response yields 0 findings — C7 is a property of C6, not an independent safety net. A limit worth recording: `level: { undeclared: 'error' }` is a TYPE error (`Exclude<DriftLevel, 'error'>` excludes `error`, and the JSDoc says soft drift is always non-fatal) but a WORKING kill-switch at runtime — through a cast it re-levels the finding and fails the call. And the hard path: ADR 0018 §4 claims `findings` never leak a secret, and it holds for both halves. A soft finding's `detail` is kinds only; a hard one's is the rule that failed (`invalid_value`, `custom`), because `validationErrors` does not copy the validator's message. Measured twice, with a stock Zod 4 enum and with a custom message that quotes the received value: the JSONL file, `consoleSink`, `loggerSink` and OTLP carry 0 of 7 in both",
     );
 }
 

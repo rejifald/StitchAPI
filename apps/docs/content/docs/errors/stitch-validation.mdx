@@ -10,11 +10,11 @@ throws tells you which side failed — and the two sides report very differently
 
 - **Input, before the request.** When call input doesn't match the `input`
   schema, the stitch fails fast — the error is thrown _before_ any network call,
-  so nothing leaves the process. The message names the failing slot, field and
-  rule, without the value (`invalid body: name (invalid_type: expected string)`),
-  and the error carries `attempts: 0` with no `status`. The validator's own text,
-  which can quote the value, is on `err.cause.issues`. This is the common case for a malformed `params`, `query`,
-  `body`, or `headers`.
+  so nothing leaves the process. The message names the failing slot and field and
+  keeps the schema's own text (`invalid body: name: name is required`), so a
+  caller, or a model over MCP, can correct its input. The error carries
+  `attempts: 0` with no `status`. This is the common case for a malformed
+  `params`, `query`, `body`, or `headers`.
 - **Response, after the request.** When the response doesn't match `output`, the
   error is thrown after the response returns and has been transformed and
   picked — the request did go out. The message is the generic
@@ -45,9 +45,16 @@ The value didn't satisfy the schema you adapted onto the config:
   field you require, returned a field with the wrong type, or changed a shape your
   `output` schema declares. The validator reports each issue with its path.
 
-The rule comes from the fields a validator sets beside its text: Zod's `code` and
-`expected`, a Standard Schema issue's `type`, or the Ajv keyword from
-`@stitchapi/json-schema`. A validator that sets none leaves the field name alone.
+On the input side, a value the schema's text quotes reads `REDACTED` when the input
+holds it under a secret name (`password`, `api_key`, a numeric `pin`). A value
+shorter than four characters is left, and so is one under an ordinary name: a
+`refine` message that quotes an email puts it in `err.message`. The issues as the
+validator wrote them are on `err.cause.issues`.
+
+On the response side, a finding holds no text of the validator's. Its rule comes
+from the fields a validator sets beside the text: Zod's `code` and `expected`, a
+Standard Schema issue's `type`, or the Ajv keyword from `@stitchapi/json-schema`. A
+validator that sets none leaves the path alone.
 
 ## How to fix
 

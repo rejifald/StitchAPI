@@ -7,7 +7,7 @@
 // block (bundle-frugal gate — ADR 0003 decision 11).
 import type { CacheController, CacheHit, RequestDescriptor } from './cache';
 import { compact } from './compact';
-import { classifyDiff, issueText, validationErrors } from './drift';
+import { classifyDiff, renderConcretePath, validationErrors } from './drift';
 import { fetchAdapter } from './http-adapter';
 import {
     CircuitOpenError,
@@ -49,14 +49,14 @@ import {
     getPath,
     hex,
     isSafeMethod,
+    isSecretPayloadKey,
     joinUrl,
     newRunContext,
     now,
     parseDuration,
-    redactParams,
-    safeErrors,
     scrubText,
     scrubUrl,
+    shown,
     startTimer,
     systemClock,
     topLevelQueryIndex,
@@ -135,23 +135,22 @@ export function makeRuntime(
 // per-call: spread a fresh ctx (sharing store/vault/principal) with a private emit, run the
 // strategy, then yield whatever it announced. `apply`/`refresh` are plain async fns and can't yield.
 function emitInto(
-    authCtx: AuthContext,
+    run: Run,
     sink: StitchEvent[],
-    run: RunContext,
-    // A detail can quote a request or an error, so it is text like any other: see `safeText`.
-    safe: (text: string) => string,
+    parent: RunContext,
 ): AuthContext {
     return {
-        ...authCtx,
+        ...run.rt.authCtx,
         // The current run (ADR 0007) so a strategy that spawns a sub-call — `cookieSession`'s
         // login — can run it as a CHILD of this run (parentSpanId = run.spanId).
-        run,
+        run: parent,
         emit: (topic, detail) =>
             sink.push(
                 compact({
                     type: 'info',
                     topic,
-                    detail: detail && safe(detail),
+                    // It can quote a request or an error, so it is text like any other.
+                    detail: detail && safeText(run, detail),
                     at: now(),
                 }),
             ),
@@ -216,11 +215,6 @@ function applyIdempotency(
 
 const resolveStr = (v: string | (() => string) | undefined): string =>
     typeof v === 'function' ? v() : (v ?? '');
-
-// The URL of a request as the `start` event shows it, when that is not the URL that is sent: a path
-// has no names in it, so the value of a secret-named param (`/reset/{token}`) can only be left out
-// here, where the template is still at hand. A sink then never has to know which part was a secret.
-const shownUrls = /* @__PURE__ */ new WeakMap<AdapterRequest, string>();
 
 function buildRequest(
     cfg: ResolvedStitchConfig,
@@ -316,8 +310,19 @@ function buildRequest(
     );
     // Idempotency runs AFTER surface shaping so a surface that forces a write still gets a key.
     applyIdempotency(cfg, input, req.method, req.headers);
-    const shown = redactParams(input.params);
-    if (shown && req.url === url) shownUrls.set(req, urlWith(shown));
+    // The URL as the `start` event shows it. A path has no names in it, so the value of a secret-named
+    // param (`/reset/{token}`) can only be left out here, where the template is still at hand.
+    if (input.params && req.url === url)
+        shown.set(req, {
+            url: urlWith(
+                Object.fromEntries(
+                    Object.entries(input.params).map(([k, v]) => [
+                        k,
+                        v != null && isSecretPayloadKey(k) ? 'REDACTED' : v,
+                    ]),
+                ),
+            ),
+        });
     return req;
 }
 
@@ -416,7 +421,7 @@ interface Run {
     /** When the run began: `done.elapsed` and `timeout.total` count from here. */
     t0: number;
     /** What the caller passed, and the request before (`base`) and after auth: see `safeText`. */
-    input?: StitchInput;
+    input: StitchInput;
     base?: AdapterRequest;
     req?: AdapterRequest;
     /** The live attempt counter every event stamps. */
@@ -427,12 +432,18 @@ interface Run {
     retainRaw: boolean | undefined;
 }
 
-const newRun = (rt: Runtime, id: RunContext, retainRaw?: boolean): Run => {
+const newRun = (
+    rt: Runtime,
+    id: RunContext,
+    input: StitchInput,
+    retainRaw?: boolean,
+): Run => {
     const t0 = now();
     return {
         rt,
         name: nameOf(rt.cfg),
         id,
+        input,
         t0,
         attempts: 0,
         budget: totalBudget(rt.cfg, t0),
@@ -524,13 +535,8 @@ const safeText = ({ input, req, base }: Run, text: string): string =>
 
 // A surface's verdict is often an upstream's wording, so it is bounded too — after the scrub, which
 // a cut value would escape.
-const MAX_VERDICT_CHARS = 1000;
-const verdictText = (run: Run, text: string): string => {
-    const safe = safeText(run, text);
-    return safe.length > MAX_VERDICT_CHARS
-        ? `${safe.slice(0, MAX_VERDICT_CHARS)}…`
-        : safe;
-};
+const verdictText = (run: Run, text: string): string =>
+    safeText(run, text).replace(/^([^]{1000})[^]+/, '$1…');
 
 // `rides` says whether the live error reaches the awaited caller; only a caller that knows better than
 // `ridesThrough` passes it.
@@ -548,12 +554,12 @@ function errEvt(
     // read there, by the run that knew its secrets: start from that text.
     const message = safeText(
         run,
-        safeErrors.get(e)?.message ?? String(e.message ?? err),
+        shown.get(e)?.message ?? String(e.message ?? err),
     );
     const url = e.response?.url;
     // A thrown string or `undefined` cannot be a weak key, and has nothing to look up later.
     if (e === Object(e))
-        safeErrors.set(e, compact({ message, url: url && safeText(run, url) }));
+        shown.set(e, { message, url: url && safeText(run, url) });
     const evt: Extract<StitchEvent, { type: 'error' }> = compact({
         type: 'error',
         name: run.name,
@@ -639,12 +645,16 @@ async function validateInput(
         if (!v) continue;
         const r = await v.validate(out[part]);
         if (!r.ok) {
+            // Which field, and what the schema's author says about it: a caller (a model, over MCP)
+            // corrects its input by this. The text can quote what it was given, so a value under a
+            // secret name is taken out; the issues as the validator wrote them are read on purpose.
+            const text = r.issues.map(({ path, message }) =>
+                [renderConcretePath(path), message].filter(Boolean).join(': '),
+            );
             const e = new Error(
-                `invalid ${part}: ${r.issues.map(issueText).join(', ')}`,
+                scrubText(`invalid ${part}: ${text.join(', ')}`, input),
             );
             e.name = 'ValidationError';
-            // The validator's own text can quote the value, so it stays off the message and is read
-            // on purpose: `err.cause.issues`.
             Object.defineProperty(e, 'issues', { value: r.issues });
             throw e;
         }
@@ -900,12 +910,7 @@ async function* attemptLoop(
     ): Promise<StitchEvent[]> => {
         const infos: StitchEvent[] = [];
         await within(
-            () =>
-                step(
-                    emitInto(rt.authCtx, infos, parent, (text) =>
-                        safeText(run, text),
-                    ),
-                ),
+            () => step(emitInto(run, infos, parent)),
             budget,
             baseReq.signal,
         );
@@ -1462,7 +1467,7 @@ const startEvt = (
         type: 'start',
         name,
         method: baseReq.method,
-        url: shownUrls.get(baseReq) ?? baseReq.url,
+        url: shown.get(baseReq)?.url ?? baseReq.url,
         input,
         // Which surface shaped the call, and what carried it: the HTTP adapter, or the surface
         // itself when its `execute` replaces the transport (ADR 0008 — shell, postmessage). The
@@ -1925,13 +1930,12 @@ export async function* execute(
     flags?: RunFlags,
 ): AsyncGenerator<StitchEvent, void> {
     const { cfg } = rt;
-    const run = newRun(rt, id, flags?.retainRaw);
+    const run = newRun(rt, id, callInput, flags?.retainRaw);
     let end: RunOutcome;
     try {
         // Everything below runs on the VALIDATED input — the parsed value of every declared slot
         // (issue #648) — so the request, the cache key it derives, and the events that echo it all
         // describe the same call.
-        run.input = callInput;
         const input = await validateInput(cfg, callInput);
         run.input = input;
 
@@ -2063,7 +2067,7 @@ export async function executeRawTraced(
     sink: TraceSink,
     id: RunContext,
 ): Promise<AdapterResult> {
-    const run = newRun(rt, id);
+    const run = newRun(rt, id, input);
     const ctx = compact({
         name: run.name,
         spanId: id.spanId,
@@ -2073,7 +2077,6 @@ export async function executeRawTraced(
     const finish = (end: RunOutcome): void => {
         for (const ev of terminal(run, end)) observe(sink, ev, ctx);
     };
-    run.input = input;
     const baseReq = buildRequest(rt.cfg, input);
     observe(sink, startEvt(run, baseReq, input), ctx);
     try {

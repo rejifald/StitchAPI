@@ -287,7 +287,7 @@ const fileExporter: SpanExporter = {
 One namespace over one denylist. Reach for it when a credential of yours rides
 under a name the built-in list doesn't know. Before an event reaches a sink, the
 value of any secret-bearing key is replaced with `REDACTED` — matched by exact
-name (`key`, `sig`, `pass`, `pin`, `otp`, `access_key`) or by a contained stem
+name (`key`, `sig`, `pass`, `pin`, `otp`, `cookie`, `access_key`) or by a contained stem
 (`token`, `secret`, `password`, `signature`, `credential`, `api_key`,
 `private_key`, `jwt`), which is how `access_token`, `client_secret`, and
 `x-amz-signature` are all caught without listing every vendor spelling. A host that calls its credential `member_ref` matches neither,
@@ -365,17 +365,17 @@ secrets.has('member_ref'); // false — until you register it
 <Callout type="warn">
     **Anti-pattern:** don't reach for this as your _only_ test of whether a
     **header** is secret. It answers about query params and body keys, so
-    `secrets.has('cookie')` and `secrets.has('x-session-id')` both come back
-    `false` even though both headers are redacted. Headers get their own denylist:
-    at the trace-sink boundary you widen it with
+    `secrets.has('x-session-id')` and `secrets.has('x-functions-key')` both come
+    back `false` even though both headers are redacted. Headers have two more
+    rules, and at the trace-sink boundary you widen them with
     [`redactHeaders`](/docs/guides/observability/trace-sinks#default-secret-redaction),
     not with `secrets.register`.
 
     Query keys and header scrubbers are where the two meet. The key builders, the
     JSONL sink, the `serve` / `stitch run` stream and the public `__config` all
-    check the header denylist, **then** two header-only rules — a name ending in
-    `-key` (`api-key`, `Ocp-Apim-Subscription-Key`, `X-RapidAPI-Key`; not the
-    dedupe token `Idempotency-Key`) or naming a session (`x-session-id`) — **and then** fall through to `secrets.has`, so a
+    check `secrets.has`, **then** two header-only rules — a name ending in `-key`
+    (`Ocp-Apim-Subscription-Key`, `x-functions-key`; not the dedupe token
+    `Idempotency-Key`) or naming a session (`x-session-id`). So a
     secret-named header (`x-auth-token`) or a name you register is redacted there
     even though `secrets.has` is the wrong question to ask about a header on its
     own.
@@ -388,8 +388,9 @@ Deep-clone a value and replace every secret-named key inside it with `REDACTED`,
 so a payload you are about to log or forward carries no credential. It walks
 objects and arrays and hands back a new value — the input is never mutated. A
 string is read too: JSON or form text loses the values of its secret names, and a
-URL loses its userinfo and secret query values. Numbers, booleans and text with
-nothing to hide come back as they were.
+URL loses its userinfo and secret query values. Everything else comes back as it
+was. The match is by name: a secret in free text, under an ordinary name, is not
+found.
 
 ```ts twoslash
 import { secrets } from 'stitchapi';

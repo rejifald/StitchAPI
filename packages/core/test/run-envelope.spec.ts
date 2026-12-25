@@ -157,7 +157,7 @@ const failures: {
             options: { input: { query: invalid('boom: input') } },
             input: { query: {} },
         }),
-        message: /invalid query: value rejected/,
+        message: /invalid query: boom: input/,
     },
     {
         at: 'url build',

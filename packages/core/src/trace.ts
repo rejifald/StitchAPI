@@ -11,13 +11,13 @@ import type {
     TraceSink,
 } from './types';
 import {
-    SECRET_HEADERS,
     dirnameOf,
+    isSecretPayloadKey,
     nodeFs,
     oneLine,
     readEnv,
+    redactDeep,
     redactKeys,
-    redactParams,
     redactSecretsDeep,
     scrubUrl,
 } from './util';
@@ -102,16 +102,11 @@ function safeParams({
 }: StartEvent): StitchInput['params'] {
     if (!params) return params;
     const shown = scrubUrl(url);
-    return Object.fromEntries(
-        Object.entries(redactParams(params, '[REDACTED]') ?? params).map(
-            ([k, v]) => [
-                k,
-                shown.includes(`${k}=REDACTED`)
-                    ? '[REDACTED]'
-                    : redactKeys(v, [], true),
-            ],
-        ),
-    );
+    return redactDeep(
+        params,
+        (k) => isSecretPayloadKey(k) || shown.includes(`${k}=REDACTED`),
+        '[REDACTED]',
+    ) as StitchInput['params'];
 }
 
 // Default body/result truncation cap: large enough to keep a small JSON response or
@@ -452,10 +447,7 @@ export function createTrace(
     // Privacy policy resolved once: the denylist is the built-ins WIDENED by any
     // caller-supplied names (never shrunk), and bodies truncate at the cap unless
     // full capture is requested.
-    const denylist = [
-        ...SECRET_HEADERS,
-        ...(opts?.redactHeaders ?? []).map((h) => h.toLowerCase()),
-    ];
+    const denylist = (opts?.redactHeaders ?? []).map((h) => h.toLowerCase());
     const maxBody = resolveBodyCap(opts?.body);
 
     return {

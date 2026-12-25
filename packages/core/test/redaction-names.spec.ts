@@ -36,6 +36,8 @@ describe('names of a secret', () => {
         'samlAssertion',
         'authorization',
         'x-authorization',
+        'cookie',
+        'set-cookie',
         'x-auth',
         'accessKey',
         'access-key',
@@ -92,6 +94,21 @@ describe('names of a secret', () => {
         expect(
             redactKeys({ pin: 1234, otp: 987654, page: 3 }, undefined, true),
         ).toEqual({ pin: '[REDACTED]', otp: '[REDACTED]', page: 3 });
+    });
+
+    test('a number is the secret where the name ends in the word for one', () => {
+        const held = { password: 48291, api_key: 77120, session_token: 9931 };
+        for (const v of Object.values(
+            redactKeys(held, undefined, true) as object,
+        ))
+            expect(v).toBe('[REDACTED]');
+        const counts = {
+            output_tokens: 12,
+            token_limit: 4096,
+            price_per_token: 0.002,
+            secret_version: 3,
+        };
+        expect(redactKeys(counts, undefined, true)).toEqual(counts);
     });
 
     test('code, key and auth are data in a payload and credentials in a URL', () => {
@@ -240,7 +257,8 @@ describe('scrubUrl: values', () => {
     });
 
     // The cost has to grow with the text, not with its square: 8 times the text may take 8 times as
-    // long, and 64 is the square. The bound sits between, and each size is the best of a few runs.
+    // long, and 64 is the square. The bound sits between, and each size is the best of a few runs, in
+    // CPU time, so a busy machine does not count.
     test.each([
         ['encoded separators', '%26'],
         ['encoded slashes', '%2F%2F'],
@@ -255,9 +273,9 @@ describe('scrubUrl: values', () => {
             const text = `https://h.test/?${unit.repeat(repeat)}`;
             let best = Infinity;
             for (let i = 0; i < 5; i++) {
-                const from = performance.now();
+                const from = process.cpuUsage();
                 scrubUrl(text);
-                best = Math.min(best, performance.now() - from);
+                best = Math.min(best, process.cpuUsage(from).user / 1000);
             }
             return best;
         };

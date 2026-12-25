@@ -17,7 +17,7 @@ import type {
     SchemaLike,
 } from './infer';
 import type { Surface } from './surface';
-import { safeErrors, scrubUrl } from './util';
+import { scrubUrl, shown } from './util';
 import type { Validator } from './validator';
 
 /**
@@ -2195,8 +2195,7 @@ export class StitchError extends Error {
             status: this.status,
             attempts: this.attempts,
             url:
-                (safeErrors.get(this) ?? safeErrors.get(this.cause as object))
-                    ?.url ??
+                (shown.get(this) ?? shown.get(this.cause as object))?.url ??
                 (this.url && scrubUrl(this.url)),
         });
     }

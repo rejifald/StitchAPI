@@ -75,8 +75,10 @@ you mean to.
 
 A value the request holds under a secret name (an `authorization` header, a
 `password` variable) reads `REDACTED` in `message` even where the text repeats it
-bare. What that does **not** cover: a credential the request did not hold under a
-secret name, one shorter than four characters, and `err.cause`, the original error.
+bare, the text of a schema that rejected the input included. What that does **not**
+cover: a credential the request did not hold under a secret name, a value shorter
+than four characters (it would match too much ordinary text), and `err.cause`, the
+original error.
 
 `body` and `url` (and a `RateLimitError`'s `response`) are **non-enumerable** properties:
 `err.body` and `err.url` still read them, but `Object.keys`, `for…in`, spread and structural
