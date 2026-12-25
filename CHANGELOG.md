@@ -265,6 +265,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **Aborting one of several identical cached calls ends that call and no other.**
+  ([#705](https://github.com/rejifald/StitchAPI/issues/705)) Concurrent identical calls on a stitch
+  with `cache` share one request. A call that joined one ignored its own `signal` until the response
+  came; the call that had sent it took it down for everyone, and each of the others then sent its own.
+  Now a caller that aborts rejects at once with its own reason, and the request goes on, once, for
+  those still waiting. It is aborted when the last of them leaves, and then nothing is cached. In
+  `stitchapi/cache`, `CacheController.join` takes the caller's `signal`.
 - **A zero, past or malformed `Retry-After` no longer means "retry now".**
   ([#689](https://github.com/rejifald/StitchAPI/issues/689)) **Behaviour change: `Retry-After: 0`
   now waits the configured `backoff`.** So do an HTTP-date at or before the clock (a vendor clock
@@ -318,9 +325,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   in a new one. It is now recognised by `isStitchError`, as everywhere else.
 - **An aborted call no longer counts as a circuit failure.** A run ended by its caller's own
   signal now records neither a failure nor a success, so unmounting a component, changing its
-  input, `cancel()` or a superseding `refetch()` cannot open the breaker on a healthy host. This
-  is the circuit part of [#705](https://github.com/rejifald/StitchAPI/issues/705); its coalescer
-  part is still open.
+  input, `cancel()` or a superseding `refetch()` cannot open the breaker on a healthy host. The same
+  goes for the members that `all`, `any` and `race` cancel.
+  ([#705](https://github.com/rejifald/StitchAPI/issues/705))
 - **`stitch export --openapi`, the MCP listing, `stitch diagram`, `stitch init` and `stitch run` now
   name the call a stitch really makes.** All read one read-out of `__config`, which joins `baseUrl`
   and `path` the way the engine does. GraphQL and LLM operations are exported as `post`, not `get`,

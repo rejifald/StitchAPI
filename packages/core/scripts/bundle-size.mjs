@@ -486,10 +486,15 @@ const SCENARIOS = [
     // row #709 asked for: the cost the root scenarios used to carry inlined, now visible and
     // ceilinged instead of absorbed. Measured 3.44 KB (the fingerprinter registry is process-wide
     // now, #898), 0.2 KB of headroom.
+    //
+    // Raised for aborting a shared call (#705; 3.65→3.90 KB; measured 3.87 against 3.46). The run now
+    // outlives the caller that started it: it has a signal of its own, and finishes, caches and
+    // settles for the callers still waiting. The mechanism sits here to keep it off the root
+    // scenarios, which stay at 21.65 / 18.83 KB. A MINIMUM step: 0.03 KB of headroom.
     {
         name: 'stitchapi/cache — whole surface',
         code: `export * from './cache.mjs';`,
-        budget: 3.65 * KB,
+        budget: 3.9 * KB,
     },
 ];
 

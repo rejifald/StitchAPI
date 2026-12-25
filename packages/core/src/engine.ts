@@ -1786,13 +1786,16 @@ async function* runCached(
 
     yield cacheEvt('miss');
 
-    // In-process coalescing: the leader runs the chain; followers await its one shared result.
-    const claim = ctl.coalesce === false ? undefined : ctl.join(key);
+    // In-process coalescing: the leader runs the chain; followers await its one shared result. Each
+    // of them can abort on its own; the run itself is aborted when the last one does (ADR 0003 §6).
+    const { signal } = baseReq;
+    const claim = ctl.coalesce === false ? undefined : ctl.join(key, signal);
     if (claim && !claim.leader) {
         let shared: CacheHit | undefined;
         try {
             shared = await claim.promise;
         } catch {
+            if (signal?.aborted) throw abortReason(signal);
             // The leader failed. That is not shared: proceed independently, uncoalesced.
         }
         if (shared) {
@@ -1802,44 +1805,43 @@ async function* runCached(
     }
     const lead = claim?.leader ? claim : undefined;
 
-    let end: RunOutcome | undefined;
-    try {
-        end = yield* runFrom(run, baseReq);
-    } finally {
-        // However the leader failed — an outcome, a throw, a consumer that walked away — its
-        // followers are waiting and must be released.
-        if (!end?.ok) lead?.fail(new Error('cache: leader run failed'));
-    }
-    if (end.ok) {
-        const { value, status, vary } = end;
-        end.after = async () => {
-            // What may be WRITTEN is a narrower question than what succeeded (issue #704 §1).
-            // `verdict.accept` makes a declared non-2xx a successful outcome, so gating on `ok` alone
-            // commits the ABSENCE behind a `404` to the store: a record created a second later stays
-            // masked for the whole TTL. And the hit path above replays an entry WITHOUT re-running
-            // `interpret`/`verdict`, so that stored `404` would also reach a reader whose own verdict
-            // rejects it — the entry's accept list belonging to its WRITER rather than its reader.
-            //
-            // `< 400` is `classifyStatus`'s own threshold minus the accept term: exactly the statuses
-            // every reader counts as a success on its own merits, so a stored entry is sound no matter
-            // who reads it back. Deliberately inline and accept-BLIND by construction rather than a
-            // `ctl.` predicate or a `bypass:` trace event: `runCached` is in the core entry, which
-            // sits under a full bundle budget (scripts/bundle-size.mjs), and neither spelling fits in
-            // the headroom. The skip is silent, but nothing unsound is kept.
-            try {
-                if (status < 400) await op.set(value, status, vary);
-            } catch {
-                // The caller already has its result; a store that refused it only costs the next hit.
-            }
-            // `settle` stays ungated: coalescing is in-process and the coalescer belongs to THIS
-            // stitch, so every follower shares the leader's verdict and its accept list. Sharing one
-            // concurrent accepted `404` among identical callers is the live behaviour they'd each
-            // have got anyway — only the durable write, which outlives the burst and can be read
-            // back by a different reader, is the one the status gate holds back. It comes after the
-            // write so that a call arriving in between finds one or the other.
-            lead?.settle({ data: value, status });
-        };
-    }
+    const publish = async ({
+        value,
+        status,
+        vary,
+    }: Succeeded): Promise<void> => {
+        // What may be WRITTEN is a narrower question than what succeeded (issue #704 §1).
+        // `verdict.accept` makes a declared non-2xx a successful outcome, so gating on `ok` alone
+        // commits the ABSENCE behind a `404` to the store: a record created a second later stays
+        // masked for the whole TTL. And the hit path above replays an entry WITHOUT re-running
+        // `interpret`/`verdict`, so that stored `404` would also reach a reader whose own verdict
+        // rejects it — the entry's accept list belonging to its WRITER rather than its reader.
+        //
+        // `< 400` is `classifyStatus`'s own threshold minus the accept term: exactly the statuses
+        // every reader counts as a success on its own merits, so a stored entry is sound no matter
+        // who reads it back. Deliberately inline and accept-BLIND by construction rather than a
+        // `ctl.` predicate or a `bypass:` trace event: `runCached` is in the core entry, which
+        // sits under a full bundle budget (scripts/bundle-size.mjs), and neither spelling fits in
+        // the headroom. The skip is silent, but nothing unsound is kept.
+        try {
+            if (status < 400) await op.set(value, status, vary);
+        } catch {
+            // The caller already has its result; a store that refused it only costs the next hit.
+        }
+        // `settle` stays ungated: coalescing is in-process and the coalescer belongs to THIS
+        // stitch, so every follower shares the leader's verdict and its accept list. Sharing one
+        // concurrent accepted `404` among identical callers is the live behaviour they'd each
+        // have got anyway — only the durable write, which outlives the burst and can be read
+        // back by a different reader, is the one the status gate holds back. It comes after the
+        // write so that a call arriving in between finds one or the other.
+        lead?.settle({ data: value, status });
+    };
+    // A leading run is not the leader's alone: if this caller aborts, it goes on for the followers
+    // and publishes without us.
+    const end = yield* lead
+        ? lead.run(baseReq, (req) => runFrom(run, req), publish)
+        : runFrom(run, baseReq);
+    if (end.ok) end.after = () => publish(end);
     return end;
 }
 
