@@ -42,6 +42,7 @@ import type {
 } from './types';
 import { StitchError } from './types';
 import {
+    type Timer,
     abortReason,
     appendQueryString,
     buildQuery,
@@ -54,6 +55,7 @@ import {
     now,
     parseDuration,
     scrubUrl,
+    startTimer,
     systemClock,
     topLevelQueryIndex,
 } from './util';
@@ -714,7 +716,7 @@ async function acquireWithin(
                 },
             );
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: Timer | undefined;
     let onAbort: (() => void) | undefined;
     const interrupt = new Promise<never>((_, reject) => {
         const giveUp = (why: Error): void => {
@@ -722,7 +724,7 @@ async function acquireWithin(
             reject(why);
         };
         if (budget) {
-            timer = setTimeout(() => {
+            timer = startTimer(() => {
                 giveUp(budgetError(budget));
             }, budget.deadline - now());
         }
@@ -736,7 +738,7 @@ async function acquireWithin(
     try {
         return await Promise.race([pending, interrupt]);
     } finally {
-        clearTimeout(timer);
+        clearTimeout(timer?.t);
         if (onAbort) signal?.removeEventListener('abort', onAbort);
     }
 }
