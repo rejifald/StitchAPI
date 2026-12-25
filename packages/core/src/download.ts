@@ -38,34 +38,53 @@ export interface DownloadResult {
     /**
      * Name parsed from `Content-Disposition` (`filename*` preferred over `filename`), falling back
      * to the response URL's last path segment. Absent when neither yields one.
+     *
+     * Always one bare name: directories, a drive prefix and control characters are removed, and `.`
+     * or `..` counts as no name. The server still chooses it, so check the extension and decide what
+     * happens when the file already exists before you write it to disk.
      */
     filename?: string;
 }
 
-// The `filename*` extended-value pattern (RFC 8187): the charset and language are bounded to their
-// RFC token classes — `mime-charsetc` and the language-tag alphabet — rather than a permissive
-// `[^']*`. Both classes exclude `*`, `=`, and whitespace, so the run can't span arbitrary header
-// text and stop only on a far-away quote. That matters because the regex is searched (unanchored)
-// against an attacker-controlled header: a permissive run would scan to the end and fail at every
-// `filename*=` start, which is the O(n²) polynomial-ReDoS trap. The bounded classes keep it linear.
-const FILENAME_STAR =
-    /filename\*\s*=\s*[A-Za-z0-9!#$%&+\-^_`{}~]*'[A-Za-z0-9-]*'([^;]+)/i;
+// One `; name=value` parameter of a `Content-Disposition` header, the value quoted (group 2) or a
+// bare token (group 3). A match starts only at the head of the header or at a `;`, and a quoted value
+// is consumed whole, so text inside another parameter is never read as a `filename`. The classes
+// around each separator are disjoint, which keeps the scan linear on any header.
+const PARAM = /(?:^|;)\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/g;
 
 // Parse a filename from a `Content-Disposition` header. RFC 5987/8187 `filename*` (percent-encoded,
-// with a charset) is preferred over a plain `filename` (quoted or a bare token).
+// with a charset) is preferred over a plain `filename` (quoted or a bare token). The first of each
+// counts.
 function filenameFromDisposition(cd: string | undefined): string | undefined {
-    if (cd === undefined) return undefined;
-    const ext = FILENAME_STAR.exec(cd)?.[1]?.trim();
-    if (ext !== undefined && ext !== '') {
-        try {
-            return decodeURIComponent(ext);
-        } catch {
-            return ext; // malformed percent-encoding: hand back the raw value
-        }
+    let ext: string | undefined;
+    let plain: string | undefined;
+    for (const [, name = '', quoted, token = ''] of (cd ?? '').matchAll(
+        PARAM,
+    )) {
+        const value = quoted?.replace(/\\"/g, '"') ?? token;
+        // `charset'language'value`: a `filename*` in any other shape is ignored.
+        if (/^filename\*$/i.test(name))
+            ext ??= /^[^']*'[^']*'(.+)/.exec(value)?.[1];
+        else if (/^filename$/i.test(name)) plain ??= value;
     }
-    const m = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(cd);
-    const plain = (m?.[1] ?? m?.[2])?.trim();
-    return plain !== undefined && plain !== '' ? plain : undefined;
+    if (ext === undefined) return plain;
+    try {
+        return decodeURIComponent(ext);
+    } catch {
+        return ext; // malformed percent-encoding: hand back the raw value
+    }
+}
+
+// Reduce a parsed name to one plain file name (RFC 6266 §4.3): no control characters, only the last
+// segment of a `/` or `\` path, no drive prefix. A name that is empty or only dots is no name.
+function bareName(name: string | undefined): string | undefined {
+    const bare = name
+        ?.replace(/\p{Cc}/gu, '')
+        .split(/[\\/]/)
+        .pop()
+        ?.replace(/^(?:[a-z]:)+/i, '')
+        .trim();
+    return bare === undefined || /^[.\s]*$/.test(bare) ? undefined : bare;
 }
 
 // Fall back to the last path segment of the (final, post-redirect) response URL.
@@ -165,8 +184,9 @@ export const downloadSurface: Surface<StitchInput, DownloadResult> & {
         // once decoded — it would be a false positive). See test/gaps/download-truncation.spec.ts.
         const data: DownloadResult = { blob: res.body as Blob };
         const filename =
-            filenameFromDisposition(res.headers['content-disposition']) ??
-            filenameFromUrl(res.url);
+            bareName(
+                filenameFromDisposition(res.headers['content-disposition']),
+            ) ?? bareName(filenameFromUrl(res.url));
         if (filename !== undefined) data.filename = filename;
         return { ok: true, data };
     },

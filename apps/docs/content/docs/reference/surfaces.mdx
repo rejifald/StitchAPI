@@ -272,6 +272,11 @@ const { blob, filename } = await getReport({
     name="DownloadResult"
 />
 
+`filename` is always one bare name: directories, a drive prefix, and control
+characters are removed, and `.` or `..` counts as no name. The server still chooses
+it, so check the extension and decide what happens when the file already exists
+before you write it to disk.
+
 ### onProgress
 
 The per-call `onProgress` callback above receives one of these per tick. It is per-call,
