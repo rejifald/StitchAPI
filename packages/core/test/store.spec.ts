@@ -879,6 +879,17 @@ describe('Pluggable store — an abandoned acquire', () => {
         },
     );
 
+    test('with no `concurrency`, a throwing `reserve` releases nothing', async () => {
+        const store: StitchStore = { ...memoryStore() };
+        vi.spyOn(store, 'reserve').mockRejectedValueOnce(
+            new Error('store down'),
+        );
+        const release = vi.spyOn(store, 'release');
+        const t = createStoreThrottle({ rate: '100/s' }, store);
+        await expect(t.acquire('svc')).rejects.toThrow('store down');
+        expect(release).not.toHaveBeenCalled();
+    });
+
     test('a rejected rate-only acquire releases nothing', async () => {
         // A rate-only acquire holds no slot, so a release here would free somebody else's.
         const release = vi.fn();
