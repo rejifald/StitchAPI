@@ -72,7 +72,9 @@ const { data } = useSWR(id ? swrKey(getUser, { params: { id } }) : null, () =>
 
 The key is `[name, input]`, but never your raw input. `name` is the stitch's
 `name`, or, for a nameless stitch, a description of its request: kind, method,
-endpoint, kind of `auth`, and digests of its static `headers` and GraphQL document. A
+endpoint, kind of `auth`, and digests of its static `headers` and GraphQL document. Give
+a stitch a `name` when it differs from another in anything else, or when a function
+`baseUrl` puts a timestamp or a signature in the address. A
 stitch made by [`seam.as(id)`](/docs/guides/authoring/seam) adds a digest of the
 principal, so two principals never share an entry. The input includes what
 [`.with()`](/docs/guides/authoring/with) bound, and it is sanitised: the
@@ -81,7 +83,8 @@ runtime-only `signal` and `onProgress` are dropped
 **value** of every secret-named field, at any depth, is replaced with
 `[redacted:<digest>]`. The field itself stays, so a call that legitimately varies by
 `accept-language` still gets its own entry, and two different tokens get two
-entries.
+entries. A file, a `FormData` or a large binary body counts as itself: keep it in state,
+since one made inline in a render is a new key each time.
 
 Secret names are the header denylist (`authorization`, `proxy-authorization`,
 `cookie`, `set-cookie`, `x-api-key`, `x-auth-token`, a name ending in `-key` or

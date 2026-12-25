@@ -1,10 +1,16 @@
 // What makes two keys differ besides the call's own input, over REAL stitches: the principal, the
 // input bound with `.with()`, the resolved endpoint, static headers and the auth strategy.
-import { changeKey, stitchKey, stitchQueryOptions } from '../src';
+import {
+    changeKey,
+    createStitchQuery,
+    stitchKey,
+    stitchQueryOptions,
+} from '../src';
+import { INSTANCE_FIXTURES, instanceKeys } from './support/key-fixtures';
 
-import { seam, stitch } from 'stitchapi';
+import { graphql, seam, stitch } from 'stitchapi';
 import type { AuthStrategy, Stitch } from 'stitchapi';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 const adapter = async () => ({ status: 200, headers: {}, body: {}, url: '' });
 const bearer = (token: string): AuthStrategy => ({
@@ -28,6 +34,13 @@ describe('the principal of seam.as(id)', () => {
         expect(keyOf(me('ada', cfg))).toBe(keyOf(me('ada', cfg)));
         const root = api.stitch({ path: '/me', ...cfg });
         expect(keyOf(root)).not.toBe(keyOf(me('ada', cfg)));
+    });
+
+    test("takes an id of any type, `1` and `'1'` apart", () => {
+        const ids: unknown[] = [1, 2, '1', '2', 1n, true, null, { id: 1 }, ''];
+        const keys = ids.map((id) => keyOf(me(id as string)));
+        keys.push(keyOf(api.stitch({ path: '/me' })));
+        expect(new Set(keys).size).toBe(ids.length + 1);
     });
 
     test('never shows in clear, in either key', () => {
@@ -115,6 +128,26 @@ describe('the config of a nameless stitch', () => {
         expect(keyOf(s)).not.toBe(before);
     });
 
+    test('an address that differs on every read stays out of the key', () => {
+        let i = 0;
+        const s = make({
+            baseUrl: () => `https://h${String(i++ % 3)}.test`,
+            path: '/x',
+        });
+        expect(stitchKey.name(s)).toBe('/x');
+        expect(stitchKey.name(s)).toBe('/x');
+    });
+
+    test('operationName separates two operations of one document', () => {
+        const op = (operationName: string) =>
+            graphql({
+                url: 'https://h.test/graphql',
+                document: 'query A { a } query B { b }',
+                operationName,
+            });
+        expect(keyOf(op('A'))).not.toBe(keyOf(op('B')));
+    });
+
     test('a function that throws does not break the key', () => {
         const s = make({
             baseUrl: () => {
@@ -164,5 +197,72 @@ describe('objects in the input that serialise themselves', () => {
         const node: Record<string, unknown> = {};
         node['toJSON'] = () => ({ next: node });
         expect(() => stitchKey.of(s, { body: node })).toThrow('body.next');
+    });
+});
+
+describe('files, streams and binary data in the input', () => {
+    const upload = make({ name: 'upload' });
+
+    test.each(INSTANCE_FIXTURES)('one key per instance: %s', (_title, of) => {
+        expect(
+            instanceKeys((input) => stitchKey.of(upload, input), of()),
+        ).toEqual({ same: true, apart: true, plain: true });
+    });
+
+    test('a large Buffer is not written out', () => {
+        const toJSON = vi.spyOn(Buffer.prototype, 'toJSON');
+        const body = Buffer.alloc(2_000_000);
+        expect(keyOf(upload, { body }).length).toBeLessThan(200);
+        expect(changeKey({ body }).length).toBeLessThan(10_000);
+        expect(toJSON).not.toHaveBeenCalled();
+        toJSON.mockRestore();
+    });
+
+    test('for `changeKey`, bytes count by content: a fresh copy is no change', () => {
+        const of = (n: number, size: number) =>
+            changeKey({ body: new Uint8Array(size).fill(n) });
+        for (const size of [3, 5_000]) {
+            expect(of(1, size)).toBe(of(1, size));
+            expect(of(1, size)).not.toBe(of(2, size));
+            expect(of(1, size)).not.toBe(of(1, size + 1));
+        }
+        const text = (s: string) => new TextEncoder().encode(s).subarray(1);
+        expect(changeKey(text('xab'))).toBe(changeKey(text('yab')));
+        expect(changeKey(text('xab'))).not.toBe(changeKey(text('xac')));
+    });
+});
+
+describe('a signal bound with .with()', () => {
+    /** Runs until its signal aborts. */
+    const waiting = stitch({
+        name: 'wait',
+        url: 'https://h.test/x',
+        adapter: (req) =>
+            new Promise((_, reject) => {
+                req.signal?.addEventListener('abort', () => {
+                    reject(req.signal?.reason as Error);
+                });
+            }),
+    });
+
+    test('ends the run of a query', async () => {
+        const mine = new AbortController();
+        const q = createStitchQuery(waiting.with({ signal: mine.signal }), {});
+        q.subscribe(() => undefined);
+        mine.abort(new Error('mine'));
+        await vi.waitFor(() => {
+            expect(q.getSnapshot().status).toBe('error');
+        });
+    });
+
+    test('ends a `queryFn`, beside the signal of the library', async () => {
+        const mine = new AbortController();
+        const { queryFn } = stitchQueryOptions(
+            waiting.with({ signal: mine.signal }),
+            {},
+        );
+        const run = queryFn({ signal: new AbortController().signal });
+        mine.abort(new Error('mine'));
+        await expect(run).rejects.toThrow('mine');
     });
 });

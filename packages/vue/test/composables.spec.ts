@@ -444,4 +444,30 @@ describe('useStitch — a baseUrl over reactive state', () => {
         expect(seen).toEqual(['https://a.test/me', 'https://b.test/me']);
         scope.stop();
     });
+
+    test('an address that is new over time does not', async () => {
+        const from = performance.now();
+        const input = ref({});
+        const seen: string[] = [];
+        const getMe = stitch({
+            baseUrl: () =>
+                `https://h.test/${String(Math.floor(performance.now() - from))}`,
+            path: '/me',
+            adapter: async (req) => {
+                seen.push(req.url);
+                return { status: 200, headers: {}, body: req.url };
+            },
+        });
+        const scope = effectScope();
+        const me = scope.run(() => useStitch(getMe, input))!;
+        await vi.waitFor(() => {
+            expect(me.isSuccess.value).toBe(true);
+        });
+        for (let n = 0; n < 5; n++) {
+            input.value = {};
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        expect(seen).toHaveLength(1);
+        scope.stop();
+    });
 });

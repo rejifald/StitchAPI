@@ -4,7 +4,14 @@ import * as reactApi from '../src';
 import { stitchQueryOptions, useStitch, useStitchStream } from '../src';
 
 import type { StitchLike } from '@stitchapi/query-core';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+    act,
+    cleanup,
+    render,
+    renderHook,
+    screen,
+    waitFor,
+} from '@testing-library/react';
 import * as React from 'react';
 import { seam, stitch } from 'stitchapi';
 import type { Stitch, StitchEvent } from 'stitchapi';
@@ -620,7 +627,7 @@ describe('useStitch — a stitch that changes hands', () => {
             },
             ['https://a.test/me -', 'https://b.test/me -'],
         ],
-    ])('%s starts over; the same one does not', async (_name, of, expected) => {
+    ])('%s starts over; the same one does not', async (name, of, expected) => {
         calls.length = 0;
         const { rerender } = render(<Show of={of('a')} />);
         await waitFor(() => {
@@ -630,11 +637,84 @@ describe('useStitch — a stitch that changes hands', () => {
         rerender(<Show of={of('a')} />);
         expect(calls).toHaveLength(1);
         rerender(<Show of={of('b')} />);
-        // The previous caller's data is gone at once.
-        expect(text()).toBe('pending undefined');
+        // The previous caller's data is gone at once; an address first has to stand still.
+        if (name !== 'another host behind a function baseUrl')
+            expect(text()).toBe('pending undefined');
         await waitFor(() => {
             expect(text()).toBe(`success ${expected[1]}`);
         });
         expect(calls).toEqual(expected);
+    });
+});
+
+describe('what a render makes anew does not start the query over', () => {
+    const open = (cfg: object, input: () => object = () => ({})) => {
+        const seen: string[] = [];
+        const of = stitch({
+            path: '/me',
+            baseUrl: 'https://h.test',
+            ...cfg,
+            adapter: async (req: { url: string }) => {
+                seen.push(req.url);
+                return { status: 200, headers: {}, body: req.url };
+            },
+        } as never) as unknown as Stitch;
+        const hook = renderHook(() => useStitch(of, input()));
+        return { seen, ...hook };
+    };
+    let i = 0;
+    const from = performance.now();
+
+    test.each([
+        [
+            'an address that differs on every read',
+            { baseUrl: () => `https://h${String(i++ % 3)}.test` },
+            undefined,
+        ],
+        [
+            'an address that differs over time',
+            {
+                baseUrl: () =>
+                    `https://h.test/${String(Math.floor(performance.now() - from))}`,
+            },
+            undefined,
+        ],
+        [
+            'bytes',
+            { method: 'POST' },
+            () => ({ body: new Uint8Array(5_000).fill(7) }),
+        ],
+        ['a form', { method: 'POST' }, () => ({ body: new FormData() })],
+    ])('%s', async (_name, cfg, input) => {
+        const { seen, result, rerender } = open(cfg, input);
+        await waitFor(() => {
+            expect(result.current.isSuccess).toBe(true);
+        });
+        for (let n = 0; n < 5; n++) {
+            rerender();
+            await act(() => new Promise((r) => setTimeout(r, 10)));
+        }
+        expect(seen).toHaveLength(1);
+    });
+});
+
+test('a signal bound with .with() ends the run', async () => {
+    const mine = new AbortController();
+    const waiting = stitch({
+        name: 'wait',
+        url: 'https://h.test/x',
+        adapter: (req) =>
+            new Promise((_, reject) => {
+                req.signal?.addEventListener('abort', () => {
+                    reject(req.signal?.reason as Error);
+                });
+            }),
+    }).with({ signal: mine.signal });
+    const { result } = renderHook(() => useStitch(waiting, {}));
+    act(() => {
+        mine.abort(new Error('mine'));
+    });
+    await waitFor(() => {
+        expect(result.current.isError).toBe(true);
     });
 });

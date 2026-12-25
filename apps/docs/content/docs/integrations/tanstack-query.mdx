@@ -197,17 +197,24 @@ for the whole:
 | `stitchKey.input(input, stitch)` | the second segment: the input, made safe; `stitch` adds what `.with()` bound to it |
 
 **The name.** A stitch's `name` when it has one. Without one, the name describes
-the request, so that stitches that make different requests get different entries.
-It holds the surface kind (left out for `http`), the method (left out for `GET`),
+the request. It holds the surface kind (left out for `http`), the method (left out for `GET`),
 the endpoint (`url`, else `baseUrl` joined to `path`), for GraphQL a
-`doc:<digest>` of the document, a `headers:<digest>` of static `headers`, and the
+`doc:<digest>` of the document and its `operationName`, a `headers:<digest>` of static `headers`, and the
 kind of `auth` (`auth:bearer`). `POST https://api.example.com/users` and
 `graphql https://api.example.com/graphql doc:a404e77e6311e33d` are two examples.
 The endpoint is the public one, so an API key written into a URL reads `REDACTED`,
 and a digest of the real URL is appended so that two stitches differing only by
-that key still get different names. A `url` or `baseUrl` given as a function is
-called when the key is built, and the address it returns joins the key as a digest,
-so a `baseUrl` that moves to another tenant's host moves to another entry. Name a
+that key still get different names. Nothing else is in the name, so give two
+stitches that differ in anything else (an `llm` model, `pick`, `transform`) two names.
+
+A `url` or `baseUrl` given as a function is called when the key is built, and the
+address it returns joins the name as `address:<digest>`, so a `baseUrl` that moves to
+another tenant's host moves to another entry. The function has to return the same
+address until the address really changes. One that puts a timestamp or a signature in
+the address makes a new key, and a new request, on every render: give that stitch a
+`name`, which takes the address out of the key.
+
+Name a
 stitch to get a short, stable key that reads well in `invalidateQueries`, or one that
 is the same on a server and a client that reach the API at different addresses. A
 `name` replaces the whole description, so give two different stitches two names, and
@@ -215,7 +222,8 @@ give a named stitch whose `baseUrl` moves between tenants a principal per tenant
 
 **The principal.** A stitch made by [`seam.as(id)`](/docs/guides/authoring/seam)
 adds `principal:<digest>` to its name, whether it has a `name` or not. Two principals
-never share an entry, and the id itself doesn't show.
+never share an entry, and the id itself doesn't show. A flow made with `all`, `any`
+or `race` has no config of its own and reads as `stitch`: write its `queryKey` yourself.
 
 <Callout type="warn">
     **The key doesn't see which credential `auth` holds.** A strategy keeps its
@@ -228,7 +236,7 @@ never share an entry, and the id itself doesn't show.
 
 **The input.** A copy of the call input over whatever
 [`.with()`](/docs/guides/authoring/with) bound, so a bound call keys like the same
-call written in full. It has four changes:
+call written in full. It has five changes:
 
 - `signal` and `onProgress` are dropped. They are runtime-only, and an inline
   `onProgress` is a new function on every render.
@@ -239,6 +247,10 @@ call written in full. It has four changes:
   [`secrets.has`](/docs/reference/helpers) matches, names you register included.
 - An object with a `toJSON` method becomes what that method returns, so secret names
   in the result are redacted too. A `Date` stays a `Date`.
+- A file, a blob, a stream, a `FormData`, a `Map`, a `Set`, or binary data over 1 KB
+  becomes `{ $instance: '<token>' }`. The token belongs to the object, not to its
+  content, so keep the object in state. One made inline in a render is a new key each
+  time.
 - A `bigint`, which `JSON.stringify` cannot write, becomes `{ $bigint: '<digits>' }`.
 
 A circular input throws a `TypeError` naming where the cycle is. No stable key

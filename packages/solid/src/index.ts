@@ -110,7 +110,12 @@ function createStitchInternal<T>(
     // INLINE stitch hands a fresh function identity, which must NOT recreate the
     // handle; the store always calls through this stable wrapper.
     let liveStitch = stitch;
-    const stableStitch: StitchLike<T> = (arg?: unknown) => liveStitch(arg);
+    // `__inputOf`, so the store finds a `signal` that `.with()` bound.
+    const stableStitch: StitchLike<T> = Object.defineProperty(
+        (arg?: unknown) => liveStitch(arg),
+        '__inputOf',
+        { get: () => (liveStitch as { __inputOf?: unknown }).__inputOf },
+    );
 
     // Read when a run settles, so the callbacks are always the current ones.
     const callbacks = {

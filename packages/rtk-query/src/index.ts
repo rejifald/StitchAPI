@@ -180,7 +180,7 @@ export function stitchQueryFn<T>(
     api?: { signal?: AbortSignal },
 ) => Promise<QueryFnResult<T>> {
     return async (input, api): Promise<QueryFnResult<T>> => {
-        const linked = api?.signal && linkSignal(input, api.signal);
+        const linked = api?.signal && linkSignal(stitch, input, api.signal);
         try {
             return { data: await stitch(linked ? linked.input : input) };
         } catch (reason) {
@@ -272,7 +272,8 @@ export function stitchStreamUpdater<Chunk>(
         // Wait for the initial (seeded) cache value before patching it.
         await api.cacheDataLoaded;
 
-        const linked = linkSignal(input);
+        const linked = linkSignal(stitch, input);
+        let removed = false;
 
         // Each `updateCachedData` copies the whole cached array, so after `EAGER_CHUNKS` the
         // chunks that arrive within one frame go in together.
@@ -284,7 +285,7 @@ export function stitchStreamUpdater<Chunk>(
             timer = undefined;
             const batch = waiting;
             waiting = [];
-            if (batch.length === 0 || linked.signal.aborted) return;
+            if (batch.length === 0 || removed) return;
             api.updateCachedData((draft) => {
                 for (const chunk of batch) draft.push(chunk);
             });
@@ -329,7 +330,10 @@ export function stitchStreamUpdater<Chunk>(
         try {
             failed = await Promise.race([
                 consume(),
-                api.cacheEntryRemoved.then(() => undefined),
+                api.cacheEntryRemoved.then(() => {
+                    removed = true;
+                    return undefined;
+                }),
             ]);
         } finally {
             // The abort is a no-op when the stream has already ended.
@@ -359,17 +363,27 @@ interface LinkedSignal {
     release: () => void;
 }
 
-/** Give a call a signal that follows the caller's own `input.signal` and `outer`. By hand rather
+/** Give a call a signal that follows the caller's own, on the input or bound with `.with()`, and
+ * `outer`. By hand rather
  * than `AbortSignal.any`, which React Native lacks; a local copy of query-core's linking, because
  * this package takes no query-core dependency (CONTRACT.md P9). */
-function linkSignal(input: unknown, outer?: AbortSignal): LinkedSignal {
+function linkSignal(
+    stitch: unknown,
+    input: unknown,
+    outer?: AbortSignal,
+): LinkedSignal {
     const controller = new AbortController();
     const { signal } = controller;
     const abort = (reason: unknown): void => {
         controller.abort(reason);
     };
     const links: (() => void)[] = [];
-    const caller = (input as { signal?: AbortSignal } | null | undefined)
+    // Core's hidden merge of a call's input over what `.with()` bound; only a bound handle has it.
+    const { __inputOf: merge } = stitch as {
+        __inputOf?: (input: unknown) => unknown;
+    };
+    const full = merge ? merge(input ?? undefined) : input;
+    const caller = (full as { signal?: AbortSignal } | null | undefined)
         ?.signal;
     for (const source of [caller, outer]) {
         if (!source) continue;

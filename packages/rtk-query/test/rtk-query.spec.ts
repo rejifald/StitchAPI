@@ -12,7 +12,7 @@ import type {
 
 import { configureStore } from '@reduxjs/toolkit';
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query';
-import { StitchError } from 'stitchapi';
+import { StitchError, stitch } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -611,6 +611,49 @@ describe('stitchStreamUpdater: a long stream', () => {
         });
     });
 
+    /** Yields 1,500 chunks at once, calls `then`, and ends with an error. */
+    const cutAfter =
+        (then: () => void): StreamableStitchLike<number> =>
+        () => ({
+            then: () => Promise.reject(new Error('never awaited')),
+            async *stream() {
+                yield* deltas(1_500);
+                then();
+                await Promise.resolve();
+                throw new Error('cut');
+            },
+        });
+
+    test("the caller's own abort keeps every chunk that came before it", async () => {
+        const mine = new AbortController();
+        const { data, api } = mockCache<number>([]);
+        const chat = cutAfter(() => {
+            mine.abort();
+        });
+        const onError = vi.fn();
+        await stitchStreamUpdater(chat, { onError })(
+            { signal: mine.signal },
+            api,
+        );
+        expect(data).toHaveLength(1_500);
+    });
+
+    test('nothing is patched once the entry is removed', async () => {
+        const { data, api } = mockCache<number>([]);
+        let remove = (): void => undefined;
+        await stitchStreamUpdater(
+            cutAfter(() => {
+                remove();
+            }),
+            { onError: vi.fn() },
+        )(null, {
+            ...api,
+            cacheEntryRemoved: new Promise<void>((r) => (remove = r)),
+        });
+        await new Promise((r) => setTimeout(r, 30));
+        expect(data).toHaveLength(1_000);
+    });
+
     test('a failed stream keeps every chunk, and reports after them', async () => {
         const onError = vi.fn();
         const { data } = await run(
@@ -666,5 +709,27 @@ describe('serializeQueryArgs with stitchKey.input', () => {
         expect(keys).toHaveLength(2);
         expect(keys.join()).not.toContain('tok-');
         expect(JSON.stringify(queries)).toContain('tok-a');
+    });
+});
+
+describe('a signal bound with .with()', () => {
+    test("ends the call, beside RTK Query's own", async () => {
+        const mine = new AbortController();
+        const waiting = stitch({
+            name: 'wait',
+            url: 'https://h.test/x',
+            adapter: (req) =>
+                new Promise((_, reject) => {
+                    req.signal?.addEventListener('abort', () => {
+                        reject(req.signal?.reason as Error);
+                    });
+                }),
+        });
+        const run = stitchQueryFn(waiting.with({ signal: mine.signal }))(
+            {},
+            { signal: new AbortController().signal },
+        );
+        mine.abort(new Error('mine'));
+        expect(await run).toMatchObject({ error: { message: 'mine' } });
     });
 });

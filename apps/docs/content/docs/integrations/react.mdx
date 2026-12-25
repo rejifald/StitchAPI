@@ -56,7 +56,9 @@ when the stitch does: its name (or the request, for a nameless one), the princip
 [`seam.as(id)`](/docs/guides/authoring/seam), or the input
 [`.with()`](/docs/guides/authoring/with) bound. The hook can't see which credential
 `auth` holds, so if you swap in a stitch that differs only there, pass the account id in
-`options.deps`, which replaces the default trigger. An inline stitch is safe — its
+`options.deps`, which replaces the default trigger. Do the same for a file: two files
+with the same fields look alike to the hook. A nameless stitch's function `baseUrl` counts
+too, once it reads the same twice, 5 ms apart. An inline stitch is safe — its
 function identity does not trigger a re-create — and so is an inline `onSuccess` or
 `onError`: the latest one is always the one called. Unmounting aborts the in-flight
 request, and mounting again starts a new one, so StrictMode and `<Activity>` work. See

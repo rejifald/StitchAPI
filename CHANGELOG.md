@@ -248,23 +248,27 @@ increase-if-necessary`, so it leaves a range that already admits the new release
       `JSON.stringify`; a circular input throws a `TypeError` naming the path of the cycle.
 
 - **BREAKING CHANGE (`@stitchapi/query-core`, `@stitchapi/swr` and every binding that re-exports
-  `stitchKey`): a query key says whose call it is.** Stitches that used to share a cache entry now
-  have their own, and a stitch listed here misses its persisted entries once, then refills. A key
-  you wrote by hand for one must be rebuilt with `stitchKey.of`, `stitchKey.name` or `swrKey`.
-  Every other key is unchanged.
-    - **A member of `seam.as(id)`**, named or not: its name gains `principal:<digest>`.
+  `stitchKey`): a query key says whose call it is.** Each stitch listed here has its own entry:
+  its persisted entries miss once, then refill. Rebuild a key you wrote by hand for one with
+  `stitchKey.of`, `stitchKey.name` or `swrKey`. Every other key is unchanged.
+    - **A member of `seam.as(id)`**, named or not: its name gains `principal:<digest>`. The numeric
+      id `1` and the string `'1'` are two principals, as in the response cache.
     - **A handle from `.with()`**, named or not: the bound input is part of the key's input, so a
       bound call keys like the same call written in full, and secrets show only as digests.
     - **A nameless stitch with a function `url` or `baseUrl`:** the function is called when the key
-      is built, and the address joins the name as `[redacted:<digest>]`. The key moves when the
-      address does. If a server and a client reach the API at different addresses and share a
-      hydrated cache, give the stitch a `name`.
+      is built, and the address joins the name as `address:<digest>`. It must return the same address
+      until the address really changes: name a stitch whose address holds a timestamp or a signature.
+      Also name one that a server and a client reach at different addresses, if they share a hydrated
+      cache.
     - **A nameless stitch with static `headers`, or with `auth`:** the name gains
       `headers:<digest>`, or the strategy's name (`auth:bearer`).
+    - **A nameless GraphQL stitch with an `operationName`:** it joins the document in `doc:<digest>`.
     - **An input holding an object with a `toJSON`** (a DTO, a `URL`; not a `Date`): the key holds
-      what `toJSON` returns, with its secret-named fields digested. A cache that compares keys
-      by JSON sees a change only where a secret was. A class instance with a `Symbol.toStringTag` is
-      read by its fields, too.
+      what `toJSON` returns, with its secret-named fields digested. A class instance with a
+      `Symbol.toStringTag` is read by its fields, too.
+    - **An input holding a file, a blob, a stream, a `FormData`, a `Map`, a `Set`, or binary data over
+      1 KB:** the key holds `{ $instance: '<token>' }`, one token per object. Keep the object in state:
+      one made inline in a render is a new key each time.
 
     The key does not hold which credential `auth` has. To serve several accounts from one cache,
     make each account's stitch with `seam({ auth }).as(account.id)`, or clear the cache when the
@@ -272,15 +276,18 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     which adds its bound input.
 
 - **`useStitch` starts over when the stitch changes hands.** (`@stitchapi/react`, `-react-native`,
-  `-expo`) A new principal or a new bound input re-creates the query, where the hook used to keep
-  the previous data on display. In React and Vue, so does a nameless stitch's function `baseUrl`
-  that returns another address.
+  `-expo`) A new principal or a new bound input re-creates the query. In React and Vue, so does a
+  nameless stitch's function `baseUrl` that returns another address, once it reads the same twice
+  5 ms apart. Another file in the input does not: pass it in `options.deps`.
 
-- **A long stream costs less in the bindings.** `createStitchQuery` in `append` mode, and
-  `stitchStreamUpdater` in `@stitchapi/rtk-query`, copied every chunk so far on each new one. They
-  still publish each of the first 1,000 chunks as it arrives; after that, the chunks that arrive
-  within 16 ms go out together. No chunk is dropped. `data` and `chunks` of a streaming snapshot are
-  now the same array.
+- **A long stream is published in batches.** `createStitchQuery` in `append` mode, and
+  `stitchStreamUpdater` in `@stitchapi/rtk-query`, publish each of the first 1,000 chunks as it
+  arrives. After that, the chunks that arrive within 16 ms go out together. Every chunk is kept,
+  those that came before an abort included. `data` and `chunks` of a streaming snapshot are the same
+  array.
+
+- **The bindings honour a `signal` bound with `.with({ signal })`.** It ends the call together with
+  the signal of the library or the component, as one on the call's own input does.
 
 - **BREAKING CHANGE (pre-GA; `@stitchapi/query-core` and every UI binding): subscribers drive a
   query, and a refetch keeps its data.**

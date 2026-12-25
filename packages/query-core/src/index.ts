@@ -279,7 +279,7 @@ export function createStitchQuery<T>(
         if (destroyed) return;
         const superseded = inFlight();
         const current: Run<T> = {
-            link: linkAbort(callerSignal(input)),
+            link: linkAbort(callerSignal(stitch, input)),
             before: superseded?.before ?? { state, hasData },
             settled: false,
             waiting: undefined,
@@ -486,9 +486,13 @@ function isEnvelope(input: unknown): input is { signal?: AbortSignal } {
     );
 }
 
-/** The signal the caller put on the input, if any. */
-function callerSignal(input: unknown): AbortSignal | undefined {
-    return isEnvelope(input) ? (input.signal ?? undefined) : undefined;
+/** The caller's own signal, if any: on the input, else bound with `.with()`. */
+function callerSignal(
+    stitch: unknown,
+    input: unknown,
+): AbortSignal | undefined {
+    const full = inputOf(stitch, input);
+    return isEnvelope(full) ? (full.signal ?? undefined) : undefined;
 }
 
 /** `input` with `signal` on it. A primitive or an array has nowhere to carry one (only a hand-made
@@ -516,6 +520,10 @@ function withSignal(input: unknown, signal: AbortSignal): unknown {
  * `onProgress` is a fresh function each render and would loop), record keys are sorted, a `bigint`
  * is written as its digits plus `n` (`JSON.stringify` throws on it), a function or `undefined` as a
  * bare `u`, and a cycle as a `[Circular]` marker rather than an exception.
+ *
+ * A value made anew on every render must not be a change on every render, so binary data counts by
+ * its content, a large one by its length and a sample of its bytes, and a file by its own fields
+ * alone. A binding whose caller swaps files needs an explicit trigger (React's `deps`).
  *
  * Pass the `stitch` too, so that a handle bound with `.with()` to a different input is a change.
  */
@@ -545,6 +553,15 @@ function serialise(value: unknown, ancestors: object[]): string {
         return 'u';
     if (typeof value !== 'object' || value === null)
         return JSON.stringify(value);
+    if (ArrayBuffer.isView(value)) return sampleOf(value);
+    if (
+        isFn(
+            (value as { [Symbol.asyncIterator]?: unknown })[
+                Symbol.asyncIterator
+            ],
+        )
+    )
+        return '"[Stream]"';
     if (typeof (value as { toJSON?: unknown }).toJSON === 'function')
         return JSON.stringify(value);
     if (ancestors.includes(value)) return '"[Circular]"';
@@ -560,6 +577,17 @@ function serialise(value: unknown, ancestors: object[]): string {
               .join(',')}}`;
     ancestors.pop();
     return out;
+}
+
+/** Up to 1,024 bytes of `view`, evenly spaced, and its length: the cost does not grow with it. */
+function sampleOf(view: ArrayBufferView): string {
+    const { buffer, byteOffset, byteLength } = view;
+    const bytes = new Uint8Array(buffer, byteOffset, byteLength);
+    const step = Math.max(1, byteLength / 1_024);
+    const sample: number[] = [];
+    for (let i = 0; i < byteLength; i += step)
+        sample.push(bytes[Math.floor(i)] ?? 0);
+    return `"${tagOf(view)} ${String(byteLength)} ${sample.join()}"`;
 }
 
 // ---------------------------------------------------------------------------
@@ -600,6 +628,7 @@ interface KeyConfig {
     baseUrl?: unknown;
     path?: unknown;
     document?: unknown;
+    operationName?: unknown;
     headers?: unknown;
     auth?: unknown;
 }
@@ -678,17 +707,21 @@ function endpointOf(cfg: KeyConfig): string {
  * the barrel exports the namespace, not this.
  *
  * The first segment of a derived query key: the stitch's `name` when it has one, otherwise a
- * description of the request it makes, so that nameless stitches that make different requests get
- * different entries. Space-joined, each part only when it applies:
+ * description of the request it makes. Two nameless stitches share a name when every part below is
+ * the same: name two that differ in anything else (an `llm` model, `pick`, `transform`).
+ * Space-joined, each part only when it applies:
  *
  * - the surface `kind`, unless it is `http` (`graphql`, `sse`, …);
  * - the `method`, upper-cased, unless it is `GET`;
  * - the endpoint — `url`, else `baseUrl` + `path` — as the public `__config` shows it, so a literal
  *   secret in it reads `REDACTED` (#892);
- * - `doc:<digest>` for a GraphQL `document`, so two queries on one URL differ without the query
- *   text riding in every key;
- * - `[redacted:<digest>]` of the RAW endpoint when `__config` does not show all of it, because core
- *   scrubbed a secret out or because `url` / `baseUrl` is a function, which is resolved here;
+ * - `doc:<digest>` for a GraphQL `document` and its `operationName`, so two queries on one URL
+ *   differ without the query text riding in every key;
+ * - `[redacted:<digest>]` of the RAW endpoint when core scrubbed a secret out of the public one;
+ * - `address:<digest>` of the endpoint when `url` / `baseUrl` is a function, which is called here.
+ *   It must return the same address until the address really changes. One that differs between two
+ *   reads in a row is left out, and one that differs over time (a timestamp, a signature) moves the
+ *   key with it: give such a stitch a `name`, which takes the address out of the key;
  * - `headers:<digest>` of the static `headers`;
  * - `auth:<name>` of the `auth` strategy;
  * - `'stitch'` when none of that exists (a bare callable with no `__config`).
@@ -709,9 +742,18 @@ function nameOf(stitch: unknown): string {
         typeof cfg?.name === 'string'
             ? cfg.name
             : describe(cfg ?? {}, s?.__rawConfig ?? cfg ?? {});
-    return typeof s?.__principal === 'string'
-        ? `${name} principal:${digest(s.__principal)}`
-        : name;
+    return s?.__principal === undefined
+        ? name
+        : `${name} principal:${digest(idText(s.__principal))}`;
+}
+
+// A principal as text. `seam.as` is typed for strings, and at runtime takes any id. As in core's
+// response cache, `1` and `'1'` are two principals, so anything but a string carries its type.
+function idText(id: unknown): string {
+    if (typeof id === 'string') return id;
+    return typeof id === 'object' && id !== null
+        ? `\0${stableJson(sanitise(id, 'principal', []))}`
+        : `\0${typeof id}:${String(id)}`;
 }
 
 function describe(cfg: KeyConfig, raw: KeyConfig): string {
@@ -723,10 +765,18 @@ function describe(cfg: KeyConfig, raw: KeyConfig): string {
     if (method !== 'GET') parts.push(method);
     const endpoint = endpointOf(cfg);
     if (endpoint) parts.push(endpoint);
-    if (typeof cfg.document === 'string')
-        parts.push(`doc:${digest(cfg.document)}`);
+    if (typeof cfg.document === 'string') {
+        const { document, operationName: op } = cfg;
+        parts.push(
+            `doc:${digest(typeof op === 'string' ? `${document}\0${op}` : document)}`,
+        );
+    }
     const called = endpointOf(raw);
-    if (called !== endpoint) parts.push(`[redacted:${digest(called)}]`);
+    if (typeof raw.url === 'function' || typeof raw.baseUrl === 'function') {
+        // Read twice: an address that is new on every read would be a new key on every render.
+        if (called !== endpoint && endpointOf(raw) === called)
+            parts.push(`address:${digest(called)}`);
+    } else if (called !== endpoint) parts.push(`[redacted:${digest(called)}]`);
     // Header names are case-insensitive, so two spellings of one name are one header.
     const headers = Object.entries(raw.headers ?? {}).map(
         ([k, v]) => [k.toLowerCase(), v] as const,
@@ -778,22 +828,72 @@ function isSecretName(name: string): boolean {
     );
 }
 
-const tagOf = (value: object): string => Object.prototype.toString.call(value);
+const tagOf = (value: object): string =>
+    Object.prototype.toString.call(value).slice(8, -1);
 
-// A record or an array — what the key walk descends into. A class instance (a DTO) is walked by its
-// own fields, as `JSON.stringify` would. An object with no fields of its own (a `Date`, a `Map`, a
-// `Blob`, `FormData`) and binary data pass through as written: a cache serialises them as it always
-// did.
-function isWalkable(value: unknown): value is object {
+const isFn = (value: unknown): boolean => typeof value === 'function';
+
+// The platform objects whose content is not in their own fields: JSON writes two different files
+// alike, so their fields never stand for them.
+const OPAQUE = new Set([
+    'ArrayBuffer',
+    'SharedArrayBuffer',
+    'Blob',
+    'File',
+    'FileList',
+    'FormData',
+    'Headers',
+    'Map',
+    'ReadableStream',
+    'Set',
+    'URLSearchParams',
+]);
+
+/** Is `value` one of those, a large typed array, or a stream? A key holds a token of the instance
+ * for it. A typed array of up to 1 KB passes through instead: it is cheap to compare by content. */
+function isOpaque(value: unknown): value is object {
     if (typeof value !== 'object' || value === null) return false;
+    if (ArrayBuffer.isView(value))
+        return value.byteLength > 1_024 || tagOf(value) === 'DataView';
     return (
-        Array.isArray(value) ||
-        tagOf(value) === '[object Object]' ||
-        (Object.keys(value).length > 0 && !ArrayBuffer.isView(value))
+        OPAQUE.has(tagOf(value)) ||
+        isFn(
+            (value as { [Symbol.asyncIterator]?: unknown })[
+                Symbol.asyncIterator
+            ],
+        )
     );
 }
 
-const isFn = (value: unknown): boolean => typeof value === 'function';
+// One token per instance, whatever its size. The random part keeps a persisted key of an earlier
+// page load from matching an instance of this one.
+const tokens = new WeakMap<object, string>();
+let issued = 0;
+let session = '';
+
+function tokenOf(value: object): { $instance: string } {
+    let token = tokens.get(value);
+    if (!token) {
+        session ||= Math.random().toString(36).slice(2, 12);
+        issued += 1;
+        token = `${tagOf(value)} ${session}-${String(issued)}`;
+        tokens.set(value, token);
+    }
+    return { $instance: token };
+}
+
+// A record or an array — what the key walk descends into. A class instance (a DTO) is walked by its
+// own fields, as `JSON.stringify` would. A `Date` and an object with no fields of its own pass
+// through as written.
+function isWalkable(value: unknown): value is object {
+    if (typeof value !== 'object' || value === null) return false;
+    if (Array.isArray(value)) return true;
+    if (ArrayBuffer.isView(value) || isOpaque(value)) return false;
+    const tag = tagOf(value);
+    return (
+        tag === 'Object' || (tag !== 'Date' && Object.keys(value).length > 0)
+    );
+}
 
 // What `JSON.stringify` would write for `value`: the result of its `toJSON`, when it has one. A cache
 // would call it later, past the redaction, so the walk goes over what it returns. A `Date` stays a
@@ -801,16 +901,19 @@ const isFn = (value: unknown): boolean => typeof value === 'function';
 function jsonView(value: unknown): unknown {
     if (typeof value !== 'object' || value === null) return value;
     const { toJSON } = value as { toJSON?: unknown };
-    return isFn(toJSON) && tagOf(value) !== '[object Date]'
+    return isFn(toJSON) && tagOf(value) !== 'Date'
         ? (value as { toJSON: () => unknown }).toJSON()
         : value;
 }
 
 // A copy of `value` a cache can serialise: every secret-named entry, at any depth, replaced by
 // `[redacted:<digest>]`; a `bigint` (which `JSON.stringify` throws on) tagged as
-// `{ $bigint: '<digits>' }`. A cycle throws: no deterministic key exists for it, and the
+// `{ $bigint: '<digits>' }`; a file, a stream and the like as `{ $instance: '<token>' }`, before
+// anything reads their content. A cycle throws: no deterministic key exists for it, and the
 // alternative — a fresh random key — refetched on every render.
 function sanitise(given: unknown, path: string, ancestors: object[]): unknown {
+    if (isOpaque(given)) return tokenOf(given);
+    if (ArrayBuffer.isView(given)) return given;
     const value = jsonView(given);
     if (typeof value === 'bigint') return { $bigint: value.toString() };
     if (!isWalkable(value)) return value;
@@ -873,15 +976,14 @@ function inputOf(stitch: unknown, input: unknown): unknown {
     const merge = (stitch as KeySource | null | undefined)?.__inputOf;
     if (typeof merge !== 'function') return input;
     const full = (merge as (input: unknown) => object)(input ?? undefined);
-    return Object.fromEntries(
-        Object.entries(full).filter(
-            ([slot, value]) =>
-                value !== undefined &&
-                (slot === 'body' ||
-                    !isWalkable(value) ||
-                    Object.keys(value).length > 0),
-        ),
+    const filled = Object.entries(full).filter(
+        ([slot, value]) =>
+            value !== undefined &&
+            (slot === 'body' ||
+                !isWalkable(value) ||
+                Object.keys(value).length > 0),
     );
+    return filled.length > 0 ? Object.fromEntries(filled) : input;
 }
 
 /**
@@ -900,6 +1002,8 @@ function inputOf(stitch: unknown, input: unknown): unknown {
  *   devtools-visible key;
  * - reads an object with a `toJSON` as what that returns, a `Date` excepted;
  * - tags a `bigint` as `{ $bigint: '<digits>' }` so the key survives `JSON.stringify`;
+ * - replaces a file, a stream, a `Map`, a `FormData`, or binary data over 1 KB with
+ *   `{ $instance: '<token>' }`, one token per instance: hold it in state, not inline in a render;
  * - keeps every other value as-is.
  *
  * `null` / `undefined` inputs stay `null`; a primitive input is returned unchanged.
@@ -1020,7 +1124,7 @@ export function stitchQueryOptions<T>(
             // Read once: TanStack's `signal` is a getter that marks the query as abortable.
             const signal = ctx?.signal;
             if (!signal) return stitch(input);
-            const link = linkAbort(signal, callerSignal(input));
+            const link = linkAbort(signal, callerSignal(stitch, input));
             try {
                 return await stitch(withSignal(input, link.signal));
             } finally {

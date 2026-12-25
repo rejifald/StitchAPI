@@ -123,6 +123,13 @@ export interface VueUseStitchOptions<T> extends Omit<
 // stays a dependency in memory: never returned, never logged, never re-exported and never
 // in a query key.
 
+/** How long an address has to read the same before it counts, in milliseconds. */
+const STEADY = 5;
+
+/** A key without the digest of the address that a function `url` / `baseUrl` returned. */
+const callOf = (key: string): string =>
+    key.replace(/ ?\baddress:[0-9a-f]{16}/, '');
+
 // `input` and `options` may be passed as plain values, refs, or getters so a
 // composable in a `<script setup>` re-runs the call when they change. `toValue`
 // unwraps all three.
@@ -190,13 +197,22 @@ function useStitchInternal<T>(
             opts.enabled ?? null,
         ]);
     };
-    watch(depKey, () => {
-        build();
+    // When only the address moved, it counts once it reads the same again: a function that
+    // returns another address on every read must not start the query over each time.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    watch(depKey, (now, before) => {
+        clearTimeout(timer);
+        if (callOf(now) !== callOf(before)) build();
+        else
+            timer = setTimeout(() => {
+                if (depKey() === now) build();
+            }, STEADY);
     });
 
     // Leaving aborts the run when the owning scope (component / manual `effectScope`)
     // is disposed. That publishes nothing, so take the settled state by hand.
     onScopeDispose(() => {
+        clearTimeout(timer);
         unsubscribe?.();
         mirror();
     });

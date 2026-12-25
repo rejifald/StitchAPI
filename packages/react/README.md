@@ -38,7 +38,7 @@ function Profile({ id }: { id: string }) {
 }
 ```
 
-The query is re-created (and re-fetched) when a structural key of `input` changes, or the stitch does (its name, the principal of `seam.as(id)`, or the input `.with()` bound). Which credential `auth` holds is not seen; pass `options.deps` to control that explicitly. The in-flight request is aborted on unmount, and mounting again (StrictMode, `<Activity>`) starts a new one. `refetch()` keeps `data` on display while it runs, with `isFetching` set. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle).
+The query is re-created (and re-fetched) when a structural key of `input` changes, or the stitch does (its name, the principal of `seam.as(id)`, or the input `.with()` bound). Which credential `auth` holds, or which of two alike files the input has, is not seen; pass `options.deps` to control that explicitly. The in-flight request is aborted on unmount, and mounting again (StrictMode, `<Activity>`) starts a new one. `refetch()` keeps `data` on display while it runs, with `isFetching` set. See [the query lifecycle](https://stitchapi.dev/docs/integrations/react#the-query-lifecycle).
 
 ## `useStitchStream` — live deltas
 
