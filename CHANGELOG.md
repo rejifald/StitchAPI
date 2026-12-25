@@ -13,6 +13,12 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`stitchapi/postmessage`: a `target` thunk may resolve to nothing.** `channel.window` accepts
+  `() => Window | null | undefined`, so `() => iframe.contentWindow` needs no cast. While the thunk
+  returns nothing, `request` and `emit` fail with `postmessage: the target resolved to nothing`
+  instead of a `TypeError` on `postMessage`. A responder whose peer is gone when its handler finishes
+  now drops the reply instead of raising an unhandled rejection.
+
 - **`stitchapi/trace`: a custom `TraceSink` can log an event without logging a secret.**
   ([#728](https://github.com/rejifald/StitchAPI/issues/728)) `traceView(event, ctx)` returns
   `{ type, level, name, message, fields }` with metadata only (no payload, no URL userinfo, query
