@@ -23,21 +23,24 @@ hand back **the residue** — the caller needs the items, not just an error.
 <Callout type="warn">
     This is the failure mode behind
     [`elastic/logstash#1631`](https://github.com/elastic/logstash/issues/1631) —
-    "rejected docs in bulk indexing partial failure are **silently lost**" — and
-    [`elasticsearch-py#1004`](https://github.com/elastic/elasticsearch-py/issues/1004),
-    where errors are aggregated *without their data*, so you cannot tell which
-    items to resend.
+    "rejected docs in bulk indexing partial failure are **silently lost**",
+    reported in 2014; the Elasticsearch output plugin [now handles each rejected
+    item](https://github.com/logstash-plugins/logstash-output-elasticsearch/blob/ab5b7cf10aeb/lib/logstash/plugin_mixins/elasticsearch/common.rb#L250-L312).
+    Client helpers still leave you choices: elasticsearch-py's [attaches a
+    failed document's data to the error only with
+    `raise_on_error=True`](https://github.com/elastic/elasticsearch-py/blob/731e43f9a2e4/elasticsearch/helpers/actions.py#L321-L333)
+    (the default).
 </Callout>
 
 ## The common solutions
 
-| Approach                    | Where it breaks                                                                                                                   |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| The client's built-in retry | Replays **all** items. Fixes 7 by re-writing 93 — duplicate side effects on a non-idempotent endpoint.                            |
-| Hand-rolled `while` loop    | Correct, and what most teams write. Lives outside the client, so timeout, circuit breaking and tracing stop seeing the real call. |
-| Vendor SDK helper           | Only where an SDK exists, and the policy is theirs — `streaming_bulk` retries `429` only, and drops the failed items' data.       |
-| Check the status, move on   | The Logstash bug. Silent data loss, found later by absence.                                                                       |
-| One request per item        | Trivially retryable, at 100× the requests the batch endpoint existed to avoid.                                                    |
+| Approach                    | Where it breaks                                                                                                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The client's built-in retry | Replays **all** items. Fixes 7 by re-writing 93 — duplicate side effects on a non-idempotent endpoint.                                                               |
+| Hand-rolled `while` loop    | Correct, and what most teams write. Lives outside the client, so timeout, circuit breaking and tracing stop seeing the real call.                                    |
+| Vendor SDK helper           | Only where an SDK exists, and the policy is theirs — `streaming_bulk` retries nothing until you set `max_retries`, then only `429` unless you set `retry_on_status`. |
+| Check the status, move on   | The Logstash bug. Silent data loss, found later by absence.                                                                                                          |
+| One request per item        | Trivially retryable, at 100× the requests the batch endpoint existed to avoid.                                                                                       |
 
 ## What StitchAPI does
 
