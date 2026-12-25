@@ -6,6 +6,7 @@
 // infra (out of scope for a zero-dep test); a non-TLS peer is a handshake failure that needs none, and
 // undici (which rejects unauthorized TLS by default) treats both as the same generic transport failure.
 import { download } from '../../src/download';
+import { manualClock } from '../../src/test-clock';
 import { startRawServer } from '../support/hostile-net';
 import type { RawServer } from '../support/hostile-net';
 
@@ -21,21 +22,24 @@ afterAll(async () => {
 });
 
 test('an https request whose TLS handshake fails rejects cleanly (never hangs)', async () => {
+    // The timeout is armed on a clock this test never advances, so it cannot fire: only the failed
+    // handshake can end the call. A call that does not reject by itself hangs, and vitest fails it.
+    const clock = manualClock();
     const getIt = download({
         baseUrl: raw.url('https'),
         path: '/file.bin',
-        timeout: 4000,
+        timeout: { each: 4000 },
         retry: { attempts: 1 },
+        clock,
     });
 
-    const started = Date.now();
     const err = await getIt().then(
         () => {
             throw new Error('TLS-failing download unexpectedly resolved');
         },
         (e: unknown) => e,
     );
-    expect(Date.now() - started).toBeLessThan(4000); // never hangs
+    expect(clock.pending()).toBe(0); // the unfired timeout was cleared, not leaked
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/fetch failed/i);
 });
