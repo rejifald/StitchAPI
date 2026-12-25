@@ -449,6 +449,13 @@ const KB = 1024;
 // The ADVERTISED whole-entry figure MOVES with these two: 22170 B is 21.65 KB, which rounds to 22
 // where 21.34 rounded to 21, so every site quoting it goes ~21 → ~22 kB. `import { stitch }` stays
 // at 19. Verified with the `bundle-advertised-size` tether.
+//
+// Budgets raised for a wait on auth or on the store that ends with its call (21.70→21.80 /
+// 18.85→18.95 KB; measured 21.69 / 18.87 against 21.65 / 18.83). The throttle's race against the
+// caller's signal and `timeout.total` is now one helper, `within`, that `auth.apply`, `auth.refresh`,
+// the breaker's phase and the cache lookup go through too, so the step is mostly the call sites.
+// Trimmed first (it began at 21.72 / 18.90). The step leaves about 0.1 KB on purpose: a change that
+// lands beside this one adds about 0.02 KB to both. The advertised figures stay at ~22 / ~19 kB.
 // `advertised: true` means the READMEs/docs quote this scenario's rounded gzip kB — see the
 // `--json` note below for why that flag, not the row's presence, drives the drift tether.
 // `defer` names lazy subpath chunks the scenario treats as deferred (an async chunk in a
@@ -457,14 +464,14 @@ const SCENARIOS = [
     {
         name: 'stitchapi — whole entry',
         code: `export * from './index.mjs';`,
-        budget: 21.7 * KB,
+        budget: 21.8 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'import { stitch }',
         code: `export { stitch } from './index.mjs';`,
-        budget: 18.85 * KB,
+        budget: 18.95 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },

@@ -683,59 +683,49 @@ async function sleepWithin(
     return clock.sleep(ms, signal);
 }
 
-// Acquire a throttle slot, but never wait past the budget's deadline — and bail PROMPTLY if the
-// caller's `signal` aborts mid-wait (a throttle acquire can sleep for the rate spacing). Either
-// interrupt aborts the signal the acquire was given, which ends a lease poll (#693). A limiter
-// wait that ignores it still ends in a grant, which is handed straight back via release() to keep
-// the limiter's accounting intact.
-async function acquireWithin(
-    throttle: Runtime['throttle'],
-    key: string,
+// Wait for what `start` begins, but no longer than the caller's `signal` or the budget allows: an
+// abort rejects at once with the caller's reason, a spent budget with the timeout error, and a run
+// that is already over never starts it. Only the WAIT ends. The work goes on, so a token refresh or
+// a login still finishes and is stored for the other callers sharing it. `start` gets a signal for
+// work that should stop with the wait (a lease poll, #693); a value that arrives after the wait was
+// given up goes to `late`, and a late failure is dropped.
+async function within<T>(
+    start: (gone?: AbortSignal) => T | Promise<T>,
     budget?: TotalBudget,
-    opts?: AcquireOptions,
     signal?: AbortSignal,
-): Promise<Acquired> {
+    late?: (value: T) => void,
+): Promise<T> {
     if (signal?.aborted) throw abortReason(signal);
-    if (budget == null && signal === undefined)
-        return throttle.acquire(key, opts);
+    if (!budget && !signal) return start();
     if (budget && budget.deadline - now() <= 0) throw budgetError(budget);
     const gone = new AbortController();
-    const pending = throttle.acquire(key, { ...opts, signal: gone.signal });
-    let stop: (() => void) | undefined;
-    let onAbort: (() => void) | undefined;
+    const onAbort = (): void => {
+        gone.abort(signal?.reason);
+    };
+    signal?.addEventListener('abort', onAbort);
+    const stop =
+        budget &&
+        startTimer(() => {
+            gone.abort(budgetError(budget));
+        }, budget.deadline - now());
     const interrupt = new Promise<never>((_, reject) => {
-        // Abandon the wait, and hand a still-pending grant back to the limiter. A rate-only acquire
-        // (streaming, Decision 12) holds no concurrency slot, so there is nothing to return.
-        const giveUp = (why: Error): void => {
-            gone.abort(why);
-            if (!opts?.rateOnly)
-                void pending.then(
-                    () => {
-                        throttle.release(key);
-                    },
-                    () => {
-                        /* a rejected acquire holds no slot */
-                    },
-                );
-            reject(why);
-        };
-        if (budget) {
-            stop = startTimer(() => {
-                giveUp(budgetError(budget));
-            }, budget.deadline - now());
-        }
-        if (signal) {
-            onAbort = () => {
-                giveUp(abortReason(signal));
-            };
-            signal.addEventListener('abort', onAbort, { once: true });
-        }
+        gone.signal.addEventListener('abort', () => {
+            reject(abortReason(gone.signal));
+        });
     });
+    const pending = (async () => start(gone.signal))();
     try {
         return await Promise.race([pending, interrupt]);
+    } catch (e) {
+        // Here, not in the interrupt itself: one in the same instant as the value can still lose the
+        // race, and then the value is the caller's and not late.
+        void pending.then(late, () => {
+            /* it failed after the wait ended, or that failure is what is being thrown */
+        });
+        throw e;
     } finally {
         stop?.();
-        if (onAbort) signal?.removeEventListener('abort', onAbort);
+        signal?.removeEventListener('abort', onAbort);
     }
 }
 
@@ -840,6 +830,7 @@ async function* attemptLoop(
 ): AsyncGenerator<StitchEvent, AttemptResult> {
     const { rt, budget } = run;
     const { cfg } = rt;
+    const { auth } = cfg;
     const live = baseReq.stream;
     const max = prior ? prior + 1 : (cfg.retry?.attempts ?? 1);
     // P7: `retry.on` accepts a status list OR a predicate — normalize to one matcher.
@@ -853,6 +844,19 @@ async function* attemptLoop(
     // surface a RateLimitError instead of retrying. Everything else — auth, the success path,
     // non-rate-limit failures — is unchanged.
     const delegate = cfg.throttle?.delegate === true;
+    // One step of the auth strategy, and what it announced. An interrupted step announces nothing,
+    // like one that threw.
+    const authStep = async (
+        step: (ctx: AuthContext) => void | Promise<void>,
+    ): Promise<StitchEvent[]> => {
+        const infos: StitchEvent[] = [];
+        await within(
+            () => step(emitInto(rt.authCtx, infos, parent)),
+            budget,
+            baseReq.signal,
+        );
+        return infos;
+    };
 
     for (let attempt = prior + 1; attempt <= max; attempt++) {
         run.attempts = attempt;
@@ -860,22 +864,25 @@ async function* attemptLoop(
         // here would double-count against it (the bug this mode fixes).
         if (!delegate)
             yield* grantEvents(
-                await acquireWithin(
-                    rt.throttle,
-                    key,
+                await within(
+                    (gone) =>
+                        rt.throttle.acquire(
+                            key,
+                            compact({ rateOnly: live, signal: gone }),
+                        ),
                     budget,
-                    live ? { rateOnly: true } : undefined,
                     baseReq.signal,
+                    // A limiter that ignores its signal still ends in a grant: hand it straight back.
+                    // A live open is rate-only (Decision 12) and holds no slot.
+                    () => {
+                        if (!live) rt.throttle.release(key);
+                    },
                 ),
                 attempt,
             );
         try {
             const req = cloneReq(baseReq);
-            if (cfg.auth) {
-                const infos: StitchEvent[] = [];
-                await cfg.auth.apply(req, emitInto(rt.authCtx, infos, parent));
-                yield* infos;
-            }
+            if (auth) yield* await authStep((ctx) => auth.apply(req, ctx));
             await cfg.hooks?.onRequest?.({ name: nameOf(cfg), attempt, req });
             // One span per PHYSICAL request (ADR 0017 D6): its id is minted HERE, at request time,
             // and parented to the run — or to the page when paginating (`parent` is then the
@@ -958,11 +965,7 @@ async function* attemptLoop(
 
             await cfg.hooks?.onResponse?.({ name: nameOf(cfg), attempt, res });
 
-            if (
-                cfg.auth?.shouldRefresh?.(res) &&
-                !refreshed &&
-                cfg.auth.refresh
-            ) {
+            if (auth?.shouldRefresh?.(res) && !refreshed && auth.refresh) {
                 refreshed = true;
                 discardBody(res);
                 yield {
@@ -973,9 +976,7 @@ async function* attemptLoop(
                     status: res.status,
                     at: now(),
                 };
-                const infos: StitchEvent[] = [];
-                await cfg.auth.refresh(emitInto(rt.authCtx, infos, parent));
-                yield* infos;
+                yield* await authStep((ctx) => auth.refresh?.(ctx));
                 attempt--; // redo this attempt with fresh auth, don't count it
                 continue;
             }
@@ -1106,7 +1107,7 @@ async function* attemptWithCircuit(
     parent?: RunContext,
     prior?: number,
 ): AsyncGenerator<StitchEvent, AttemptResult> {
-    const { rt } = run;
+    const { rt, budget } = run;
     const { cfg } = rt;
     if (!cfg.circuit) {
         return yield* attemptLoop(run, baseReq, parent, prior);
@@ -1117,7 +1118,9 @@ async function* attemptWithCircuit(
         hostKey(baseReq, cfg),
         rt.clock,
     );
-    if ((await circuit.phase()) === 'open') {
+    if (
+        (await within(() => circuit.phase(), budget, baseReq.signal)) === 'open'
+    ) {
         yield {
             type: 'progress',
             phase: 'circuit',
@@ -1757,8 +1760,10 @@ async function* runCached(
         return yield* runFrom(run, baseReq);
     }
 
-    const op = await ctl.open(key, d);
-    const found = await op.get();
+    // The store is the consumer's, and may hang like any other dependency.
+    const { signal } = baseReq;
+    const op = await within(() => ctl.open(key, d), run.budget, signal);
+    const found = await within(() => op.get(), run.budget, signal);
     if (found) {
         // policy 'revalidate' (ADR 0004): the schema couldn't be fingerprinted but the caller opted
         // in, so re-validate the stored value against the current output before serving — a fatal
@@ -1781,14 +1786,13 @@ async function* runCached(
             yield cacheEvt(ctl.revalidateOnHit ? 'hit (revalidated)' : 'hit');
             return { ok: true, value: found.data, status: found.status };
         }
-        await op.delete();
+        await within(() => op.delete(), run.budget, signal);
     }
 
     yield cacheEvt('miss');
 
     // In-process coalescing: the leader runs the chain; followers await its one shared result. Each
     // of them can abort on its own; the run itself is aborted when the last one does (ADR 0003 §6).
-    const { signal } = baseReq;
     const claim = ctl.coalesce === false ? undefined : ctl.join(key, signal);
     if (claim && !claim.leader) {
         let shared: CacheHit | undefined;
