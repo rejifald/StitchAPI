@@ -120,6 +120,7 @@ interface RnStreamingXhr {
     onload: (() => void) | null;
     onerror: (() => void) | null;
     onabort: (() => void) | null;
+    ontimeout?: (() => void) | null;
     open(method: string, url: string, async?: boolean): void;
     setRequestHeader(name: string, value: string): void;
     getAllResponseHeaders(): string;

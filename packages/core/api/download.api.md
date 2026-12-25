@@ -21,7 +21,7 @@ interface DownloadResult {
 
 ```ts
 interface DownloadSeamApi {
-    readonly stitch: <const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoRequestShapeOnDownload<C> & NoKindOnDownload<C>) => Stitch<DownloadResult, InputOf<C>>;
+    readonly stitch: <const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & NoRequestShapeOnDownload<C> & NoKindOnDownload<C>) => Stitch<DownloadResult, InputOf<C>>;
     readonly seam: Seam;
 }
 ```
@@ -29,11 +29,11 @@ interface DownloadSeamApi {
 ### `download`
 
 ```ts
-declare const download: (<const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoRequestShapeOnDownload<C> & NoKindOnDownload<C>) => Stitch<DownloadResult, InputOf<C>>) & {
+declare const download: (<const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & NoRequestShapeOnDownload<C> & NoKindOnDownload<C>) => Stitch<DownloadResult, InputOf<C>>) & {
     surface: Surface<StitchInput, DownloadResult> & {
         readonly id: "download";
     };
-    stitch: <const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoRequestShapeOnDownload<C> & NoKindOnDownload<C>) => Stitch<DownloadResult, InputOf<C>>;
+    stitch: <const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & NoRequestShapeOnDownload<C> & NoKindOnDownload<C>) => Stitch<DownloadResult, InputOf<C>>;
     bind: (arg: Seam | SeamConfig) => DownloadSeamApi;
 };
 ```
@@ -269,6 +269,7 @@ Declarations the exports above reach that another entry point of this package ex
 
 - `InferInput` — `stitchapi`
 - `InputSchemas` — `stitchapi`
+- `NoCacheOnPaginate` — `stitchapi`
 - `NoKindOnDownload` — `stitchapi`
 - `NoRequestShapeOnDownload` — `stitchapi`
 - `NoUnknownConfigKeys` — `stitchapi`

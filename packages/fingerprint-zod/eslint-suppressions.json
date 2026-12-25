@@ -13,7 +13,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 102
+      "count": 92
     },
     "@typescript-eslint/only-throw-error": {
       "count": 9

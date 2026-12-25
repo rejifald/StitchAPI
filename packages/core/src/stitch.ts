@@ -47,6 +47,7 @@ import {
     type IdempotencyOptions,
     type InputSchemas,
     type MultipartOnlyOnMultipartBody,
+    type NoCacheOnPaginate,
     type NoUnknownConfigKeys,
     type NoUnknownNestedKeys,
     type NoWireBodyOnGraphql,
@@ -859,6 +860,7 @@ export interface StitchFn {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -872,7 +874,7 @@ export interface StitchFn {
      *
      * `C` is captured here ONLY to re-apply the dead-config guards
      * ({@link NoUnknownConfigKeys}, {@link OneEndpointSpelling},
-     * {@link MultipartOnlyOnMultipartBody},
+     * {@link NoCacheOnPaginate}, {@link MultipartOnlyOnMultipartBody},
      * {@link GraphqlOnlyOnGraphqlSurface}, {@link WireBodyFixedByGraphql},
      * {@link RequestShapeFixedByDownload}); the result stays `Stitch<T>`. Without it a config
      * rejected by the inferring overload would silently fall through to this one and typecheck
@@ -889,6 +891,7 @@ export interface StitchFn {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -935,6 +938,7 @@ export function graphql<
         NoUnknownConfigKeys<C> &
         NoUnknownNestedKeys<C> &
         OneEndpointSpelling<C> &
+        NoCacheOnPaginate<C> &
         MultipartOnlyOnMultipartBody<C> &
         FlagPathInOutput<C> &
         NoWireBodyOnGraphql<C>,

@@ -19,8 +19,7 @@ defeat a different standard tool:
    `(requestedQueryCost − currentlyAvailable) / restoreRate`. A backoff curve over-waits when
    the bucket is full and under-waits when it is empty.
 4. **The bucket belongs to the shop, not to you.** Another app draining it moves your
-   headroom between two of your own requests
-   ([shopify-api-js#602](https://github.com/Shopify/shopify-api-js/issues/602)), so a
+   headroom between two of your own requests, so a
    local ledger can never be authoritative — it must be overwritten from every response.
 
 ## The common solutions

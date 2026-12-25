@@ -182,6 +182,70 @@ describe('conformance.store', () => {
         }
     });
 
+    test('a semaphore entry that expires with its last writer fails the lease group', async () => {
+        // The shape both persisted adapters had: per-holder expiries inside one entry whose own
+        // expiry each write replaces. `entryTtl` is that expiry; `undefined` leaves it alone.
+        const entryStore =
+            (entryTtl: {
+                lease: (ttl: number) => number | undefined;
+                release: () => number | undefined;
+            }) =>
+            (): StitchStore => {
+                const base = memoryStore();
+                const lease = base.lease!.bind(base);
+                const release = base.release!.bind(base);
+                const tokens = new Map<string, Set<string>>();
+                const deadline = new Map<string, number>();
+                const drop = async (key: string): Promise<void> => {
+                    if ((deadline.get(key) ?? Infinity) > Date.now()) return;
+                    deadline.delete(key);
+                    for (const t of tokens.get(key) ?? [])
+                        await release(key, t);
+                };
+                const expireIn = (key: string, ttl?: number): void => {
+                    if (ttl != null) deadline.set(key, Date.now() + ttl);
+                };
+                return {
+                    get: (key) => base.get(key),
+                    set: (key, value, ttl) => base.set(key, value, ttl),
+                    async lease(key, token, concurrency, ttl, at) {
+                        await drop(key);
+                        const held = tokens.get(key) ?? new Set<string>();
+                        tokens.set(key, held.add(token));
+                        expireIn(key, entryTtl.lease(ttl));
+                        return lease(key, token, concurrency, ttl, at);
+                    },
+                    async release(key, token) {
+                        await drop(key);
+                        expireIn(key, entryTtl.release());
+                        await release(key, token);
+                    },
+                };
+            };
+        const failed = async (make: () => StitchStore): Promise<string[]> => {
+            const report = await conformance.store(make);
+            return report.violations.map((v) => v.rule);
+        };
+
+        expect(
+            await failed(
+                entryStore({
+                    lease: (ttl) => ttl * 2,
+                    release: () => undefined,
+                }),
+            ),
+        ).toEqual([
+            'lease: a shorter lease on the key never frees a longer holder early',
+        ]);
+        expect(
+            await failed(
+                entryStore({ lease: () => undefined, release: () => 1 }),
+            ),
+        ).toEqual([
+            'release: giving one slot back leaves the other holders in place',
+        ]);
+    });
+
     test('a broken store yields the expected NAMED violations without throwing', async () => {
         const report = await conformance.store(brokenStore);
         expect(report.ok).toBe(false);

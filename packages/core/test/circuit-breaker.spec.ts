@@ -3,6 +3,7 @@
 // `circuit` event; after the cooldown it goes HALF-OPEN and a trial request can recover it.
 import { memoryStore, stitch } from '../src';
 import type { StitchEvent } from '../src';
+import { any, race } from '../src/pipe';
 import { createCircuit } from '../src/resilience';
 import { manualClock, mockAdapter } from '../src/testing';
 import type { CircuitOptions } from '../src/types';
@@ -492,5 +493,72 @@ describe("a caller's abort does not count against the breaker", () => {
 
         await expect(call()).rejects.toThrow('circuit open');
         expect(transport.hits).toBe(3);
+    });
+
+    test.each([
+        ['any', any],
+        ['race', race],
+    ] as const)(
+        '%s: the members it cancels keep their breakers closed',
+        async (_name, combine) => {
+            const loser = heldBreaker();
+            const winner = stitch({
+                url: 'https://mirror.example.test/svc',
+                trace: false,
+                adapter: () =>
+                    Promise.resolve({ status: 200, headers: {}, body: 'won' }),
+            });
+            for (let i = 0; i < 3; i++)
+                expect(await combine([loser.call, winner])()).toBe('won');
+
+            loser.transport.answer = 200;
+            await expect(loser.call()).resolves.toBeDefined();
+        },
+    );
+
+    // Callers of a cached stitch share one request, so what counts is how the request came out.
+    test('a shared request counts for the callers still waiting, and for nobody once all left', async () => {
+        const answers: ((status: number) => void)[] = [];
+        const call = stitch({
+            url: 'https://api.example.test/svc',
+            trace: false,
+            cache: { ttl: '1m', tenancy: 'app' },
+            circuit: { failures: 1, cooldown: '1m' },
+            adapter: () =>
+                new Promise((resolve) => {
+                    answers.push((status) => {
+                        resolve({ status, headers: {}, body: {} });
+                    });
+                }),
+        });
+        const start = (signal?: AbortSignal): Promise<unknown> =>
+            Promise.resolve(call(signal ? { signal } : {})).catch(
+                (e: unknown) => e,
+            );
+        const turn = (): Promise<void> =>
+            new Promise((resolve) => setImmediate(resolve));
+
+        const lone = new AbortController();
+        const alone = start(lone.signal);
+        await vi.waitFor(() => {
+            expect(answers).toHaveLength(1);
+        });
+        lone.abort();
+        await alone;
+        answers[0]?.(503); // nobody is waiting for it: no evidence either way
+        await turn();
+
+        const first = new AbortController();
+        const leader = start(first.signal);
+        await vi.waitFor(() => {
+            expect(answers).toHaveLength(2);
+        });
+        const follower = start();
+        await turn();
+        first.abort();
+        await leader;
+        answers[1]?.(503); // the follower was: the host really failed
+        expect(await follower).toMatchObject({ message: 'circuit open' });
+        expect(answers).toHaveLength(2);
     });
 });

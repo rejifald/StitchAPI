@@ -116,6 +116,13 @@ export interface RouteBehavior {
      */
     chunkForever?: boolean;
     /**
+     * Hold each slice of the chunked `rawBody` path until this resolves; `offset` is how many bytes
+     * of the body are already written. Lets a test pace the trickle by EVENTS (e.g. "the client has
+     * read the previous slice") where `chunkDelay` paces it by the wall clock. Selects the chunked
+     * path on its own.
+     */
+    chunkGate?: (offset: number) => Promise<void>;
+    /**
      * Answer with an HTTP redirect to `redirectTo` (M3 redirect-fault rig). The response is the
      * route's status (drawn from the `statuses` array so 301/302/303/307/308 can be scripted per
      * call; **defaults to 302** when the resolved status isn't itself a 3xx redirect code) plus a
@@ -494,6 +501,7 @@ export function startMockServer(): Promise<MockServer> {
             let off = 0;
             while (off < bytes.length) {
                 if (extra.chunkDelay) await sleep(extra.chunkDelay);
+                await extra.chunkGate?.(off);
                 if (res.writableEnded || res.destroyed) return;
                 res.write(bytes.subarray(off, off + size));
                 off += size;
@@ -624,7 +632,10 @@ export function startMockServer(): Promise<MockServer> {
                 sendReset(status, full, behavior);
             else if (behavior.stallAfterBytes !== undefined)
                 sendStall(status, full, behavior);
-            else if (behavior.chunkDelay !== undefined)
+            else if (
+                behavior.chunkDelay !== undefined ||
+                behavior.chunkGate !== undefined
+            )
                 await sendChunked(status, full, behavior);
             else if (behavior.contentEncoding !== undefined)
                 sendEncoded(status, full, behavior);

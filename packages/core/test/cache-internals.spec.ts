@@ -2,7 +2,7 @@
 // rules that decide when two requests collide, the in-process coalescer primitive, and the
 // generation-bump invalidation helpers. These exercise `src/cache.ts` directly — the engine
 // integration is covered by cache.spec.ts.
-import { memoryStore } from '../src';
+import { memoryStore, stitch } from '../src';
 import {
     InflightCoalescer,
     type RequestDescriptor,
@@ -11,6 +11,8 @@ import {
     deriveCacheKey,
     xxh128,
 } from '../src/cache';
+
+import { getEventListeners } from 'node:events';
 
 const GET = (extra: Partial<RequestDescriptor> = {}): RequestDescriptor => ({
     method: 'GET',
@@ -280,6 +282,57 @@ describe('InflightCoalescer', () => {
         s0.abort(); // last waiter
         expect(cancelled).toBe(1);
         expect(c.size).toBe(0);
+    });
+
+    test('a participant that aborts gets its own reason; the shared promise goes on', async () => {
+        const c = new InflightCoalescer<number>();
+        const lead = c.join('k');
+        const ctrl = new AbortController();
+        const quitter = c.join('k', { signal: ctrl.signal });
+        const stayer = c.join('k', { signal: new AbortController().signal });
+        const reason = new Error('left');
+        ctrl.abort(reason);
+        await expect(quitter.promise).rejects.toBe(reason);
+        if (lead.leader) lead.settle(42);
+        expect(await stayer.promise).toBe(42);
+    });
+
+    test.each(['settle', 'fail'] as const)(
+        'no listener is left on a signal after %s (#705)',
+        async (how) => {
+            const c = new InflightCoalescer<number>();
+            const { signal } = new AbortController();
+            const lead = c.join('k', { signal });
+            const follow = c.join('k', { signal });
+            expect(getEventListeners(signal, 'abort')).toHaveLength(2);
+            if (lead.leader) lead[how](1);
+            await follow.promise.catch(() => undefined);
+            expect(getEventListeners(signal, 'abort')).toHaveLength(0);
+        },
+    );
+
+    test('a stitch leaves no listener on a long-lived signal it shared a run under (#705)', async () => {
+        const { signal } = new AbortController();
+        let fail = false;
+        const call = stitch({
+            url: 'https://api.example.test/users/{id}',
+            trace: false,
+            cache: { ttl: '1m', tenancy: 'app' },
+            adapter: () =>
+                fail
+                    ? Promise.reject(new Error('down'))
+                    : Promise.resolve({ status: 200, headers: {}, body: {} }),
+        });
+        const pair = (id: number): Promise<unknown> =>
+            Promise.allSettled([
+                call({ params: { id }, signal }),
+                call({ params: { id }, signal }),
+            ]);
+        await pair(1);
+        expect(getEventListeners(signal, 'abort')).toHaveLength(0);
+        fail = true;
+        await pair(2);
+        expect(getEventListeners(signal, 'abort')).toHaveLength(0);
     });
 });
 

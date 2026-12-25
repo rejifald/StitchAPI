@@ -53,7 +53,7 @@
     },
     "peerDependencies": {
         "ai": ">=4.0.0",
-        "stitchapi": "^1.0.0-rc.1"
+        "stitchapi": "^1.0.0-rc.9"
     },
     "peerDependenciesMeta": {
         "ai": {

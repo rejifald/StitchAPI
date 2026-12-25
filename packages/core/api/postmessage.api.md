@@ -102,7 +102,7 @@ interface RespondOptions {
 ```ts
 /** @experimental */
 interface WindowChannelOptions {
-    target: Window | (() => Window);
+    target: Window | (() => Window | null | undefined);
     origins: Origin | OriginOptions;
 }
 ```

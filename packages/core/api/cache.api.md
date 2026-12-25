@@ -18,7 +18,7 @@ interface CacheController {
     readonly policy: CachePolicy;
     readonly reason: string;
     readonly revalidateOnHit: boolean;
-    join(key: string): LeaderClaim<CacheHit> | FollowerClaim<CacheHit>;
+    join(key: string, signal?: AbortSignal): SharedLeaderClaim | FollowerClaim<CacheHit>;
     readonly coalesce: 'process' | false;
     invalidate(): Promise<void>;
 }
@@ -61,8 +61,8 @@ interface CacheOp {
 
 ```ts
 interface CoalesceJoinOptions {
-    signal?: AbortSignal;
-    onCancel?: () => void;
+    signal?: AbortSignal | undefined;
+    onCancel?: (reason: unknown) => void;
 }
 ```
 
@@ -114,6 +114,18 @@ interface RequestDescriptor {
 }
 ```
 
+### `SharedLeaderClaim`
+
+```ts
+interface SharedLeaderClaim extends LeaderClaim<CacheHit> {
+    run<E, R extends {
+        ok: boolean;
+    }>(req: AdapterRequest, start: (req: AdapterRequest) => AsyncGenerator<E, R>, publish: (end: Extract<R, {
+        ok: true;
+    }>) => Promise<void>): AsyncGenerator<E, R>;
+}
+```
+
 ### `bumpCacheGeneration`
 
 ```ts
@@ -151,6 +163,7 @@ declare function xxh128(input: string): string;
 
 Declarations the exports above reach that another entry point of this package exports. Their shape is in that report.
 
+- `AdapterRequest` — `stitchapi`
 - `CachePolicy` — `stitchapi/fingerprint`
 - `ResolvedCacheOptions` — `stitchapi`
 - `StitchInput` — `stitchapi`

@@ -725,3 +725,75 @@ test('a run_stitch call over stdio returns the result', async () => {
         await close();
     }
 });
+
+// ---- the opt-in result size guard (#990) ----------------------------------
+
+describe('run_stitch result size limit', () => {
+    // `'é'` is one UTF-16 code unit and two UTF-8 bytes: 10 bytes, 5 characters.
+    const TEXT = 'é'.repeat(5);
+    const run = async (result?: number | string | { max: number | string }) => {
+        api.route('GET', '/ping', { body: { secret: TEXT } });
+        const ping = stitch({
+            baseUrl: api.url,
+            path: '/ping',
+            pick: 'secret',
+        });
+        const res = await createMcpServer(
+            { ping },
+            result === undefined ? undefined : { result },
+        ).handle(
+            req('tools/call', {
+                name: 'run_stitch',
+                arguments: { name: 'ping' },
+            }),
+        );
+        return res?.result as ToolCallResult;
+    };
+
+    test('over the limit: an error naming both sizes, none of the payload', async () => {
+        expect(await run(9)).toEqual({
+            content: [
+                {
+                    type: 'text',
+                    text:
+                        'The call ran, but its result is 10 bytes, over the 9-byte limit, ' +
+                        'so none of it is returned: narrow the input (a filter, a page size, an id).',
+                },
+            ],
+            isError: true,
+        });
+    });
+
+    test.each([10, '10b', '1kb', { max: '1kb' }])(
+        'at or under the limit (%j) the result is unchanged',
+        async (limit) => {
+            expect(await run(limit)).toEqual(await run());
+        },
+    );
+
+    test('the envelope form bounds as the scalar does', async () => {
+        expect((await run({ max: '9b' })).isError).toBe(true);
+    });
+
+    test('a JSON result is measured as the text sent, 2-space indent included', async () => {
+        api.route('GET', '/ping', { body: { a: 1 } });
+        const ping = stitch({ baseUrl: api.url, path: '/ping' });
+        const res = await createMcpServer(
+            { ping },
+            { result: JSON.stringify({ a: 1 }).length },
+        ).handle(
+            req('tools/call', {
+                name: 'run_stitch',
+                arguments: { name: 'ping' },
+            }),
+        );
+        expect((res?.result as ToolCallResult).isError).toBe(true);
+    });
+
+    test('serveStdio passes the limit through `server`, and a typo throws', () => {
+        expect(() => createMcpServer({}, { result: '64k' })).toThrow(TypeError);
+        expect(() =>
+            serveStdio({}, { server: { result: { max: 'big' } } }),
+        ).toThrow("bad result.max: big is not a size ('64kb'");
+    });
+});

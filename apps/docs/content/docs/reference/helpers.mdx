@@ -55,8 +55,10 @@ through its `defaults` (`axiosAdapter(axios, { httpsAgent })`) — see below.
 
 Route a stitch through a caller-supplied axios instance instead of `fetch`. The
 runtime stays zero-dependency, so you pass _your_ axios (or an `axios.create()`)
-rather than an import inside StitchAPI; body encoding, headers, and parsing match
-`fetchAdapter`, so swapping transports never changes behavior. It is
+rather than an import inside StitchAPI; body encoding and response parsing are
+shared with `fetchAdapter`. The transport's behaviour is axios's own: redirects,
+the reported `url` (the request's, not the one a redirect landed on) and the
+default content type of a POST without a body can differ. It is
 **buffered-only** — it throws on a `stream`/`sse` surface; use `fetchAdapter` to
 stream. It _does_ report byte progress: the adapter wires axios's native
 `onUploadProgress`/`onDownloadProgress` into `onProgress` (both phases), so an
