@@ -56,6 +56,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
+  ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
+  `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and
+  sent an empty query. Add `document` to the config or to an `extends` fragment. A `document` the
+  types cannot see (from the `seam()` fragment, a widened `extends` list or a
+  `Partial<StitchConfig>` fragment) does not count. Runtime behaviour is unchanged.
 - **BREAKING (pre-GA): opening an `sse` or `stream` follows the same rules as a buffered request.**
   Streams had their own copy of the send path, and several options typechecked on them and did
   nothing. Both now go through one module ([ADR 0026](docs/adr/0026-one-physical-request-on-every-surface.md)):
