@@ -579,9 +579,11 @@ export interface WindowChannelOptions {
      * The binding survives the frame navigating or reloading: that keeps the same `WindowProxy`.
      * A REMOUNT does not — a new `<iframe>` element is a new window — so pass a thunk over the
      * element (`() => frame.contentWindow!`) when it can be replaced. A thunk is resolved on
-     * every post and every inbound message; while it resolves to nothing, nothing is accepted.
+     * every post and every inbound message. While it resolves to nothing (`null` before an
+     * `<iframe>` is attached, `undefined` from an unmounted ref), nothing is accepted, and a
+     * `request` or `emit` fails with an error that says so.
      */
-    target: Window | (() => Window);
+    target: Window | (() => Window | null | undefined);
     /**
      * The channel's origin policy — where messages go and whom they may come from. A bare
      * {@link Origin} is the P12 shorthand for `{ to: X, from: [X] }`; the {@link OriginOptions}
@@ -614,11 +616,16 @@ function windowChannel(opts: WindowChannelOptions): PostMessageChannel {
         ? { to: opts.origins as Origin }
         : (opts.origins as OriginOptions);
     assertOrigin(policy.to, shorthand ? 'origins' : 'origins.to');
-    const resolveTarget = (): Window =>
+    const resolveTarget = (): Window | null | undefined =>
         typeof opts.target === 'function' ? opts.target() : opts.target;
     const transport: MessageTransport = {
         post: (message, transfer) => {
-            resolveTarget().postMessage(message, policy.to, transfer ?? []);
+            const target = resolveTarget();
+            if (!target)
+                throw new Error(
+                    'postmessage: the target resolved to nothing (is the frame mounted?)',
+                );
+            target.postMessage(message, policy.to, transfer ?? []);
         },
         subscribe: (handler) => {
             // Inbound messages arrive on the GLOBAL `'message'` event (the `window` that receives
@@ -990,13 +997,18 @@ function makeChannel(
         }
         if (!(await passes(responder.output, result))) return; // off-contract → never post
         if (closed) return;
-        transport.post(
-            compact({
-                type: responder.reply,
-                id: env.id,
-                payload: result,
-            }),
-        );
+        try {
+            transport.post(
+                compact({
+                    type: responder.reply,
+                    id: env.id,
+                    payload: result,
+                }),
+            );
+        } catch {
+            // The peer went away while the handler ran, or the result cannot be cloned. Nothing
+            // awaits this reply on this side, and the requester times out.
+        }
     }
 
     // ---- request: a buffered execute surface --------------------------------
@@ -1069,7 +1081,14 @@ function makeChannel(
                             once: true,
                         });
                     }
-                    transport.post({ type, id, payload: req.body });
+                    try {
+                        transport.post({ type, id, payload: req.body });
+                    } catch (error) {
+                        // Nothing was sent, so no reply can come: drop the entry.
+                        pending.delete(id);
+                        req.signal?.removeEventListener('abort', onAbort);
+                        throw error;
+                    }
                 }),
         };
         // `compact` drops the `undefined`-valued slots and yields an optional-keyed shape
