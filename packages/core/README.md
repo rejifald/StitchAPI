@@ -122,7 +122,7 @@ StitchAPI is an independent open-source project, on npm since 2024. It is not af
 - **CLI, HTTP & MCP surfaces** - the definition your code imports is also runnable from the shell (`stitch run <name>` streams JSONL events), served over HTTP (`stitch serve`), or exposed to agents over MCP (`stitch mcp`) — the same stitch behind every front door.
 - **Typed URLs** - full [RFC 6570](https://datatracker.ietf.org/doc/html/rfc6570) URI templates (`{id}`, `{+path}`, `{?q,sort}`, explode `*`, prefix `:n`), and a `qs`-style query builder that serializes nested objects (`a[b]=c`) and arrays — both dependency-free.
 - **Pluggable transport** - `fetch` by default; drop in the shipped `axiosAdapter`, or any `Adapter` function, to route requests through axios or another HTTP client.
-- **Zero runtime dependencies** - `"dependencies": {}`; built on the platform's global `fetch`; tree-shakeable. The whole entry is **~21 kB min+gzip**; a typical `import { stitch }` trims to **~19 kB** — and with no transitive tree, that is the entire cost. The cache engine and the OTLP exporter load lazily, on first use, and are not counted in either figure.
+- **Zero runtime dependencies** - `"dependencies": {}`; built on the platform's global `fetch`; tree-shakeable. The whole entry is **~22 kB min+gzip**; a typical `import { stitch }` trims to **~19 kB** — and with no transitive tree, that is the entire cost. The cache engine and the OTLP exporter load lazily, on first use, and are not counted in either figure.
 
 ## Documentation
 
@@ -164,7 +164,7 @@ const { stitch } = require("stitchapi");
 
 The runtime ships with zero dependencies. Schema validation is bring-your-own — pass a [Zod](https://zod.dev) schema or any [Standard Schema](https://standardschema.dev) validator ([Valibot](https://valibot.dev), [ArkType](https://arktype.io), …); none of them is bundled. The examples below use Zod for familiarity.
 
-**Bundle size.** The whole `stitchapi` entry is **~21 kB minified + gzipped** (58 kB raw, 19.3 kB brotli); because the package is side-effect-free and every surface beyond `http` lives behind its own subpath import, a typical `import { stitch }` tree-shakes to **~19 kB min+gzip**. With zero dependencies, that is the _whole_ cost — there is no transitive tree to install or audit. Those figures are what a code-splitting bundler (Vite, Rollup, webpack, esbuild `--splitting`) ships up front: the cache engine (`stitchapi/cache`, reached only by a stitch with a `cache` block) and the OTLP exporter (`stitchapi/otlp`, reached only when `STITCH_EXPORT=otlp` is set) load lazily, on first use, and are budgeted as their own entries in the size gate. A bundler that does not split dynamic imports inlines both chunks and ships them with the rest.
+**Bundle size.** The whole `stitchapi` entry is **~22 kB minified + gzipped** (59 kB raw, 19.6 kB brotli); because the package is side-effect-free and every surface beyond `http` lives behind its own subpath import, a typical `import { stitch }` tree-shakes to **~19 kB min+gzip**. With zero dependencies, that is the _whole_ cost — there is no transitive tree to install or audit. Those figures are what a code-splitting bundler (Vite, Rollup, webpack, esbuild `--splitting`) ships up front: the cache engine (`stitchapi/cache`, reached only by a stitch with a `cache` block) and the OTLP exporter (`stitchapi/otlp`, reached only when `STITCH_EXPORT=otlp` is set) load lazily, on first use, and are budgeted as their own entries in the size gate. A bundler that does not split dynamic imports inlines both chunks and ships them with the rest.
 
 ## Quick start
 
@@ -472,7 +472,7 @@ const listAnnouncements = stitch({
 });
 ```
 
-Concurrent identical in-flight calls in one process **coalesce** onto a single shared run (set `coalesce: false` to opt out). Caching is sound by construction: a stitch with an `output` schema caches only when that schema can be fingerprinted (a registered `@stitchapi/fingerprint-*` strategy) or you pin a `version` — otherwise it **refuses to cache** rather than risk serving a stale shape. Mark one-time tokens or compliance-bound data `sensitive: true` to opt a stitch out of the cache entirely.
+Concurrent identical in-flight calls in one process **coalesce** onto a single shared run (set `coalesce: false` to opt out). A caller that aborts leaves at once with its own reason and the others notice nothing, whichever of them made the request; the request itself is aborted only when the last caller leaves, and a caller without a `signal` never does. Caching is sound by construction: a stitch with an `output` schema caches only when that schema can be fingerprinted (a registered `@stitchapi/fingerprint-*` strategy) or you pin a `version` — otherwise it **refuses to cache** rather than risk serving a stale shape. Mark one-time tokens or compliance-bound data `sensitive: true` to opt a stitch out of the cache entirely.
 
 ## Auth as a boundary
 

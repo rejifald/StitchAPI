@@ -53,6 +53,10 @@ breaker counts **opens**: a stream that fails to open is a failure, one that ope
 is a success, and an open breaker blocks new streams and reconnects. A stream that
 drops midway is not counted.
 
+A call that is **cancelled** counts neither as a failure nor as a success: it says
+nothing about the host. That holds for a caller's own `signal` and for the members
+that `all`, `any` and `race` cancel once the result is decided.
+
 `key` is a store namespace: give two stitches the same `key` plus a shared
 [`store`](/docs/guides/state/pluggable-store) to share one breaker, so a failing
 host opens the circuit for every stitch that talks to it. The default key is the
