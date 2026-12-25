@@ -512,7 +512,8 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **A validator that answers `ok: false` with no issues fails the call**, with one finding that reads
   `validation failed`.
 - **`stitchapi/pipe`: `all`, `any` and `race` leave no listener on the caller's `signal`** once they
-  settle, whichever way they settle.
+  settle, whichever way they settle. A member that fails after that, or that throws instead of
+  returning a promise, leaves no unhandled rejection.
 - **`stitchapi/postmessage`: a withdrawn responder and an ended subscription are silent.** After
   `respond`'s unsubscribe, a replacement or `close()`, a request in progress is not answered. An
   `events` subscription stops receiving as soon as its consumer stops reading.

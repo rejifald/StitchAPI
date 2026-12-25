@@ -83,12 +83,14 @@ async function runGroup<T>(
 ): Promise<T> {
     const ctrl = linkedController(input?.signal);
     try {
-        const settling = members.map((m) =>
-            runMember(m, input, ctrl.signal, groupRun),
-        );
-        // Pre-handle each member so a cancelled member's late rejection is never an unhandled
-        // rejection (`settle` is the single place a failure is observed).
-        for (const p of settling) void p.catch(() => undefined);
+        const settling = members.map((m) => {
+            const p = runMember(m, input, ctrl.signal, groupRun);
+            // Pre-handled before the next member starts: that one may throw, which ends the group
+            // here, and a cancelled member's late rejection is never an unhandled rejection
+            // (`settle` is the single place a failure is observed).
+            void p.catch(() => undefined);
+            return p;
+        });
         return await settle(settling);
     } finally {
         ctrl.abort();
