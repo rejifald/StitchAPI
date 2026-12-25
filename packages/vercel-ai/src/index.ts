@@ -63,6 +63,8 @@ export type QueryInput<S> =
  */
 export interface ToolExecuteOptions {
     toolCallId?: string;
+    /** Aborted when the run is. It becomes the stitch input's `signal`, so the request, its
+     *  retries and its waits stop too. */
     abortSignal?: AbortSignal;
 }
 
@@ -76,10 +78,62 @@ export type ToolExecute<Args, Output> = (
     options?: ToolExecuteOptions,
 ) => Promise<Output>;
 
+// The part of a stitch input this adapter handles itself.
+interface HandledInput {
+    headers?: unknown;
+    signal?: AbortSignal;
+    onProgress?: unknown;
+}
+
+const isObject = (value: unknown): value is object =>
+    typeof value === 'object' && value !== null;
+
+// Args that ARE the input come from the model, which may set `headers` only on a stitch that
+// declares an `input.headers` schema to validate them. The MCP server has the same rule.
+// `signal` and `onProgress` are live objects, which JSON args can't hold.
+function modelInput(stitch: unknown, args: unknown): unknown {
+    const { __config } = stitch as Partial<Pick<Stitch, '__config'>>;
+    if (!isObject(args)) return args;
+    const input: HandledInput = { ...args };
+    if (__config?.input?.headers === undefined) delete input.headers;
+    if (!(input.signal instanceof AbortSignal)) delete input.signal;
+    if (typeof input.onProgress !== 'function') delete input.onProgress;
+    return input;
+}
+
+// Run the stitch under the run's abort signal, beside one that `toInput` set.
+async function runLinked<T>(
+    stitch: StitchLike<T>,
+    input: unknown,
+    abortSignal: AbortSignal | undefined,
+): Promise<T> {
+    // An input that isn't an object has no slot for a signal.
+    if (!abortSignal || (input !== undefined && !isObject(input)))
+        return stitch(input);
+    const own = (input as HandledInput | undefined)?.signal;
+    if (!own) return stitch({ ...input, signal: abortSignal });
+
+    const both = new AbortController();
+    const signals = [own, abortSignal];
+    const relay = (): void => {
+        both.abort(signals.find((signal) => signal.aborted)?.reason);
+    };
+    if (signals.some((signal) => signal.aborted)) relay();
+    for (const signal of signals) signal.addEventListener('abort', relay);
+    try {
+        return await stitch({ ...input, signal: both.signal });
+    } finally {
+        for (const signal of signals)
+            signal.removeEventListener('abort', relay);
+    }
+}
+
 /**
  * Build a tool `execute` that runs a stitch. By default the model's `args` ARE the
- * stitch input; pass `toInput` to map a flatter, model-friendly shape onto the
- * stitch's `{ params, query, body }`:
+ * stitch input, except `headers`: those are dropped unless the stitch declares an
+ * `input.headers` schema. Pass `toInput` to map a flatter, model-friendly shape onto the
+ * stitch's `{ params, query, body }`; what it returns is used as it is, so pick the fields
+ * you want instead of spreading `args`:
  *
  * ```ts
  * const execute = stitchExecute(getUser, (args: { id: string }) => ({
@@ -89,6 +143,7 @@ export type ToolExecute<Args, Output> = (
  *
  * The resolved value is the stitch's validated output — exactly what the model
  * should see. A failure rejects, so the AI SDK's tool-error handling reports it.
+ * When the AI SDK aborts the run, the stitch call is aborted with it.
  *
  * @experimental
  */
@@ -113,8 +168,12 @@ export function stitchExecute<T>(
     stitch: StitchLike<T>,
     toInput?: (args: unknown) => unknown,
 ): ToolExecute<unknown, T> {
-    return (args: unknown): Promise<T> =>
-        Promise.resolve(stitch(toInput ? toInput(args) : args));
+    return async (args: unknown, options?: ToolExecuteOptions): Promise<T> =>
+        runLinked(
+            stitch,
+            toInput ? toInput(args) : modelInput(stitch, args),
+            options?.abortSignal,
+        );
 }
 
 // ---------------------------------------------------------------------------
@@ -199,7 +258,8 @@ export interface StitchToolOptions<Args, Input> {
     description?: string;
     /** The schema the model fills — a Zod schema, or any AI SDK `Schema`. */
     inputSchema: unknown;
-    /** Map the model's args onto the stitch input. Default: the args ARE the input. */
+    /** Map the model's args onto the stitch input. Default: the args ARE the input, without
+     *  `headers` unless the stitch declares an `input.headers` schema. */
     toInput?: (args: Args) => Input;
     /**
      * Opt-in size guard for the result — {@link StitchToolResultOptions}, or its one field's

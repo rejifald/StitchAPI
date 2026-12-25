@@ -51,6 +51,16 @@ describe('stitchExecute', () => {
             'upstream down',
         );
     });
+
+    test('a `toInput` that throws rejects', async () => {
+        const execute = stitchExecute(
+            unaryStitch(async () => 1),
+            () => {
+                throw new Error('bad args');
+            },
+        );
+        await expect(execute({})).rejects.toThrow('bad args');
+    });
 });
 
 // --- stitchTool ------------------------------------------------------------

@@ -93,6 +93,11 @@ increase-if-necessary`, so it leaves a range that already admits the new release
     - `@stitchapi/fingerprint-arktype`: a property default that is a plain value, which used to turn
       caching off, and the type behind each alias of a cyclic type.
     - `@stitchapi/fingerprint-typebox`: the kind of each node.
+- **BREAKING (pre-GA): `stitchTool` and `stitchExecute` drop `headers` from a tool call's args unless
+  the stitch declares `input.headers`.** (`@stitchapi/vercel-ai`) This is the rule `run_stitch` has on
+  the MCP surface. It applies when the args are the stitch input. To let the model set a header,
+  declare an `input.headers` schema on the stitch, or return the header from `toInput`, whose result
+  is used as it is.
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and
@@ -317,6 +322,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **`cache` on a streaming stitch is announced.** A `sse` or `stream` stitch with `cache` set, its
   own or a seam's, now emits one `progress` event per run with phase `cache` and detail
   `bypass: streaming response`. It emitted nothing. The stream is still not cached.
+- **An aborted AI SDK run aborts its stitch calls.** (`@stitchapi/vercel-ai`) `stitchTool` and
+  `stitchExecute` pass the run's `abortSignal` on as the stitch input's `signal`, so the request, its
+  retries and its waits stop with the run. A `signal` from `toInput` still works; either one aborts.
 - **Schema fingerprints no longer give two different schemas one token.** A cache kept serving
   entries validated against the old schema after a change the walker did not read. An abstaining
   schema is not cached unless `cache.fingerprint` opts in. Entries cached under these packages are
