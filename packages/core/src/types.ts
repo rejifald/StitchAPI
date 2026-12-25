@@ -81,7 +81,7 @@ export interface DriftFinding {
     path: string;
     change: DriftChange;
     detail?: string;
-    /** Concrete-index path for the first occurrence of this finding within an array summary (e.g. `"items[3].x"`). Present only on array-collapsed findings (ADR 0017). */
+    /** Concrete-index path (e.g. `"items[3].x"`), present only when `path` goes through an array: the first occurrence within a soft array summary (ADR 0017), or the failing element itself on a hard `invalid` finding. */
     sample?: string;
 }
 export interface DriftOptions {
@@ -581,6 +581,24 @@ export type MultipartOnlyOnMultipartBody<C> =
                   };
               }
         : unknown;
+/**
+ * Compile-time guard: a paginated run is dispatched before the cache lookup (`engine.ts`
+ * `execute`), so a `cache` authored beside `paginate` in the SAME config literal is never read or
+ * written. Intersecting the config with this makes `cache` unsatisfiable in that case.
+ *
+ * LITERAL-ONLY, like {@link OneEndpointSpelling}: a `cache` inherited from a `seam` or an
+ * `extends` fragment stays legal on a paginated member, because a shared cache next to one
+ * paginated endpoint is an ordinary config. It has no effect on that member.
+ *
+ * Making pagination cacheable later means removing this guard, which is not a breaking change.
+ */
+export type NoCacheOnPaginate<C> = C extends { paginate: unknown }
+    ? C extends { cache: unknown }
+        ? {
+              cache?: ConfigError<'`cache` does not apply to a paginated stitch — every call requests every page. Drop `cache`, or drop `paginate`'>;
+          }
+        : unknown
+    : unknown;
 /**
  * Compile-time guard: `url` is the COMPLETE endpoint, so a `baseUrl`/`path` authored beside it in
  * the SAME config literal is dead config — `buildRequest` (`engine.ts`) takes the `url` branch and
@@ -1149,6 +1167,10 @@ export interface RetryOptions {
      */
     respect?: boolean;
 }
+/**
+ * The limits of a stitch or a `seam`. There is no priority option: no field lets one call overtake
+ * another inside a shared budget. A custom `store` can.
+ */
 export interface ThrottleOptions {
     /**
      * Target pace as a `"count/interval"` string — `'2/s'`, `'1000/h'`, `'100/15m'`, `'2/500ms'`.
@@ -1184,6 +1206,9 @@ export interface ThrottleOptions {
      * verbs (ADR 0025) — `memoryStore`, `@stitchapi/redis`, `@stitchapi/deno-kv` — with no config
      * change: `concurrency: 10` then means ten in flight across every worker on that store, not
      * ten each. See {@link ThrottleOptions.lease} for the one knob that comes with it.
+     *
+     * Waiting calls are admitted first-in, first-out with no `store`, or a store without the lease
+     * verbs. On a store that has them (a `seam` given none included) they poll, in no fixed order.
      */
     concurrency?: number;
     /**
@@ -2665,6 +2690,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -2675,7 +2701,7 @@ export interface Seam {
      * Non-inferring fallback: a path string or a `string | Partial<StitchConfig>` value (see
      * {@link StitchFn}). `C` is captured only to re-apply the dead-config guards
      * ({@link NoUnknownConfigKeys}, {@link OneEndpointSpelling},
-     * {@link MultipartOnlyOnMultipartBody},
+     * {@link NoCacheOnPaginate}, {@link MultipartOnlyOnMultipartBody},
      * {@link GraphqlOnlyOnGraphqlSurface}, {@link WireBodyFixedByGraphql},
      * {@link RequestShapeFixedByDownload}) — see {@link StitchFn}'s fallback for why.
      */
@@ -2688,6 +2714,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -2707,6 +2734,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             NoWireBodyOnGraphql<C>,

@@ -13,8 +13,11 @@ import type {
 } from '../src';
 import { fingerprinters } from '../src/fingerprint';
 import type { SchemaFingerprinter } from '../src/fingerprint';
+import { sse, sseSurface } from '../src/sse';
 import type { StandardSchemaV1 } from '../src/standard-schema';
+import { stream } from '../src/stream';
 import { manualClock } from '../src/testing';
+import { streamAdapter, streamOf, streamThenError } from './support/streams';
 
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -1178,6 +1181,79 @@ describe('cache — non-storable pass-through', () => {
         expect(bypass).toBe(true);
         await s();
         expect(calls()).toBe(2); // not cached
+    });
+});
+
+describe('cache — a streaming surface passes through and says so (ADR 0003 §3)', () => {
+    const URL = 'https://api.example.com/feed';
+    const cache: CacheOptions = { ttl: '60s', tenancy: 'app' };
+    const lines = () => streamAdapter(streamOf(['a\n', 'b\n']));
+    const frames = () => streamAdapter(streamOf(['data: a\n\n']));
+
+    test.each([
+        [
+            'stream()',
+            () =>
+                stream({
+                    url: URL,
+                    adapter: lines(),
+                    trace: false,
+                    stream: { decode: 'lines' },
+                    cache,
+                }),
+        ],
+        [
+            'sse()',
+            () => sse({ url: URL, adapter: frames(), trace: false, cache }),
+        ],
+        [
+            'a seam member that inherits `cache`',
+            () =>
+                seam({ adapter: frames(), trace: false, cache }).stitch({
+                    kind: sseSurface,
+                    url: URL,
+                }),
+        ],
+    ])('%s emits one bypass event', async (_name, make) => {
+        expect(await cacheTrace(make().stream())).toEqual([
+            'bypass: streaming response',
+        ]);
+        expect((await make().report()).cache).toBe('bypass');
+        expect((await make().inspect()).source).toBe('stream');
+    });
+
+    test('once per run, not per reconnect', async () => {
+        let opens = 0;
+        const adapter: Adapter = async () => {
+            opens += 1;
+            return {
+                status: 200,
+                headers: {},
+                body: streamThenError([`id: ${opens}\ndata: a\n\n`]),
+            };
+        };
+        const s = sse({
+            url: URL,
+            adapter,
+            trace: false,
+            sse: { reconnect: { attempts: 2, delay: 0 } },
+            cache,
+        });
+        expect(await cacheTrace(s.stream())).toEqual([
+            'bypass: streaming response',
+        ]);
+        expect(opens).toBeGreaterThan(1);
+    });
+
+    test.each([
+        ['no `cache`', {}],
+        [
+            'a `sensitive` stitch, where `cache` is off',
+            { sensitive: true, cache },
+        ],
+    ])('%s: no cache event', async (_name, config) => {
+        const s = sse({ url: URL, adapter: frames(), trace: false, ...config });
+        expect(await cacheTrace(s.stream())).toEqual([]);
     });
 });
 

@@ -280,9 +280,40 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   ([#879](https://github.com/rejifald/StitchAPI/issues/879)) A query that TanStack cancels now
   severs its request. In TanStack Query, using the signal also means that an unmount cancels a
   query nobody else observes.
+- **BREAKING CHANGE (pre-GA, types only): `cache` beside `paginate` is a compile error.**
+  ([#700](https://github.com/rejifald/StitchAPI/issues/700)) A paginated stitch never read or wrote
+  the cache, and nothing said so. Writing both in one config literal on `stitch()`, `graphql()`,
+  `download()` or a seam's `.stitch()` / `.graphql()` now fails to type-check: drop one of the two. A
+  `cache` inherited from a `seam()` or an `extends` fragment stays legal and still has no effect on a
+  paginated stitch. Runtime behaviour is unchanged.
 
 ### Fixed
 
+- **`cache` on a streaming stitch is announced.** A `sse` or `stream` stitch with `cache` set, its
+  own or a seam's, now emits one `progress` event per run with phase `cache` and detail
+  `bypass: streaming response`. It emitted nothing. The stream is still not cached.
+- **Schema fingerprints no longer give two different schemas one token.** A cache kept serving
+  entries validated against the old schema after a change the walker did not read. An abstaining
+  schema is not cached unless `cache.fingerprint` opts in. The `zfp2`, `vfp2`, `efp2` and `tbfp2`
+  format tags mean entries cached under these four packages are fetched again once. Fixed per package:
+    - `@stitchapi/fingerprint-zod`: array lengths and set sizes on Zod 3; coercing dates and bigints
+      on Zod 3; number and bigint formats (`z.int()`, `z.int64()`, …), URL and JWT options,
+      `partialRecord`, `looseRecord`, `xor`, `exactOptional` and `.refine` on an enum, `any` or
+      `null` on Zod 4. A custom string format (`z.stringFormat`, `z.hex()`, `z.hostname()`, `z.hash()`)
+      is a function, so it now abstains. Also: the order of union options; the order of Zod 3 `trim`,
+      `toLowerCase` and `toUpperCase` among the other string checks; infinite bounds and literals;
+      and a check that holds a nested schema, such as `z.property` (now abstains).
+    - `@stitchapi/fingerprint-valibot`: `v.fallback` (now abstains), a pipe nested in a pipe, and the
+      locale of the word actions. Also: the order of union options; infinite bounds and literals; and a
+      parameter that is a class instance, such as an `Intl.Locale` (now abstains).
+    - `@stitchapi/fingerprint-effect`: the order of union members.
+    - `@stitchapi/fingerprint-typebox`: a kind registered in `TypeRegistry` (now abstains),
+      and infinite bounds.
+- **A hard drift finding under an array names the element that failed.**
+  ([#703](https://github.com/rejifald/StitchAPI/issues/703)) An `output` rejection collapsed the
+  index into `path` (`data[].status`) and kept nothing else. The finding now carries `sample`
+  (`data[41].status`), as soft findings do. The drift guide and the fingerprint READMEs now say
+  that a schema its strategy abstains on is not cached by default.
 - **A fleet-wide `concurrency` cap holds when stitches share a key with different `throttle.lease`
   values.** (`@stitchapi/deno-kv`, `@stitchapi/redis`) Each lease set the expiry of the whole
   semaphore from its own duration, so a short one, under `pool: 'host'` say, could drop the slots

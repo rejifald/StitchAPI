@@ -57,6 +57,30 @@ A `404` here **resolves** with the response body instead of rejecting. Everythin
 else (`401`, `500`, …) still throws a `StitchError` exactly as before — `accept` is
 additive, never a blanket "ignore failures".
 
+### It matches the status, not the body
+
+`accept` reads the status code and nothing else. A `404` from a mistyped path or a
+misrouting gateway, saying `{ "error": "no such endpoint" }`, is accepted just
+like the "not found" you meant. Check the body with an
+[`output`](/docs/guides/validation/validation) schema that describes both answers:
+
+```ts twoslash
+import { stitch } from 'stitchapi';
+import { z } from 'zod';
+
+const lookup = stitch({
+    baseUrl: 'https://api.example.com',
+    path: '/items/{id}',
+    verdict: { accept: [404] },
+    output: z.union([
+        z.object({ id: z.string() }),
+        z.object({ code: z.literal('ITEM_NOT_FOUND') }), // your API's own 404
+    ]),
+});
+```
+
+Both halves are needed: `output` never runs on a status the verdict rejects.
+
 ### A number, a list, or a predicate
 
 `accept` is a `StatusMatch`: a single status, a number list, or a predicate

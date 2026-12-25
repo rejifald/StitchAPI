@@ -10,10 +10,17 @@ A [Standard Schema](https://standardschema.dev) fingerprint strategy for
 A TypeBox schema _is_ a JSON Schema object, so this strategy canonical-hashes it
 (recursively sorted keys; the `required` set sorted) into an opaque, synchronous
 token. The token changes iff the schema's validation/shape semantics change. It is
-an **allowlist**: it abstains (returns `token: null`, so the cache falls back to
-re-validate-on-hit) on anything it can't soundly capture — a `Type.Transform`
+an **allowlist**: it abstains (returns `token: null`) on anything it can't
+soundly capture — a `Type.Transform`
 codec (detected via its symbol, recursively, since it is invisible to
-`JSON.stringify`) and opaque kinds (`Function`/`Constructor`/`Unsafe`/…).
+`JSON.stringify`) and opaque or user-registered kinds (`Function`/`Constructor`/`Unsafe`/a
+`TypeRegistry` kind/…).
+
+An abstain means **the response is not cached** by default: every call goes to
+the server. To cache it anyway, set `cache.fingerprint` to a version string that
+you bump when the schema changes, or to `{ fallback: 'revalidate' }`, which
+re-validates each hit against the current schema. Either way, a cache hit does
+not replay soft drift findings.
 
 > **Caveat:** TypeBox 0.34 schemas do not expose `~standard`, so the StitchAPI
 > registry cannot dispatch a raw TypeBox schema to this strategy. Surface the

@@ -1883,13 +1883,15 @@ export async function* execute(
         const baseReq = buildRequest(cfg, input);
         yield startEvt(run, baseReq, input);
 
-        if (cfg.kind.stream)
+        if (cfg.kind.stream) {
             // Streaming surfaces (sse/stream) take a dedicated path: open the live body and emit
             // `delta` chunks (Decisions 4-5). Streaming bypasses pagination and the cache, and is
             // exempt from the concurrency bucket (Decision 12). Checked before both so neither can
-            // wrap a live stream.
+            // wrap a live stream. A `cache` it cannot use is announced, once a run (ADR 0003 §3).
+            if (cfg.cache && !cfg.sensitive)
+                yield cacheEvt('bypass: streaming response');
             end = yield* runStreaming(run, baseReq, cfg.kind.stream);
-        else if (cfg.paginate)
+        } else if (cfg.paginate)
             end = yield* paginated(run, baseReq, input, cfg.paginate);
         else {
             // Cache lookup is OUTERMOST over the expensive chain but AFTER input validation, so a hit

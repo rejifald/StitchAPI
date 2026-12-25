@@ -8,9 +8,15 @@ Stable [Standard Schema](https://standardschema.dev) fingerprint strategy for
 It reads ArkType's canonical `t.json` representation and hashes a canonicalised
 form into an opaque, synchronous token. The token changes iff the schema's
 validation/shape semantics change. It is an **allowlist**: it abstains (returns
-`token: null`, so the cache falls back to re-validate-on-hit) on anything it can't
+`token: null`) on anything it can't
 soundly capture — morphs (`.pipe`) and narrows (`.narrow`), which ArkType emits as
 opaque, non-deterministic `$ark.fn<n>` references, and property defaults.
+
+An abstain means **the response is not cached** by default: every call goes to
+the server. To cache it anyway, set `cache.fingerprint` to a version string that
+you bump when the schema changes, or to `{ fallback: 'revalidate' }`, which
+re-validates each hit against the current schema. Either way, a cache hit does
+not replay soft drift findings.
 
 `arktype` is a **peer dependency**.
 

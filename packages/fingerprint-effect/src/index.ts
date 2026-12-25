@@ -11,9 +11,10 @@
 // `token: null`) on anything else — a node with an `encoding` (a transformation
 // or applied default), a node with `checks` (opaque filters such as
 // `isMinLength`), `Suspend` (lazy/recursive), `Declaration`, or any unknown
-// `_tag`. Abstain is sound: the cache falls back to
-// re-validate-on-hit rather than trust a token that might collide across
-// semantically-different schemas. Soundness beats coverage.
+// `_tag`. Abstain is sound: the response is then not cached by default (or is
+// re-validated on hit, when the caller opts in), rather than trusted to a token
+// that might collide across semantically-different schemas. Soundness beats
+// coverage.
 //
 // `effect` is a PEER dependency and is never imported here — the strategy reads
 // the schema instance it is handed, so it works against whichever Effect the app
@@ -70,6 +71,7 @@ function literal(node: AstNode): string {
     const v: unknown = node.literal;
     if (v === null) return 'null';
     const t = typeof v;
+    if (typeof v === 'number' && !Number.isFinite(v)) return `num:${String(v)}`;
     if (t === 'string' || t === 'number' || t === 'boolean')
         return JSON.stringify(v);
     if (t === 'bigint') return `bi:${(v as bigint).toString()}`;
@@ -77,8 +79,8 @@ function literal(node: AstNode): string {
 }
 
 // Walk one AST node into a canonical descriptor string. Recursion bottoms out on
-// keyword leaves; composite nodes sort their children so construction order /
-// key order never affects the fingerprint.
+// keyword leaves; keyed children are sorted so key order never affects the
+// fingerprint, while union members keep their written order.
 function describeAst(ast: unknown): string {
     if (!isAstNode(ast)) throw ABSTAIN;
     // Checks are opaque predicates and an encoding is a transformation: neither
@@ -144,7 +146,8 @@ function describeAst(ast: unknown): string {
         case 'Union': {
             // `options` (anyOf/oneOf) changes which members match.
             if (ast.options || hasEntries(ast.encodingChecks)) throw ABSTAIN;
-            const members = ast.types.map(describeAst).sort();
+            // The first matching member decides the output, so order counts.
+            const members = ast.types.map(describeAst);
             return `union{${members.join('|')}}`;
         }
         case 'Arrays': {
@@ -160,7 +163,10 @@ function describeAst(ast: unknown): string {
         case 'Enum': {
             // `enums` is an array of `[name, value]` pairs.
             const pairs = ast.enums
-                .map(([k, v]) => `${key(k)}=${JSON.stringify(v)}`)
+                .map(
+                    ([k, v]) =>
+                        `${key(k)}=${Number.isFinite(v) || typeof v === 'string' ? JSON.stringify(v) : `num:${String(v)}`}`,
+                )
                 .sort();
             return `enum{${pairs.join(',')}}`;
         }
@@ -192,9 +198,9 @@ export const effectFingerprinter: SchemaFingerprinter = {
         try {
             const ast = (schema as { ast?: unknown }).ast;
             if (!ast) throw ABSTAIN;
-            // `efp1` tags the descriptor format: bump it to force a one-time,
+            // `efp2` tags the descriptor format: bump it to force a one-time,
             // safe re-fingerprint if the descriptor scheme ever changes.
-            const token = hash(`efp1|${describeAst(ast)}`);
+            const token = hash(`efp2|${describeAst(ast)}`);
             return { token, strength: 'strong' };
         } catch {
             // ABSTAIN sentinel or any unexpected introspection failure → abstain.
