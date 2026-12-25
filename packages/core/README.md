@@ -639,7 +639,7 @@ const getUser = stitch({
 
 With no options, `fetchAdapter()` behaves exactly as before (no `dispatcher` key is set). An optional `fetch` override (`fetchAdapter({ fetch })`) swaps the global `fetch` for testing or custom runtimes. The `axiosAdapter` equivalent is axios's own `httpAgent` / `httpsAgent`, passed through its `defaults` — `axiosAdapter(axios, { httpsAgent })`.
 
-Body encoding (`json` / `form` / `multipart`), response parsing, and `set-cookie` handling are shared across transports, so swapping adapters doesn't change behavior. Any function matching the `Adapter` shape works — wrap `got`, a test double, or your own client the same way:
+Body encoding (`json` / `form` / `multipart`), response parsing, and `set-cookie` handling are shared across transports. The rest of the transport is each client's own, so redirects, the reported `url` and the default content type of a POST without a body can differ between adapters. Any function matching the `Adapter` shape works — wrap `got`, a test double, or your own client the same way:
 
 ```ts
 import type { Adapter } from 'stitchapi';
