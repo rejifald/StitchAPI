@@ -492,6 +492,18 @@ interface MultipartOptions {
 }
 ```
 
+### `NoCacheOnPaginate`
+
+```ts
+type NoCacheOnPaginate<C> = C extends {
+    paginate: unknown;
+} ? C extends {
+    cache: unknown;
+} ? {
+    cache?: ConfigError<'`cache` does not apply to a paginated stitch — every call requests every page. Drop `cache`, or drop `paginate`'>;
+} : unknown : unknown;
+```
+
 ### `NoKindOnDownload`
 
 ```ts
@@ -778,13 +790,13 @@ type SchemaLike = Validator | StandardSchemaV1<unknown, unknown> | {
 
 ```ts
 interface Seam {
-    stitch<TExplicit = never, const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
-    stitch<T = unknown, const C extends string | Partial<StitchConfig> = string | Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<T>;
+    stitch<TExplicit = never, const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
+    stitch<T = unknown, const C extends string | Partial<StitchConfig> = string | Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<T>;
     graphql<TExplicit = never, const C extends Partial<StitchConfig> & {
         document: string;
     } = Partial<StitchConfig> & {
         document: string;
-    }>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & NoWireBodyOnGraphql<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
+    }>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & NoWireBodyOnGraphql<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
     as(principal: string): PrincipalSeam;
     invalidate(stitch?: Stitch): Promise<void>;
     flush(): Promise<void>;
@@ -2008,8 +2020,8 @@ interface StitchConfigAnatomy {
 
 ```ts
 interface StitchFn {
-    <TExplicit = never, const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
-    <T = unknown, const C extends string | Partial<StitchConfig> = string | Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<T>;
+    <TExplicit = never, const C extends Partial<StitchConfig> = Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
+    <T = unknown, const C extends string | Partial<StitchConfig> = string | Partial<StitchConfig>>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & GraphqlOnlyOnGraphqlSurface<C> & WireBodyFixedByGraphql<C> & RequestShapeFixedByDownload<C>): Stitch<T>;
 }
 ```
 
@@ -2083,7 +2095,7 @@ declare function graphql$1<TExplicit = never, const C extends Partial<StitchConf
     document: string;
 } = Partial<StitchConfig> & {
     document: string;
-}>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & NoWireBodyOnGraphql<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
+}>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & NoWireBodyOnGraphql<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
 ```
 
 ### `isSecretKey`

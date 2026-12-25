@@ -293,7 +293,7 @@ declare function graphql$1<TExplicit = never, const C extends Partial<StitchConf
     document: string;
 } = Partial<StitchConfig> & {
     document: string;
-}>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & NoWireBodyOnGraphql<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
+}>(config: C & NoUnknownConfigKeys<C> & NoUnknownNestedKeys<C> & OneEndpointSpelling<C> & NoCacheOnPaginate<C> & MultipartOnlyOnMultipartBody<C> & FlagPathInOutput<C> & NoWireBodyOnGraphql<C>): Stitch<ResolveOutput<TExplicit, C>, InputOf<C>>;
 ```
 
 ## Referenced from other entry points
@@ -306,6 +306,7 @@ Declarations the exports above reach that another entry point of this package ex
 - `InferOutput` — `stitchapi`
 - `InputSchemas` — `stitchapi`
 - `MultipartOnlyOnMultipartBody` — `stitchapi`
+- `NoCacheOnPaginate` — `stitchapi`
 - `NoUnknownConfigKeys` — `stitchapi`
 - `NoUnknownNestedKeys` — `stitchapi`
 - `NoWireBodyOnGraphql` — `stitchapi`

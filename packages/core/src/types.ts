@@ -582,6 +582,24 @@ export type MultipartOnlyOnMultipartBody<C> =
               }
         : unknown;
 /**
+ * Compile-time guard: a paginated run is dispatched before the cache lookup (`engine.ts`
+ * `execute`), so a `cache` authored beside `paginate` in the SAME config literal is never read or
+ * written. Intersecting the config with this makes `cache` unsatisfiable in that case.
+ *
+ * LITERAL-ONLY, like {@link OneEndpointSpelling}: a `cache` inherited from a `seam` or an
+ * `extends` fragment stays legal on a paginated member, because a shared cache next to one
+ * paginated endpoint is an ordinary config. It has no effect on that member.
+ *
+ * Making pagination cacheable later means removing this guard, which is not a breaking change.
+ */
+export type NoCacheOnPaginate<C> = C extends { paginate: unknown }
+    ? C extends { cache: unknown }
+        ? {
+              cache?: ConfigError<'`cache` does not apply to a paginated stitch — every call requests every page. Drop `cache`, or drop `paginate`'>;
+          }
+        : unknown
+    : unknown;
+/**
  * Compile-time guard: `url` is the COMPLETE endpoint, so a `baseUrl`/`path` authored beside it in
  * the SAME config literal is dead config — `buildRequest` (`engine.ts`) takes the `url` branch and
  * neither sibling is ever read. Intersecting the config with this makes the offending slot
@@ -2637,6 +2655,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -2647,7 +2666,7 @@ export interface Seam {
      * Non-inferring fallback: a path string or a `string | Partial<StitchConfig>` value (see
      * {@link StitchFn}). `C` is captured only to re-apply the dead-config guards
      * ({@link NoUnknownConfigKeys}, {@link OneEndpointSpelling},
-     * {@link MultipartOnlyOnMultipartBody},
+     * {@link NoCacheOnPaginate}, {@link MultipartOnlyOnMultipartBody},
      * {@link GraphqlOnlyOnGraphqlSurface}, {@link WireBodyFixedByGraphql},
      * {@link RequestShapeFixedByDownload}) — see {@link StitchFn}'s fallback for why.
      */
@@ -2660,6 +2679,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             GraphqlOnlyOnGraphqlSurface<C> &
@@ -2679,6 +2699,7 @@ export interface Seam {
             NoUnknownConfigKeys<C> &
             NoUnknownNestedKeys<C> &
             OneEndpointSpelling<C> &
+            NoCacheOnPaginate<C> &
             MultipartOnlyOnMultipartBody<C> &
             FlagPathInOutput<C> &
             NoWireBodyOnGraphql<C>,
