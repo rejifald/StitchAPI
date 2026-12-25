@@ -68,6 +68,13 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): `stitch serve` answers browser pages of its own origin only, under host names it
+  knows.** A request from a page of another origin gets a 403, and so does a `Host` other than an IP
+  address, `localhost`, `*.localhost` or the bound name. Name more with `allow: { origins, hosts }`, or
+  `--allow-origin` and `--allow-host`; an allowed origin gets CORS headers. Clients that are not browsers
+  need no change. A mounted `createServeHandler` checks `Host` only when `allow.hosts` is set. `serve()`
+  also reports a valid URL for an IPv6 address.
+
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and

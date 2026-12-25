@@ -437,7 +437,7 @@ const HELP = `stitch — one stitch definition, many front doors
 usage:
   stitch run <name> [--module <path>] [--trace[=console|<path>]] [--flags…]   run a stitch, stream JSONL events
   stitch trace [--file <path>] [--since 1h] [--name <x>] [--json]
-  stitch serve [--module <path>] [--port <n>] [--host <h>] [--disclose]   HTTP: POST /stitch/:name
+  stitch serve [--module <path>] [--port <n>] [--host <h>] [--allow-origin <o>] [--allow-host <h>] [--disclose]   HTTP: POST /stitch/:name
   stitch mcp [--module <path>] [--max-result <size>]         MCP over stdio (run_stitch)
   stitch diagram [--module <path>] [--name <name>]           Mermaid flowchart of the stitches
   stitch export --openapi [--module <path>] [--title <t>] [--api-version <v>]   emit an OpenAPI 3.1 spec
@@ -457,6 +457,10 @@ Every event the stitch emits is printed as one line of JSON on stdout. Tracing i
 by default (no side effects) — opt in with --trace or the STITCH_TRACE_* env vars.
 
 serve:
+  --allow-origin <o>   answer pages of this browser origin too (http://localhost:5173);
+                       repeatable. By default only the server's own origin is answered
+  --allow-host <h>     answer to this host name too (a container or proxy name); repeatable.
+                       IP addresses, localhost, *.localhost and --host need no entry
   --disclose   send a failed run's raw detail to callers; by default they get the status's
                reason phrase ("Bad Gateway"), and an SSE stream drops the upstream URL and
                each step's detail, so an upstream's wording or an internal hostname stays
@@ -620,7 +624,8 @@ function traceCommand(args: string[], io: CliIO): number {
     return 0;
 }
 
-// stitch serve [--module <path>] [--port <n>] [--host <h>] [--disclose] — expose the
+// stitch serve [--module <path>] [--port <n>] [--host <h>] [--allow-origin <o>]…
+// [--allow-host <h>]… [--disclose] — expose the
 // registry over HTTP and block until the process is signalled. `--disclose` sends a failure's
 // raw detail to callers instead of the status's reason phrase (`ServeOptions.disclose`).
 async function serveCommand(args: string[], io: CliIO): Promise<number> {
@@ -628,18 +633,41 @@ async function serveCommand(args: string[], io: CliIO): Promise<number> {
     let port: number | undefined;
     let host: string | undefined;
     let disclose: boolean | undefined;
+    const origins: string[] = [];
+    const hosts: string[] = [];
     for (let i = 0; i < args.length; i++) {
         const a = args[i];
         if (a === '--module' || a === '-m') modulePath = args[++i];
         else if (a === '--port' || a === '-p') port = Number(args[++i]);
         else if (a === '--host') host = args[++i];
         else if (a === '--disclose') disclose = true;
+        else if (a === '--allow-origin' || a === '--allow-host') {
+            const value = args[++i];
+            if (value === undefined || value.startsWith('-')) {
+                io.writeErr(`${a} needs a value\n`);
+                return 2;
+            }
+            (a === '--allow-origin' ? origins : hosts).push(value);
+        }
     }
 
     const registry = await loadRegistryOrReport(modulePath, io);
     if (registry === undefined) return 1;
 
-    const handle = await serve(registry, compact({ port, host, disclose }));
+    // Either list alone is a valid `allow`; with neither, the option is left out.
+    const allow =
+        origins.length || hosts.length ? { origins, hosts } : undefined;
+
+    let handle;
+    try {
+        handle = await serve(
+            registry,
+            compact({ port, host, disclose, allow }),
+        );
+    } catch (e) {
+        io.writeErr(`${(e as Error).message}\n`);
+        return 2;
+    }
     io.writeErr(
         `stitch serve listening on ${handle.url} — POST /stitch/:name\n`,
     );

@@ -63,6 +63,67 @@ the line falls and what the library still owns on the far side of it.
     [Capability, not credential](/docs/concepts/capability-not-credential).
 </Callout>
 
+## Which callers are answered
+
+A web page open in your browser can send requests to a server on your machine,
+so `serve` checks where a request comes from before it lists or runs anything. A
+refused request gets a `403`.
+
+- **Callers outside a browser** (curl, another server, another language) send no
+  `Origin` or `Sec-Fetch-Site` header and are answered. No `content-type` is
+  required.
+- **A browser** is answered on a page of the server's own origin, and when you
+  open a URL of the server yourself. A page of any other origin is refused, and
+  so are `Origin: null` and a link followed from another site.
+- **The `Host` header** has to name the server: an IP address, `localhost`, a
+  name ending in `.localhost`, or the name given as `--host`. The port is
+  ignored.
+
+To let a browser app on another origin call the server, name its origin. Its
+pages also get the CORS headers they need to read the reply:
+
+```bash
+stitch serve --allow-origin http://localhost:5173
+```
+
+To answer to another host name, such as the service name in a container network
+(`http://stitch:8787`) or the public name a reverse proxy passes on in `Host`,
+name the host:
+
+```bash
+stitch serve --host 0.0.0.0 --allow-host stitch
+```
+
+A proxy that puts its own target in `Host` (nginx with a plain `proxy_pass`, a dev
+proxy that changes the origin) hides the public name, so a page behind it counts as
+another origin. Name the public origin with `--allow-origin`, or have the proxy
+pass `Host` on.
+
+Both flags repeat. In code they are `allow.origins` and `allow.hosts`, each a
+string or a list:
+
+```ts
+import { me } from './stitches';
+
+import { serve } from 'stitchapi/serve';
+
+await serve(
+    { me },
+    { allow: { origins: 'http://localhost:5173', hosts: 'stitch' } },
+);
+```
+
+An origin is spelled out with its scheme and port. There is no wildcard, and an
+entry that cannot be read stops the server from starting.
+
+A handler you mount yourself with `createServeHandler` applies the origin rule,
+but it cannot know its public name, so it checks `Host` only when you give it
+`allow.hosts`. Give it that list unless something in front of it already checks
+`Host`.
+
+These rules are not authentication: a client outside a browser can send any
+header it likes.
+
 ## Failures
 
 A failed run answers with a non-2xx status and a JSON body of
@@ -148,7 +209,8 @@ await handle.close();
 underlying `server`, and a `close()` method. It binds `127.0.0.1:8787` by
 default; pass `{ port: 0 }` to let the OS pick an ephemeral port, and
 `{ disclose: true }` to send failure detail as described in
-[Failures](#failures).
+[Failures](#failures). `allow` is described in
+[Which callers are answered](#which-callers-are-answered).
 
 A served stitch is the same definition as the in-process
 [function surface](/docs/surfaces/function) and the
