@@ -1300,6 +1300,54 @@ describe('channel.window guards', () => {
         await ch.close();
     });
 
+    test.each([null, undefined])(
+        'while the thunk resolves to %s, emit and request fail and say why',
+        async (nothing) => {
+            const posts: { msg: unknown; origin: string }[] = [];
+            let mounted: Window | null | undefined = nothing;
+            const ch = channel.window({
+                target: () => mounted,
+                origins: 'https://app.example.com',
+            });
+            const why = /the target resolved to nothing/;
+            await expect(ch.emit('hi')({ body: 1 })).rejects.toThrow(why);
+            await expect(ch.request('ask')({ body: 1 })).rejects.toThrow(why);
+
+            // Resolved per post: once the frame mounts, the same channel delivers.
+            mounted = fakeWindow(posts);
+            await ch.emit('hi')({ body: 2 });
+            expect(posts).toHaveLength(1);
+            await ch.close();
+        },
+    );
+
+    test('a responder whose peer is gone when the handler ends drops the reply', async () => {
+        await withMessageListeners(async (deliver) => {
+            const HOST = 'https://app.example.com';
+            const posts: { msg: unknown; origin: string }[] = [];
+            const frame = fakeWindow(posts);
+            let mounted: Window | null = frame;
+            const ch = channel.window({
+                target: () => mounted,
+                origins: HOST,
+            });
+            let handled = false;
+            ch.respond('ask', () => {
+                mounted = null; // the frame unmounts mid-request
+                handled = true;
+                return 1;
+            });
+
+            deliver(HOST, { type: 'ask', id: 'a', payload: 0 }, frame);
+            await settle();
+
+            // A throw from the reply post would be an unhandled rejection, which fails the run.
+            expect(handled).toBe(true);
+            expect(posts).toEqual([]);
+            await ch.close();
+        });
+    });
+
     test('the scalar shorthand IS `{ to: X, from: [X] }` — same outbound address, same gate', async () => {
         // Same fake global for both, so the two channels see the same inbound stream. The
         // shorthand and the explicit envelope must agree on BOTH halves: where posts go, and
@@ -1654,7 +1702,7 @@ describe('channel.window is bound to its peer (several frames on one page)', () 
         async (_label, nothing) => {
             await withMessageListeners(async (deliver) => {
                 const ch = channel.window({
-                    target: () => nothing as unknown as Window,
+                    target: () => nothing,
                     origins: HOST,
                 });
                 const heard: unknown[] = [];
