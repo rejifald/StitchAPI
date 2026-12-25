@@ -271,6 +271,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **`cache` on a streaming stitch is announced.** A `sse` or `stream` stitch with `cache` set, its
+  own or a seam's, now emits one `progress` event per run with phase `cache` and detail
+  `bypass: streaming response`. It emitted nothing. The stream is still not cached.
 - **Schema fingerprints no longer give two different schemas one token.** A cache kept serving
   entries validated against the old schema after a change the walker did not read. An abstaining
   schema is not cached unless `cache.fingerprint` opts in. The `zfp2`, `vfp2` and `tbfp2` format
