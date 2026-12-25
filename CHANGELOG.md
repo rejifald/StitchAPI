@@ -265,6 +265,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **An aborted adapter call rejects with the signal's own reason.**
+  ([#708](https://github.com/rejifald/StitchAPI/issues/708)) `axiosAdapter` surfaced axios's
+  `canceled`, and `xhrAdapter` and `rnStreamAdapter` (`@stitchapi/react-native`) an error of their
+  own, so `abort(reason)` was lost on every transport but `fetch`. `rnStreamAdapter` also sent a
+  request whose signal was already aborted, and on a real `XMLHttpRequest` an abort mid-stream
+  closed the body as if it had finished.
 - **A trace sink that throws no longer fails the call it observes.** A throw from a sink's `handle`
   escaped into the run, so a full disk under `fileSink` failed the request; an async `handle` that
   rejected was an unhandled rejection. Both are now caught and warned about once per sink, naming the
