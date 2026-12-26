@@ -515,6 +515,8 @@ const HEADER_NAME_TABLE: readonly (readonly [string, boolean])[] = [
     ['x-request-id', false],
     ['if-none-match', false],
     ['x-author', false],
+    ['filter[x-acme-key]', true], // a query may spell a nested field in brackets
+    ['filter[cache-key]', false],
 ];
 
 describe('redactKeys — header names', () => {

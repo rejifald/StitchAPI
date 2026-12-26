@@ -5,6 +5,7 @@ import {
     KEY_FIXTURES,
     fixtureStitch,
 } from '../../query-core/test/support/key-fixtures';
+import { judgeNames } from '../../query-core/test/support/secret-names';
 import { swrKey, useStitchSWR } from '../src';
 import type { StitchLike } from '../src';
 
@@ -187,6 +188,8 @@ describe('swrKey — no secret leak in the cache key', () => {
         ['x-request-id', false],
         ['if-none-match', false],
         ['x-author', false],
+        ['filter[x-acme-key]', true], // a query may spell a nested field in brackets
+        ['filter[cache-key]', false],
     ])('header name table (mirrors core): %s → secret: %s', (name, secret) => {
         const getUser = unaryStitch(async () => 1, { name: 'getUser' });
         const [, keyInput] = swrKey(getUser, { headers: { [name]: 'value' } });
@@ -194,6 +197,19 @@ describe('swrKey — no secret leak in the cache key', () => {
             .headers;
         expect(REDACTED.test(String(headers[name]))).toBe(secret);
         expect(headers[name] === 'value').toBe(!secret);
+    });
+
+    test('names a secret exactly where core does', () => {
+        const { ours, core } = judgeNames((name) => {
+            const [, out] = swrKey(
+                unaryStitch(async () => 1),
+                {
+                    query: { [name]: 'value' },
+                },
+            );
+            return !JSON.stringify(out).includes('"value"');
+        });
+        expect(ours).toEqual(core);
     });
 
     // The parity pin against `@stitchapi/query-core`. Its `isSecretHeader` ends in

@@ -5,6 +5,7 @@ import * as api from '../src';
 import { createStitchQuery, stitchKey, stitchQueryOptions } from '../src';
 import type { StitchLike, StitchQuery } from '../src';
 import { KEY_FIXTURES, fixtureStitch } from './support/key-fixtures';
+import { judgeNames } from './support/secret-names';
 
 import { stitch as createStitch, graphql, secrets } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
@@ -563,12 +564,22 @@ describe('stitchKey.input()', () => {
         ['x-request-id', false],
         ['if-none-match', false],
         ['x-author', false],
+        ['filter[x-acme-key]', true], // a query may spell a nested field in brackets
+        ['filter[cache-key]', false],
     ])('header name table (mirrors core): %s → secret: %s', (name, secret) => {
         const out = stitchKey.input({ headers: { [name]: 'value' } }) as {
             headers: Record<string, unknown>;
         };
         expect(REDACTED.test(String(out.headers[name]))).toBe(secret);
         expect(out.headers[name] === 'value').toBe(!secret);
+    });
+
+    test('names a secret exactly where core does', () => {
+        const { ours, core } = judgeNames((name) => {
+            const out = stitchKey.input({ query: { [name]: 'value' } });
+            return !JSON.stringify(out).includes('"value"');
+        });
+        expect(ours).toEqual(core);
     });
 
     test("reuses core's secrets.has: secrets.register widens header redaction", () => {
