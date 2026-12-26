@@ -263,6 +263,47 @@ export function denoKvStore(
     const k = (key: string): DenoKvKey =>
         prefix === undefined ? [key] : [prefix, key];
 
+    // The one compare-and-set loop, shared by the four verbs that build a value on the stored one.
+    // Read the value and its versionstamp, ask `compute` what comes next, then commit it guarded by
+    // a `check` on that versionstamp: if another isolate committed first the versionstamp moved, the
+    // commit returns `ok: false`, and we re-read and compute again. `compute` therefore runs once per
+    // attempt and must not keep anything between calls. A step with no `write` commits nothing.
+    async function update<T>(
+        verb: 'increment' | 'reserve' | 'lease' | 'release',
+        key: string,
+        compute: (stored: unknown) => {
+            result: T;
+            write?: { value: unknown; expireIn: number | undefined };
+        },
+    ): Promise<T> {
+        const kk = k(key);
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+            const entry = await kv.get(kk);
+            const { result, write } = compute(entry.value);
+            if (!write) return result;
+            const { value, expireIn } = write;
+            const res = await kv
+                .atomic()
+                .check({ key: kk, versionstamp: entry.versionstamp })
+                .set(
+                    kk,
+                    value,
+                    expireIn === undefined ? undefined : { expireIn },
+                )
+                .commit();
+            if (res.ok) return result;
+            // Lost the race. Pause only when a curve is configured — the default
+            // re-reads immediately — and never after the final attempt, which
+            // would just delay the throw.
+            if (backoff && attempt < attempts) {
+                await sleep(backoffDelay(backoff, attempt, base, max));
+            }
+        }
+        throw new Error(
+            `@stitchapi/deno-kv: ${verb}(${key}) lost ${attempts} compare-and-set races`,
+        );
+    }
+
     const store: StitchStore = {
         async get(key) {
             const { value } = await kv.get(k(key));
@@ -294,11 +335,8 @@ export function denoKvStore(
             await kv.set(k(key), JSON.stringify(value), options);
         },
         async increment(key, ttl) {
-            // Atomic FIXED-window counter via compare-and-set. Read the current
-            // value + its versionstamp, then commit the next state guarded by a
-            // `check` on that versionstamp: if another isolate raced us, the
-            // versionstamp moved, the commit returns `ok: false`, and we re-read
-            // and retry — so N concurrent increments net exactly +N (the contract).
+            // Atomic FIXED-window counter via `update`'s compare-and-set, so N
+            // concurrent increments net exactly +N (the contract).
             //
             // The window is a `{ n, deadline }` envelope, NOT a bare number,
             // because Deno KV's `set` replaces the whole entry — including its
@@ -309,11 +347,9 @@ export function denoKvStore(
             // reset.) We store an absolute `deadline`, pinned at the window's
             // FIRST increment and never extended, and re-derive `expireIn` from
             // it on every commit so the fixed window always expires on time.
-            const kk = k(key);
-            for (let attempt = 1; attempt <= attempts; attempt++) {
-                const entry = await kv.get(kk);
+            return update('increment', key, (stored) => {
                 const now = Date.now();
-                const prev = asWindow(entry.value);
+                const prev = asWindow(stored);
                 // A window past its deadline (or an absent / legacy bare-number
                 // value) starts a fresh window at 1; an old bare counter thus
                 // self-heals into the envelope on its next increment. A `deadline` of
@@ -335,67 +371,40 @@ export function denoKvStore(
                 // Deno KV rejects `expireIn` of 0/negative; keep it ≥ 1 while the
                 // deadline is in the future. A windowless counter (deadline 0)
                 // writes without an expiry (matching `set`'s no-TTL path).
-                const options =
-                    deadline > 0
-                        ? { expireIn: Math.max(1, deadline - now) }
-                        : undefined;
-                const res = await kv
-                    .atomic()
-                    .check({ key: kk, versionstamp: entry.versionstamp })
-                    .set(kk, { n, deadline }, options)
-                    .commit();
-                if (res.ok) return n;
-                // Lost the race. Pause only when a curve is configured — the default
-                // re-reads immediately — and never after the final attempt, which
-                // would just delay the throw.
-                if (backoff && attempt < attempts) {
-                    await sleep(backoffDelay(backoff, attempt, base, max));
-                }
-            }
-            throw new Error(
-                `@stitchapi/deno-kv: increment(${key}) lost ${attempts} compare-and-set races`,
-            );
+                const expireIn =
+                    deadline > 0 ? Math.max(1, deadline - now) : undefined;
+                return {
+                    result: n,
+                    write: { value: { n, deadline }, expireIn },
+                };
+            });
         },
         async reserve(key, spacing, at, ttl) {
-            // The GCRA pacing cursor (ADR 0024), on the same compare-and-set loop `increment`
-            // uses: read the cell and its versionstamp, commit `max(now, cell) + spacing` guarded
-            // by a `check` on that versionstamp, retry if another isolate committed first. That
-            // guard is what makes the cell atomic FLEET-wide rather than per-isolate.
+            // The GCRA pacing cursor (ADR 0024): read the cell, commit `max(now, cell) + spacing`
+            // through `update`. Its versionstamp guard is what makes the cell atomic FLEET-wide
+            // rather than per-isolate.
             //
             // Simpler than `increment` above, and for the reason that made that one complicated:
             // Deno KV's `set` replaces the whole entry INCLUDING its expiry, which forced the
             // `{ n, deadline }` envelope there to stop a fixed window sliding on every write.
             // A cursor is supposed to slide — its TTL refreshes on every reservation — so the
             // replace-everything behaviour is exactly what is wanted and a bare number suffices.
-            const kk = k(key);
-            for (let attempt = 1; attempt <= attempts; attempt++) {
-                const entry = await kv.get(kk);
-                const cell = typeof entry.value === 'number' ? entry.value : 0;
+            return update('reserve', key, (stored) => {
+                const cell = typeof stored === 'number' ? stored : 0;
                 const grantAt = Math.max(at, cell);
-                const options =
-                    ttl != null && ttl > 0 ? { expireIn: ttl } : undefined;
-                const res = await kv
-                    .atomic()
-                    .check({ key: kk, versionstamp: entry.versionstamp })
-                    .set(kk, grantAt + spacing, options)
-                    .commit();
-                if (res.ok) return grantAt;
-                if (backoff && attempt < attempts) {
-                    await sleep(backoffDelay(backoff, attempt, base, max));
-                }
-            }
-            throw new Error(
-                `@stitchapi/deno-kv: reserve(${key}) lost ${attempts} compare-and-set races`,
-            );
+                const expireIn = ttl != null && ttl > 0 ? ttl : undefined;
+                return {
+                    result: grantAt,
+                    write: { value: grantAt + spacing, expireIn },
+                };
+            });
         },
         async lease(key, token, concurrency, ttl, at) {
-            // The counting semaphore (ADR 0025), on the same compare-and-set loop as the two verbs
-            // above. Held as a token→expiry record — Redis reaches for a sorted set here, and both
-            // satisfy the contract, which specifies behaviour rather than storage.
-            const kk = k(key);
-            for (let attempt = 1; attempt <= attempts; attempt++) {
-                const entry = await kv.get(kk);
-                const held = asLeases(entry.value);
+            // The counting semaphore (ADR 0025). Held as a token→expiry record — Redis reaches for
+            // a sorted set here, and both satisfy the contract, which specifies behaviour rather
+            // than storage.
+            return update('lease', key, (stored) => {
+                const held = asLeases(stored);
                 // Prune first and commit the pruning even when the answer is "full", so a failed
                 // attempt never leaves lapsed holders for the next caller to re-walk.
                 for (const [t, expiresAt] of Object.entries(held))
@@ -403,46 +412,31 @@ export function denoKvStore(
                 const got =
                     token in held || Object.keys(held).length < concurrency;
                 if (got) held[token] = at + ttl; // already there ⇒ a renewal, not a second slot
-                const res = await kv
-                    .atomic()
-                    .check({ key: kk, versionstamp: entry.versionstamp })
-                    .set(kk, held, { expireIn: leaseEntryExpireIn(held, at) })
-                    .commit();
-                if (res.ok) return got;
-                if (backoff && attempt < attempts) {
-                    await sleep(backoffDelay(backoff, attempt, base, max));
-                }
-            }
-            throw new Error(
-                `@stitchapi/deno-kv: lease(${key}) lost ${attempts} compare-and-set races`,
-            );
+                return {
+                    result: got,
+                    write: {
+                        value: held,
+                        expireIn: leaseEntryExpireIn(held, at),
+                    },
+                };
+            });
         },
         async release(key, token) {
-            const kk = k(key);
-            for (let attempt = 1; attempt <= attempts; attempt++) {
-                const entry = await kv.get(kk);
-                const held = asLeases(entry.value);
+            await update('release', key, (stored) => {
+                const held = asLeases(stored);
                 // Idempotent: a token that already lapsed (or was never held) is a no-op, and
                 // needs no commit at all.
-                if (!(token in held)) return;
+                if (!(token in held)) return { result: undefined };
                 delete held[token];
                 // The last token out leaves an empty record to lapse at once, rather than a delete:
                 // `DenoAtomicOperation` has no `delete`, and one outside the check could drop a
                 // lease another isolate has just taken.
                 const expireIn = leaseEntryExpireIn(held, Date.now());
-                const res = await kv
-                    .atomic()
-                    .check({ key: kk, versionstamp: entry.versionstamp })
-                    .set(kk, held, { expireIn })
-                    .commit();
-                if (res.ok) return;
-                if (backoff && attempt < attempts) {
-                    await sleep(backoffDelay(backoff, attempt, base, max));
-                }
-            }
-            throw new Error(
-                `@stitchapi/deno-kv: release(${key}) lost ${attempts} compare-and-set races`,
-            );
+                return {
+                    result: undefined,
+                    write: { value: held, expireIn },
+                };
+            });
         },
     };
     if (kv.close) {
