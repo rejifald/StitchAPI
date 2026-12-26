@@ -119,11 +119,8 @@ async function main(): Promise<void> {
         JSON.stringify(listed),
         '/auth/login',
     );
-    check(
-        'the base URL is NOT in list_stitches',
-        JSON.stringify(listed).includes(BASE),
-        false,
-    );
+    // Since #865 each row carries a URL-scrubbed `endpoint`, so the base URL is on the map too.
+    checkDiscloses('…and the base URL', JSON.stringify(listed), BASE);
 
     heading('C3 (c) — what `describe_stitch` discloses');
     const described = JSON.parse(
