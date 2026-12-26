@@ -74,7 +74,7 @@ async function main(): Promise<void> {
             },
             increment: (k, ttl) => {
                 touched.push(k);
-                return inner.increment(k, ttl);
+                return inner.increment!(k, ttl);
             },
             close: () => inner.close?.() ?? Promise.resolve(),
         };
@@ -288,7 +288,7 @@ async function main(): Promise<void> {
         );
         conformance.assert(report);
         check('(e) `conformance.store` on the BYO store → ok', report.ok, true);
-        check('(e) → rules passed', report.passed.length, 11);
+        check('(e) → rules passed', report.passed.length, 13);
         check('(e) → violations', report.violations.length, 0);
         note(
             '(e) → `redisStore` / `cloudflareKvStore` / `denoKvStore` implement this same interface',

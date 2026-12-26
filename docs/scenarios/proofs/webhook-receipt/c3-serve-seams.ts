@@ -90,7 +90,9 @@ async function main(): Promise<void> {
                 },
                 body: Uint8Array.from(delivery.raw),
             });
-            const parsed = (await res.json()) as { error?: string };
+            const parsed = (await res.json()) as {
+                error?: { status: number; message: string };
+            };
             check(
                 '(b) `body.max: 64` against a 130-byte delivery → status',
                 res.status,
@@ -98,7 +100,7 @@ async function main(): Promise<void> {
             );
             check(
                 '(b) → the rejection is about SIZE, not authenticity',
-                parsed.error?.includes('exceeds') ?? false,
+                parsed.error?.message.includes('exceeds') ?? false,
                 true,
             );
 

@@ -237,7 +237,7 @@ async function main(): Promise<void> {
             `${reactionLines} executable lines (all StitchAPI)`,
         );
 
-        check('(f) receipt half, executable lines', receiptTotal, 154);
+        check('(f) receipt half, executable lines', receiptTotal, 157);
         check('(f) reaction half, executable lines', reactionLines, 63);
         check(
             '(f) does the receipt half import anything from `stitchapi`?',

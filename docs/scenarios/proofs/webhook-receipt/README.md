@@ -5,7 +5,7 @@ Runnable evidence for the claims in [`../../webhook-receipt.md`](../../webhook-r
 **This is the first scenario whose answer is a boundary rather than a technique, and the boundary
 runs down the middle.** Receipt — arbitrary route, raw bytes, HMAC, replay window, fast ack — is
 **out of scope by design**. Reaction — fetch-on-receipt, the dedup ledger, the downstream write — is
-squarely in scope. C7 measures the split as a number: **154 executable lines the library does not
+squarely in scope. C7 measures the split as a number: **157 executable lines the library does not
 participate in, 63 it does.**
 
 Every script is standalone and offline. Where a claim is about a server, it starts a REAL
@@ -52,7 +52,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 | `c4-out-of-order.ts`         | does fetch-on-receipt make ordering moot?            | **PAYLOAD order yes, WRITE order no.** Converged `active/pro`; two concurrent handlers still landed on the older v2              |
 | `c5-dedup-ledger.ts`         | can `StitchStore` be the dedup ledger?               | **Yes, and the ownership is the other way round.** `get`+`set` triple-processed; `increment` processed exactly once              |
 | `c6-fast-ack.ts`             | does anything help with ack-now-process-later?       | **No, and `void call()` is a silent DROP.** The ack measured exactly 10 virtual seconds late through `serve`                     |
-| `c7-the-boundary.ts`         | the honest end-to-end answer, and its shape          | **154 lines of receipt / 63 of reaction** — 71% of the code is the half StitchAPI does not participate in                        |
+| `c7-the-boundary.ts`         | the honest end-to-end answer, and its shape          | **157 lines of receipt / 63 of reaction** — 71% of the code is the half StitchAPI does not participate in                        |
 
 ## Files
 
@@ -150,7 +150,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 - **Durability is the real gap in the default, and the swap is first-class.**
   `memoryStore.close()` is `data.clear()` (store.ts:59-61) — the ledger did **not** survive, so a
   deploy inside the retry window re-processes every event still being retried. A BYO durable store
-  over the same interface survived a restart and passed **all 11 rules** of `conformance.store`
+  over the same interface survived a restart and passed **all 13 rules** of `conformance.store`
   (testing.ts:185) with **0 violations**; `redisStore` / `cloudflareKvStore` / `denoKvStore` are that
   interface.
 - **C6's finding is a silent data-loss bug in the obvious workaround.** `void call(input)` — the
@@ -173,7 +173,7 @@ interpret → result`, nothing matching `/queue|background|detach|ack|defer|asyn
   acked **200** and converged on `active/pro` with the guard rejecting `[2]`; the provider's duplicate
   acked **200 at a cost of 0 API calls**, with exactly one `Idempotency-Key` (`evt_updated`) ever
   reaching the downstream write — two independent guards, both fired.
-- **The boundary, as a number.** Receipt: **154 executable lines** (96 of `node:http` server + 58 of
+- **The boundary, as a number.** Receipt: **157 executable lines** (99 of `node:http` server + 58 of
   `node:crypto` signature verification), importing **nothing** from `stitchapi` at runtime — its one
   reference is `import type { StitchStore }`. Reaction: **63 executable lines**, almost all config.
   **71% of the code is the half StitchAPI does not participate in**, and by concern the split is

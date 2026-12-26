@@ -16,7 +16,7 @@ Escalated: [`issue-drafts/void-call-drops-work.md`](issue-drafts/void-call-drops
 | C4 — fetch-on-receipt               | partly           | payload order moot (converged, 2 calls / 2 events); **write order is not** (concurrent v2/v3 landed on v2); `.deleted` → 404, indistinguishable from never-existed    |
 | C5 — `StitchStore` as dedup ledger  | PASS             | 3 deliveries → 1 side effect; `get`+`set` under concurrency → **[true,true,true]**, `increment` → **[true,false,false]**                                              |
 | C6 — fast 2xx                       | **no**           | no queue/detach stage; `serve` acked only at attempt 3 after **exactly 10 virtual seconds**; `void call(input)` → **0 HTTP calls, 0 errors**                          |
-| C7 — the boundary as a number       | PASS             | receipt **154 lines, zero `stitchapi` runtime imports**; reaction **63 lines**, mostly config                                                                         |
+| C7 — the boundary as a number       | PASS             | receipt **157 lines, zero `stitchapi` runtime imports**; reaction **63 lines**, mostly config                                                                         |
 
 **The capture's framing held, which is a first — but three things it missed matter.** It
 predicted `serve` wouldn't work and asked for the boundary to be stated precisely. Right. What

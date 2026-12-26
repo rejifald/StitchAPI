@@ -85,7 +85,7 @@ config rather than handler code.
 
 The **dedup ledger** is also first-class, and the store is yours to supply — `redisStore`,
 `cloudflareKvStore` and `denoKvStore` all implement the same interface, so durability is a
-one-line change and `conformance.store` proves a BYO one conforms (measured: all 11 rules, 0
+one-line change and `conformance.store` proves a BYO one conforms (measured: all 13 rules, 0
 violations).
 
 <Callout type="warn">
@@ -106,7 +106,7 @@ timestamp (`400 stale`, zero side effects), converges a reversed pair, and acks 
 
 | half         | lines                                  | what it is                                                        |
 | ------------ | -------------------------------------- | ----------------------------------------------------------------- |
-| **Receipt**  | **154** (96 server + 58 `node:crypto`) | imports _nothing_ from `stitchapi` at runtime — one `import type` |
+| **Receipt**  | **157** (99 server + 58 `node:crypto`) | imports _nothing_ from `stitchapi` at runtime — one `import type` |
 | **Reaction** | **63**                                 | almost all config: one seam, two stitches, a 4-line version guard |
 
 **71% of the code by line, 100% by concern, is the half StitchAPI does not participate in.**
