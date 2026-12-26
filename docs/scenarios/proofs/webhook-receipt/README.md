@@ -47,7 +47,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 | Script                       | Question                                             | Measured                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `c1-serve-raw-body.ts`       | can `serve` receive a signed webhook?                | **No — 404 at all five paths tried**, body already `JSON.parse`d, and the signature header dropped entirely                      |
-| `c2-no-inbound-primitive.ts` | is there ANY inbound-signature primitive?            | **No.** 89 runtime exports, 0 matches; the only near-misses are the BYO-plugin conformance kit. The one HMAC signs OUTBOUND only |
+| `c2-no-inbound-primitive.ts` | is there ANY inbound-signature primitive?            | **No.** 87 runtime exports, 0 matches; the only near-misses are the BYO-plugin conformance kit. The one HMAC signs OUTBOUND only |
 | `c3-serve-seams.ts`          | is there a seam — surface, hook, `ServeBodyOptions`? | **No.** The mount point that exists is defeated by verifying: reading the stream leaves `readBody` hanging                       |
 | `c4-out-of-order.ts`         | does fetch-on-receipt make ordering moot?            | **PAYLOAD order yes, WRITE order no.** Converged `active/pro`; two concurrent handlers still landed on the older v2              |
 | `c5-dedup-ledger.ts`         | can `StitchStore` be the dedup ledger?               | **Yes, and the ownership is the other way round.** `get`+`set` triple-processed; `increment` processed exactly once              |
@@ -90,7 +90,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 - **A form-encoded provider cannot be received at all.** Slack signs an
   `application/x-www-form-urlencoded` body; `serve` answered **400 `invalid JSON body`** before any
   of the above could matter.
-- **C2 by enumeration rather than grep.** Importing all six public entry points and filtering 89
+- **C2 by enumeration rather than grep.** Importing all six public entry points and filtering 87
   runtime exports for `/verif|hmac|signature|webhook|…/` returned **nothing** — the enumeration
   descends one level into namespace exports, so no member hides behind one. The only names that
   ever matched are the BYO-plugin conformance verifiers, now spelled `conformance.store`,
@@ -151,8 +151,9 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   `memoryStore.close()` is `data.clear()` (store.ts:59-61) — the ledger did **not** survive, so a
   deploy inside the retry window re-processes every event still being retried. A BYO durable store
   over the same interface survived a restart and passed **all 13 rules** of `conformance.store`
-  (testing.ts:185) with **0 violations**; `redisStore` / `cloudflareKvStore` / `denoKvStore` are that
-  interface.
+  (testing.ts:185) with **0 violations**. `redisStore` and `denoKvStore` have the `increment` the
+  ledger needs. The verb is optional, and `conformance.store` skips the counter rules for a store
+  without it: a store with only `get` and `set` passed **8 rules** and still reported `ok`.
 - **C6's finding is a silent data-loss bug in the obvious workaround.** `void call(input)` — the
   spelling anyone writes to ack-then-continue — made **0 HTTP calls and raised 0 errors**. A stitch
   call is a lazy thenable that starts on `.then` (stitch.ts:729,781), so the work is dropped after

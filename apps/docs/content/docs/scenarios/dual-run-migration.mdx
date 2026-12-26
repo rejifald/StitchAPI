@@ -115,7 +115,7 @@ base URL, and they are usually on the same host.
    `unhandledRejection` — the dual-run silently compares nothing. Same root cause as
    [#660](https://github.com/rejifald/StitchAPI/issues/660); `void v2.safe(input)` is the spelling
    that works.
-4. **No response-vs-response comparator is reachable.** Of 33 root exports the only
+4. **No response-vs-response comparator is reachable.** Of 29 root exports the only
    comparison-shaped one is `drift()`, which takes a _schema_. The real primitives exist —
    `diff(before, after)` and `classifyDiff(a, b, opts)` — and neither is exported from any of the
    20 subpaths. A hand-written replacement is 23 lines, and is **better** for this: `classifyDiff`

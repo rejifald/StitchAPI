@@ -78,10 +78,15 @@ async function main(): Promise<void> {
             pay.distinctKeys(),
             1,
         );
-        checkSeq(
-            '(a) key seen by hooks.onRequest, per attempt (uuid elided)',
-            sent.map((k) => k.slice(0, 8)),
-            [sent[0]?.slice(0, 8), sent[0]?.slice(0, 8), sent[0]?.slice(0, 8)],
+        check(
+            '(a) the first key hooks.onRequest saw is a UUID',
+            /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(sent[0] ?? ''),
+            true,
+        );
+        check(
+            '(a) hooks.onRequest saw the key that reached the wire, on every attempt',
+            JSON.stringify(sent) === JSON.stringify(pay.keys()),
+            true,
         );
         checkSeq(
             '(a) arrival time per attempt (virtual seconds from t0)',

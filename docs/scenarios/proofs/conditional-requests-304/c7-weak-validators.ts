@@ -9,8 +9,8 @@
 //
 // StitchAPI has no ETag code at all (`grep -r 'If-None-Match\|304' packages/core/src` finds nothing;
 // the sole `ETag` mention is fingerprint.ts:53, a comment about strong/weak SCHEMA fingerprints).
-// Headers are a plain `Record<string, string>` merged at engine.ts:232 and handed to the transport
-// untouched. That absence is exactly why this passes.
+// Header VALUES ride in a plain `Record<string, string>` from the config to the transport untouched.
+// That absence is exactly why this passes. Header NAMES are lower-cased on the way, see (d).
 //
 //   pnpm exec tsx docs/scenarios/proofs/conditional-requests-304/c7-weak-validators.ts
 import { fetchAdapter, stitch } from '../../../../packages/core/src/index';
@@ -73,7 +73,7 @@ async function main(): Promise<void> {
         );
         note(
             '(a) → the `W/` prefix is neither stripped nor re-quoted',
-            'headers are a plain Record merged at engine.ts:232 and handed to the transport untouched',
+            'header values ride in a plain Record to the transport untouched',
         );
     }
 
@@ -135,38 +135,70 @@ async function main(): Promise<void> {
         check('(c) multi-tag list survives', sent[1], list);
     }
 
-    // ── (d) header NAME casing is preserved too, and never normalised ─────────────────────────
-    // Worth pinning: the engine merges `cfg.headers` and `input.headers` with a plain spread
-    // (engine.ts:232) and does no case folding, so `if-none-match` and `If-None-Match` are two
-    // DIFFERENT keys in the outgoing record. A server reads them the same way; a `delete` in a
-    // hook does not.
+    // ── (d) header NAMES are lower-cased, but only those written before auth and hooks ─────────
+    // `buildRequest` folds every name from `cfg.headers`, `input.headers` and the surface to lower
+    // case as its last step on the headers. Auth and hooks run after it, so a hook has to address
+    // the lower-case name, and a name that a hook or a custom strategy writes goes out as spelled.
     {
         const clock = manualClock();
         const api = new FakeEtagApi({ clock, weak: true });
-        const seenKeys: string[][] = [];
-        const issues = stitch({
+        const transport = api.adapter();
+        const seenByHook: string[][] = [];
+        const sent: string[][] = [];
+        const recording: typeof transport = (req) => {
+            sent.push(Object.keys(req.headers));
+            return transport(req);
+        };
+        const configured = stitch({
             url: api.url,
-            adapter: api.adapter(),
+            adapter: recording,
             clock,
-            headers: { 'if-none-match': 'W/"v1"' },
+            headers: { 'If-None-Match': 'W/"v1"' },
             hooks: {
                 onRequest: (ctx) => {
-                    // The obvious "clear it" line, written against the OTHER casing.
+                    seenByHook.push(Object.keys(ctx.req?.headers ?? {}));
+                    // The obvious "clear it" line, written in the casing the config used.
                     delete ctx.req?.headers['If-None-Match'];
-                    seenKeys.push(Object.keys(ctx.req?.headers ?? {}));
                 },
             },
         });
-        await issues.safe({});
+        await configured.safe({});
         checkSeq(
-            '(d) outgoing header keys after the delete',
-            seenKeys[0] ?? [],
+            '(d) a configured `If-None-Match`, as the hook sees it',
+            seenByHook[0] ?? [],
+            ['if-none-match'],
+        );
+        checkSeq(
+            '(d) header names sent after `delete headers["If-None-Match"]`',
+            sent[0] ?? [],
             ['if-none-match'],
         );
         checkSeq('(d) validator still on the wire', api.validators, ['W/"v1"']);
+
+        const late = stitch({
+            url: api.url,
+            adapter: recording,
+            clock,
+            auth: {
+                apply: (req) => {
+                    req.headers['X-From-Auth'] = '1';
+                },
+            },
+            hooks: {
+                onRequest: (ctx) => {
+                    if (ctx.req) ctx.req.headers['X-From-Hook'] = '1';
+                },
+            },
+        });
+        await late.safe({});
+        checkSeq(
+            '(d) names a custom strategy and a hook wrote, as sent',
+            sent[1] ?? [],
+            ['X-From-Auth', 'X-From-Hook'],
+        );
         note(
-            '(d) → `delete headers["If-None-Match"]` does NOT remove `headers["if-none-match"]`',
-            'the engine never case-folds request header names (engine.ts:232), so a hook must match the casing it set',
+            '(d) → `delete headers["If-None-Match"]` does NOT remove a validator the config set',
+            'the engine lower-cased it to `if-none-match` before the hook ran, so a hook must use the lower-case name; what auth or a hook writes afterwards is not folded',
         );
     }
 
@@ -198,7 +230,7 @@ async function main(): Promise<void> {
 
     finish(
         'C7',
-        'YES — byte-exact, in both directions, through both transports. A weak-validator server round-trips as `["(none)", "W/\\"v1.t1\\"", "W/\\"v1.t1\\""]` on the wire with statuses `[200,304,200]`, the 304 poll yielding version 1 and the post-mutation poll version 2; the strong server on the identical code path sends `"v1.t1"`. Through the REAL `fetchAdapter` with an injected `fetch`, the header the transport handed to `fetch` was measured as `W/"v1"` and the response ETag read back as `W/"v1"`; a multi-tag list `W/"v1", "v2", W/"v3"` also survived whole. Because the client never touches the tag, the SERVER gets to apply RFC 9110’s weak comparison: sending the strong form `"v1.t1"` for a representation whose validator was minted `W/"v1.t1"` was measured as a 304. The reason all of this works is that there is nothing to survive: StitchAPI has NO ETag/`If-None-Match`/304 code anywhere in `packages/core/src` (the only `ETag` mention is fingerprint.ts:53, a comment about SCHEMA fingerprints), and request headers are a plain `Record<string, string>` merged with a spread at engine.ts:232. That same absence has a sharp edge, measured separately: header names are never case-folded, so `delete ctx.req.headers["If-None-Match"]` does not remove a validator that was set as `"if-none-match"` — measured, the key survived the delete and `W/"v1"` still went out',
+        'YES — byte-exact, in both directions, through both transports. A weak-validator server round-trips as `["(none)", "W/\\"v1.t1\\"", "W/\\"v1.t1\\""]` on the wire with statuses `[200,304,200]`, the 304 poll yielding version 1 and the post-mutation poll version 2; the strong server on the identical code path sends `"v1.t1"`. Through the REAL `fetchAdapter` with an injected `fetch`, the header the transport handed to `fetch` was measured as `W/"v1"` and the response ETag read back as `W/"v1"`; a multi-tag list `W/"v1", "v2", W/"v3"` also survived whole. Because the client never touches the tag, the SERVER gets to apply RFC 9110’s weak comparison: sending the strong form `"v1.t1"` for a representation whose validator was minted `W/"v1.t1"` was measured as a 304. The reason all of this works is that there is nothing to survive: StitchAPI has NO ETag/`If-None-Match`/304 code anywhere in `packages/core/src` (the only `ETag` mention is fingerprint.ts:53, a comment about SCHEMA fingerprints), and header values ride in a plain `Record<string, string>` that nothing rewrites. Header NAMES are another matter, measured separately: the engine lower-cases them before auth and hooks run, so `delete ctx.req.headers["If-None-Match"]` in a hook does not remove a validator the config set as `"If-None-Match"` — measured, the hook saw `if-none-match`, the key survived the delete and `W/"v1"` still went out. A name that a custom auth strategy or a hook writes after that is sent as spelled',
     );
 }
 

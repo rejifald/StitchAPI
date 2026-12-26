@@ -206,10 +206,11 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   Stripe does) is invisible to the caller; one that signals it in the body rides `error.body` for free.
   Capturing a header takes `hooks.onResponse` or a custom `Surface.interpret`.
 - **No event carries the idempotency key.** The `start` event is
-  `{type, name, method, url, input, at, spanId, traceId}` (types.ts:1306-1320) — no headers. So a
-  caller using the default random key **cannot learn which key their lost request carried**, which
-  makes the standard "ask the vendor about key X" recovery impossible by construction. `hooks.onRequest`
-  is the only seam that sees it; a `keyOf` key can simply be recomputed.
+  `{type, name, method, url, input, surface, transport, at, spanId, traceId}` (types.ts:1624-1657),
+  with no headers. So a caller using the default random key **cannot learn which key their lost
+  request carried**, which makes the standard "ask the vendor about key X" recovery impossible by
+  construction. `hooks.onRequest` is the only seam that sees it; a `keyOf` key can simply be
+  recomputed.
 - **Pagination mints a NEW key per page.** `buildRequest` is called per page (engine.ts:936,940), so
   `applyIdempotency` runs again each time: measured in C1 (e) — 3 pages, **3 distinct keys**. Harmless
   for a read; a paginated write surface with `idempotency: true` would be dedupe-free after page 1.

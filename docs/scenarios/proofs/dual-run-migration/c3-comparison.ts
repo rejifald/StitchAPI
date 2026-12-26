@@ -195,7 +195,7 @@ async function main(): Promise<void> {
 
   So the answer is not "there is no comparison primitive". There are TWO, both of them exactly the
   right shape — \`diff\` takes two arbitrary values, and \`classifyDiff\` adds the declarative
-  \`ignore\` grammar C4 needs — and NEITHER is exported from any of the 17 public subpaths. A
+  \`ignore\` grammar C4 needs — and NEITHER is exported from any of the 20 public subpaths. A
   consumer doing this today either vendors ~20 lines of comparator or reaches into \`src/\`.
 `);
 

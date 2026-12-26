@@ -40,7 +40,7 @@ And three things go against it:
   control's 81**, for identical output. The first scenario in this pass where that happens.
 
 Every script is standalone and offline. Each prints one `PASS`/`FAIL` line and exits non-zero on
-failure. **178 checks across 8 scripts.**
+failure. **180 checks across 8 scripts.**
 
 ## Run them
 
@@ -82,7 +82,7 @@ the whole table with `pnpm exec tsx docs/scenarios/proofs/deprecation-headers/c1
 | `.report()`             | **no**   | the above + `{ attempts, timing, config, cache }` — 9 keys              | —                                            |
 | `.report().config`      | **no**   | the **request** config (its `headers` are the ones you _sent_)          | —                                            |
 | `.stream()`             | **no**   | 4 events, **18 distinct keys**, none a header                           | —                                            |
-| `TraceSink.handle`      | **no**   | the same events; `ctx` is `{ name, spanId, traceId }`                   | —                                            |
+| `TraceSink.handle`      | **no**   | the same events; `ctx` is `{ name, spanId, traceId, parentSpanId? }`    | —                                            |
 | `StitchError`           | **no**   | `{ attempts, name, status, url }` + non-enumerable `body` (scenario 15) | —                                            |
 | `transform(body)`       | **no**   | one argument, and it is the body                                        | —                                            |
 | `pick` / `output`       | **no**   | operate on the value, downstream of the body                            | —                                            |

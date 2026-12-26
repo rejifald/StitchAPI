@@ -61,10 +61,15 @@ async function main(): Promise<void> {
             [],
         );
         checkSeq(
-            '(a) token grammars that carry a `parse`',
-            (['duration', 'rate', 'size'] as const).filter(
-                (k) => typeof publicApi[k]?.parse === 'function',
-            ),
+            '(a) exports of any name that carry a `parse` function',
+            Object.entries(publicApi)
+                .filter(
+                    ([, value]) =>
+                        typeof (value as { parse?: unknown } | undefined)
+                            ?.parse === 'function',
+                )
+                .map(([name]) => name)
+                .sort(),
             ['duration', 'rate', 'size'],
         );
         check(

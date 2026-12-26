@@ -350,7 +350,7 @@ async function main(): Promise<void> {
         );
         check(
             '(e) did the budget fire?',
-            r.error?.name === 'TimeoutError',
+            (r.error?.cause as Error | undefined)?.name === 'TimeoutError',
             false,
         );
         check('(e) what ended the run instead', r.error?.message, 'InProgress');

@@ -1,7 +1,7 @@
 # Scenario: the customer data you didn't mean to log
 
 **Researched:** 2026-08-05 · **Re-measured:** 2026-08-15 (post-rebase: Zod 4 #589, input-shaping
-#663) · **Status:** ✅ verified (8 claims, 206 checks, offline) · page shipped
+#663) · **Status:** ✅ verified (8 claims, 211 checks, offline) · page shipped
 **Slug:** `pii-in-the-logs`
 
 ---
@@ -117,7 +117,7 @@ key does anything about it.
 
 ## Verification result
 
-**All 8 claims verified**, 206 checks across 8 scripts, re-run by me before writing up and again
+**All 8 claims verified**, 211 checks across 8 scripts, re-run by me before writing up and again
 on the 2026-08-15 re-measure.
 
 | Claim                             | Verdict                                                                                                             |

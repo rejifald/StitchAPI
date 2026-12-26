@@ -3,7 +3,7 @@
 **Researched:** 2026-08-05 · **Status:** VERIFIED — achievable with user code · page shipped
 **Slug:** `deprecation-headers`
 
-**Verification:** 8 proof scripts (178 checks), run offline, in
+**Verification:** 8 proof scripts (180 checks), run offline, in
 [`proofs/deprecation-headers/`](proofs/deprecation-headers/). Published page:
 [`scenarios/deprecation-headers.mdx`](../../apps/docs/content/docs/scenarios/deprecation-headers.mdx).
 Escalated: [`issue-drafts/hooks-can-rewrite-the-call.md`](issue-drafts/hooks-can-rewrite-the-call.md).

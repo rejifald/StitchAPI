@@ -52,7 +52,7 @@ cannot ask a human, and code-mode puts a read and a refund behind the same tool 
 cannot either.
 
 Every script is standalone and offline. Each prints one `PASS`/`FAIL` line and exits non-zero on
-failure. **181 checks across 8 scripts.**
+failure. **186 checks across 8 scripts.**
 
 ## Run them
 

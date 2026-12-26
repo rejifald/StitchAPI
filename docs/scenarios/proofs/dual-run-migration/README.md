@@ -106,7 +106,7 @@ Scenario 19 measured that `manualClock()` does **not** drive `timeout.total`, `c
 | -------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
 | [`c1-shadow-isolation.ts`](c1-shadow-isolation.ts) | **PARTIAL** — 1 of 5 channels safe by default | 5 circuit configurations: primary got 1, 1, **0**, **0**, 1 requests     |
 | [`c2-different-inputs.ts`](c2-different-inputs.ts) | **CONFIRMED**                                 | the shadow's literal URL: `/v2/customers` — no id at all                 |
-| [`c3-comparison.ts`](c3-comparison.ts)             | **PARTIAL**                                   | 17 public subpaths, 0 of them export a value-vs-value comparator         |
+| [`c3-comparison.ts`](c3-comparison.ts)             | **PARTIAL**                                   | 20 public subpaths, 0 of them export a value-vs-value comparator         |
 | [`c4-relevancy.ts`](c4-relevancy.ts)               | **MEASURED**                                  | 7 raw diff ops per call on a _correct_ v2; 6 benign                      |
 | [`c5-writes.ts`](c5-writes.ts)                     | **NO GUARD EXISTS**                           | 3 shadow write attempts, 0 reached the wire behind an 8-line adapter     |
 | [`c6-cutover.ts`](c6-cutover.ts)                   | **PARTIAL**                                   | a thunk moves origin _and_ path; input shape and `output` it cannot move |
