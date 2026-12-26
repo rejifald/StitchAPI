@@ -34,7 +34,7 @@ function spyStore(): StitchStore & { keys: string[] } {
         },
         increment: (k, ttl) => {
             keys.push(k);
-            return inner.increment(k, ttl);
+            return inner.increment!(k, ttl);
         },
     };
 }
