@@ -94,8 +94,9 @@ OTLP.
 ## What StitchAPI does not solve
 
 1. **`sensitive: true` does not mean "do not log".** It changed the leak at **1 of 11**
-   destinations — the cache. Across all of `packages/core/src` there is exactly **one** read of
-   the value, `engine.ts:1051`, inside `ensureCache`. No sink, no trace module and no event
+   destinations — the cache. Across all of `packages/core/src` there are **two** reads of the
+   value, both about the cache: one keeps the response out of it, and one mutes the
+   "cache bypassed" notice on a streaming call. No sink, no trace module and no event
    builder mentions it. It means _do not persist this to the cache_, and while it is set the
    JSONL sink still writes the full body to disk. It also survives onto the public `__config`, so
    `.report()` prints `"sensitive":true` beside the record it did not protect.

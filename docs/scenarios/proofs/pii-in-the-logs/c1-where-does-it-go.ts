@@ -37,6 +37,7 @@ import {
     leakRow,
     note,
     printLeakTable,
+    scan,
 } from './harness';
 
 const ALL = SENTINELS.map((s) => s.code);
@@ -372,9 +373,14 @@ async function main(): Promise<void> {
             0,
         );
         check(
-            '`body` is still an own ENUMERABLE property of the live error',
+            '`body` is no longer an own ENUMERABLE property of the live error',
             Object.keys(err ?? {}).includes('body'),
-            true,
+            false,
+        );
+        check(
+            '…though `err.body` still holds the whole record',
+            scan(bytesOf(err?.body)).size,
+            ALL.length,
         );
         check(
             'but `toJSON` keeps it off the JSON view',
@@ -392,7 +398,7 @@ async function main(): Promise<void> {
             Object.keys(JSON.parse(JSON.stringify(err)) as object).join(','),
         );
         note(
-            '→ MEASURED BEFORE #873, the sharpest single row in the table: `err.stack` and `String(err)` were clean but `JSON.stringify(err)` carried all 7, because `StitchError` assigns `this.body` in its constructor, which makes it an own enumerable property, and every structured logger reaches for `JSON.stringify`; the `message` is NON-enumerable (the `Error` base sets it), so the JSON was `{"name","status","attempts","body"}` — the payload survived and the human-readable part did not. `StitchError.toJSON` now emits `{ name, message, status?, attempts, url? }` with URL credentials scrubbed and no `body`. What it does not cover: a logger that never calls `toJSON` — pino\'s `err` serializer copies enumerable properties — still writes `err.body`; the live property stays, and #893 tracks making it non-enumerable',
+            '→ MEASURED BEFORE #873, the sharpest single row in the table: `err.stack` and `String(err)` were clean but `JSON.stringify(err)` carried all 7, because `StitchError` assigns `this.body` in its constructor, which makes it an own enumerable property, and every structured logger reaches for `JSON.stringify`; the `message` is NON-enumerable (the `Error` base sets it), so the JSON was `{"name","status","attempts","body"}` — the payload survived and the human-readable part did not. `StitchError.toJSON` now emits `{ name, message, status?, attempts, url? }` with URL credentials scrubbed and no `body`. A logger that never calls `toJSON` — pino\'s `err` serializer copies enumerable properties — used to write `err.body` anyway; #893 made the live property non-enumerable, so it no longer does, and `err.body` still reads it',
         );
         const evt = sink.of('error') as StitchEvent | undefined;
         const evRow = leakRow(
