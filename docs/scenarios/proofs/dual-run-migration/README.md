@@ -166,7 +166,7 @@ what `ignore` hid.
 | `diff(before, after)`      | value vs value                    | `packages/core/src/diff.ts` — source only  |
 
 The comparison primitive is not missing. It exists **twice**, in exactly the right shape, and neither
-copy is exported from any of the 17 subpaths in the package `exports` map. `classifyDiff` is also the
+copy is exported from any of the 20 subpaths in the package `exports` map. `classifyDiff` is also the
 wrong tool for a regression report even when reached: it renders the planted `balance_cents`
 regression as the detail `"number -> number"`, a type delta with no numbers in it.
 
