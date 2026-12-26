@@ -379,7 +379,7 @@ async function main(): Promise<void> {
         );
         check(
             '…though `err.body` still holds the whole record',
-            scan(bytesOf(err?.body)).size,
+            scan(bytesOf(err?.body), SENTINELS).size,
             ALL.length,
         );
         check(
