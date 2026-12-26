@@ -62,7 +62,7 @@ async function main(): Promise<void> {
             retry: { attempts: 3, on: [500, 503], backoff: BACKOFF },
             hooks: {
                 onRequest: ({ req }) => {
-                    sent.push(req?.headers['Idempotency-Key'] ?? '(absent)');
+                    sent.push(req?.headers['idempotency-key'] ?? '(absent)');
                 },
             },
             clock,

@@ -146,8 +146,8 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   (resilience.ts:21,228); `errEvt` (engine.ts:378-396) reduces it to a message on the event **and pins
   the live instance**, which `rebuildError` (handle.ts) re-attaches as `cause` on the rebuilt
   `StitchError`. Measured: `error.cause.constructor.name === 'TimeoutError'` at the caller, and
-  `hooks.onError` is handed the same instance (`TimeoutError/Error` — note `.name` is `'Error'`, the
-  class never sets it). `TimeoutError` is still not exported from any public entry point (only
+  `hooks.onError` is handed the same instance (`TimeoutError/TimeoutError` — `.name` is set since
+  #899). `TimeoutError` is still not exported from any public entry point (only
   `RateLimitError` is, index.ts:86), so "was this a timeout?" is the structural check
   `err.cause?.constructor.name === 'TimeoutError'` — no longer a string test on the message. What
   `cause` cannot say is which side of the wire the request died on: both C7 cases carry the same one.
