@@ -9,8 +9,8 @@
 //
 // It is not reachable. `resilience.ts` is not an export subpath (packages/core/package.json lists
 // `.`, `./serve`, `./mcp`, `./testing`, … and no `./resilience`), and `index.ts` re-exports only
-// `RateLimitError` from it. The three date-ish helpers the barrel DOES export — `parseDuration`,
-// `parseBytes`, `parseRate` — parse durations, sizes and rates, and none of them parses a date.
+// `RateLimitError` from it. The three date-ish parsers the barrel DOES export — `duration.parse`,
+// `size.parse`, `rate.parse` — parse durations, sizes and rates, and none of them parses a date.
 //
 // So both parsers are hand-rolled, and the sf-date one has a trap in it: `Date.parse('@1735689600')`
 // is `NaN`, so the obvious one-liner silently reports "no deprecation" for the RFC 9745 spelling.
@@ -55,29 +55,36 @@ async function main(): Promise<void> {
         const exported = Object.keys(publicApi).filter((k) =>
             k.startsWith('parse'),
         );
-        checkSeq('(a) `parse*` exports on the public barrel', exported.sort(), [
-            'parseBytes',
-            'parseDuration',
-            'parseRate',
-        ]);
+        checkSeq(
+            '(a) `parse*` exports on the public barrel',
+            exported.sort(),
+            [],
+        );
+        checkSeq(
+            '(a) token grammars that carry a `parse`',
+            (['duration', 'rate', 'size'] as const).filter(
+                (k) => typeof publicApi[k]?.parse === 'function',
+            ),
+            ['duration', 'rate', 'size'],
+        );
         check(
             '(a) is `parseRetryAfter` among them?',
             'parseRetryAfter' in publicApi,
             false,
         );
-        // The three that ARE exported, pointed at a date. None of them is for this.
+        // The ones that ARE exported, pointed at a date. None of them is for this.
         check(
-            '(a) `parseDuration` on an HTTP-date',
-            publicApi.parseDuration('Thu, 01 Jan 2026 00:00:00 GMT'),
+            '(a) `duration.parse` on an HTTP-date',
+            publicApi.duration.parse('Thu, 01 Jan 2026 00:00:00 GMT'),
             undefined,
         );
         check(
-            '(a) `parseDuration` on an sf-date',
-            publicApi.parseDuration('@1735689600'),
+            '(a) `duration.parse` on an sf-date',
+            publicApi.duration.parse('@1735689600'),
             undefined,
         );
         note(
-            '(a) → `parseDuration`/`parseBytes`/`parseRate` parse `"30s"`, `"5mb"`, `"2/s"`. A date is not a duration, and nothing in the barrel reads one',
+            '(a) → `duration`/`size`/`rate` parse `"30s"`, `"5mb"`, `"2/s"`. A date is not a duration, and nothing in the barrel reads one',
         );
     }
 
@@ -237,7 +244,7 @@ async function main(): Promise<void> {
 
     finish(
         'C6',
-        'NO HELP IS REACHABLE, AND THE HELP THAT EXISTS IS THE EXACT FUNCTION NEEDED. The public barrel exports three `parse*` helpers — `parseDuration`, `parseBytes`, `parseRate` — and none parses a date (`parseDuration` returns `undefined` for both an HTTP-date and an sf-date). `parseRetryAfter` in `resilience.ts` handles delta-seconds OR an HTTP-date against an INJECTABLE clock and returns ms-until, which is precisely the `Sunset` requirement; pointed at all three of the fleet\'s real `Sunset` values it returned the right ms, the first being 12 days. It is unreachable: `resilience.ts` is not among the 17 published export subpaths and `index.ts` re-exports only `RateLimitError` from it — scenario 14\'s finding, one turn worse, because here the unexported helper is not merely similar but identical in requirement. So both parsers are hand-rolled, and the naive spelling has a silent trap: `Date.parse("@1735689600")` is `NaN`, so a client that reaches for `Date.parse` reads `Sunset` correctly and reports NO DEPRECATION for the format RFC 9745 actually mandates. The hand-rolled pair is 29 executable lines covering both RFCs, the three spellings the fleet serves, the `Link` successor, a signed sf-date, a bare unprefixed integer (correctly refused), the legacy `Deprecation: true`, and a `Sunset` with no `Deprecation` — which is a notice, and the urgent one',
+        'NO HELP IS REACHABLE, AND THE HELP THAT EXISTS IS THE EXACT FUNCTION NEEDED. The public barrel exports three token grammars — `duration`, `size`, `rate` — and none parses a date (`duration.parse` returns `undefined` for both an HTTP-date and an sf-date). `parseRetryAfter` in `resilience.ts` handles delta-seconds OR an HTTP-date against an INJECTABLE clock and returns ms-until, which is precisely the `Sunset` requirement; pointed at all three of the fleet\'s real `Sunset` values it returned the right ms, the first being 12 days. It is unreachable: `resilience.ts` is not among the 17 published export subpaths and `index.ts` re-exports only `RateLimitError` from it — scenario 14\'s finding, one turn worse, because here the unexported helper is not merely similar but identical in requirement. So both parsers are hand-rolled, and the naive spelling has a silent trap: `Date.parse("@1735689600")` is `NaN`, so a client that reaches for `Date.parse` reads `Sunset` correctly and reports NO DEPRECATION for the format RFC 9745 actually mandates. The hand-rolled pair is 29 executable lines covering both RFCs, the three spellings the fleet serves, the `Link` successor, a signed sf-date, a bare unprefixed integer (correctly refused), the legacy `Deprecation: true`, and a `Sunset` with no `Deprecation` — which is a notice, and the urgent one',
     );
 }
 
