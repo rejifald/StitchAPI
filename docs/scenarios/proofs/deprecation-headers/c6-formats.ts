@@ -127,7 +127,7 @@ async function main(): Promise<void> {
             subpaths.includes('./resilience'),
             false,
         );
-        check('(c) export subpaths published', subpaths.length, 17);
+        check('(c) export subpaths published', subpaths.length, 20);
         note(
             `(c) → published subpaths: ${subpaths.join(' ')}. \`parseRetryAfter\` is behind none of them`,
         );
@@ -244,7 +244,7 @@ async function main(): Promise<void> {
 
     finish(
         'C6',
-        'NO HELP IS REACHABLE, AND THE HELP THAT EXISTS IS THE EXACT FUNCTION NEEDED. The public barrel exports three token grammars — `duration`, `size`, `rate` — and none parses a date (`duration.parse` returns `undefined` for both an HTTP-date and an sf-date). `parseRetryAfter` in `resilience.ts` handles delta-seconds OR an HTTP-date against an INJECTABLE clock and returns ms-until, which is precisely the `Sunset` requirement; pointed at all three of the fleet\'s real `Sunset` values it returned the right ms, the first being 12 days. It is unreachable: `resilience.ts` is not among the 17 published export subpaths and `index.ts` re-exports only `RateLimitError` from it — scenario 14\'s finding, one turn worse, because here the unexported helper is not merely similar but identical in requirement. So both parsers are hand-rolled, and the naive spelling has a silent trap: `Date.parse("@1735689600")` is `NaN`, so a client that reaches for `Date.parse` reads `Sunset` correctly and reports NO DEPRECATION for the format RFC 9745 actually mandates. The hand-rolled pair is 29 executable lines covering both RFCs, the three spellings the fleet serves, the `Link` successor, a signed sf-date, a bare unprefixed integer (correctly refused), the legacy `Deprecation: true`, and a `Sunset` with no `Deprecation` — which is a notice, and the urgent one',
+        'NO HELP IS REACHABLE, AND THE HELP THAT EXISTS IS THE EXACT FUNCTION NEEDED. The public barrel exports three token grammars — `duration`, `size`, `rate` — and none parses a date (`duration.parse` returns `undefined` for both an HTTP-date and an sf-date). `parseRetryAfter` in `resilience.ts` handles delta-seconds OR an HTTP-date against an INJECTABLE clock and returns ms-until, which is precisely the `Sunset` requirement; pointed at all three of the fleet\'s real `Sunset` values it returned the right ms, the first being 12 days. It is unreachable: `resilience.ts` is not among the 20 published export subpaths and `index.ts` re-exports only `RateLimitError` from it — scenario 14\'s finding, one turn worse, because here the unexported helper is not merely similar but identical in requirement. So both parsers are hand-rolled, and the naive spelling has a silent trap: `Date.parse("@1735689600")` is `NaN`, so a client that reaches for `Date.parse` reads `Sunset` correctly and reports NO DEPRECATION for the format RFC 9745 actually mandates. The hand-rolled pair is 29 executable lines covering both RFCs, the three spellings the fleet serves, the `Link` successor, a signed sf-date, a bare unprefixed integer (correctly refused), the legacy `Deprecation: true`, and a `Sunset` with no `Deprecation` — which is a notice, and the urgent one',
     );
 }
 

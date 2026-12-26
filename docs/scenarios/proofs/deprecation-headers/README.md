@@ -7,7 +7,7 @@ reachable on a successful awaited call. They are reachable in exactly three plac
 `hooks.onResponse` (`ctx.res.headers`), and a `Surface`'s `interpret(res, cfg)` (`res.headers`) —
 and only the last of those can also decide what the call returns. Everything a caller normally
 reaches for carries nothing: `await`, `.unwrap()`, `.safe()`, `.inspect()`, `.report()`,
-`StitchError`, `transform`, and the entire event spine (4 events, **17 distinct keys between them,
+`StitchError`, `transform`, and the entire event spine (4 events, **18 distinct keys between them,
 not one a header**), which is why a `TraceSink` inherits the same hole.
 
 [Scenario 6](../../conditional-requests-304.md), [scenario 7](../../multipart-upload.md) and
@@ -81,7 +81,7 @@ the whole table with `pnpm exec tsx docs/scenarios/proofs/deprecation-headers/c1
 | `.inspect().raw`        | **no**   | the pre-validation **body**                                             | —                                            |
 | `.report()`             | **no**   | the above + `{ attempts, timing, config, cache }` — 9 keys              | —                                            |
 | `.report().config`      | **no**   | the **request** config (its `headers` are the ones you _sent_)          | —                                            |
-| `.stream()`             | **no**   | 4 events, **17 distinct keys**, none a header                           | —                                            |
+| `.stream()`             | **no**   | 4 events, **18 distinct keys**, none a header                           | —                                            |
 | `TraceSink.handle`      | **no**   | the same events; `ctx` is `{ name, spanId, traceId }`                   | —                                            |
 | `StitchError`           | **no**   | `{ attempts, name, status, url }` + non-enumerable `body` (scenario 15) | —                                            |
 | `transform(body)`       | **no**   | one argument, and it is the body                                        | —                                            |
@@ -99,12 +99,12 @@ that one fact.
 
 | Script              | Question                                                  | Measured                                                                                                                   |
 | ------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `c1-accessors.ts`   | **DECIDING** — is a response header reachable, and where? | **YES, in 3 places.** 11 accessors carry nothing; `adapter`/`onResponse`/`interpret` do. Event spine: 17 keys, 0 headers   |
+| `c1-accessors.ts`   | **DECIDING** — is a response header reachable, and where? | **YES, in 3 places.** 11 accessors carry nothing; `adapter`/`onResponse`/`interpret` do. Event spine: 18 keys, 0 headers   |
 | `c2-hooks.ts`       | does `onResponse` see them, and can it act?               | **Sees them. And MUTATES the result** — `res.body`, `res.status` (200→thrown 503), `res.headers`. Docs say it cannot       |
 | `c3-findings.ts`    | can a header become a levelled, non-fatal finding?        | **Yes** — `info\|undeclared\|_deprecation`, re-levellable to `warn`. No value, no endpoint, and re-levelling is per-KIND   |
 | `c4-aggregation.ts` | **DECIDING** — can a `TraceSink` produce the fleet view?  | **Yes: 500 calls → `3 endpoints deprecated …, earliest sunset in 12 days: users`.** But the header never reaches it alone  |
 | `c5-tripwire.ts`    | fail after a chosen sunset, not before?                   | **Exact to the ms.** `["ok","FAILED","FAILED"]`. No retries burned, no circuit opened, `status: 200` preserved             |
-| `c6-formats.ts`     | any parsing help for sf-date / HTTP-date?                 | **None reachable.** `parseRetryAfter` does the job exactly and is behind none of the 17 subpaths. **29 lines hand-rolled** |
+| `c6-formats.ts`     | any parsing help for sf-date / HTTP-date?                 | **None reachable.** `parseRetryAfter` does the job exactly and is behind none of the 20 subpaths. **29 lines hand-rolled** |
 | `c7-noise.ts`       | one line per call? de-dupable without hand-rolled state?  | **360 lines / 3 facts.** `loggerSink` default is 2400. `levelOf` drops to 600 and **cannot** reach 3. A `Set` can          |
 | `c8-assembled.ts`   | the whole job, against a hand-rolled control              | **132 lines vs 81** — the library LOSES. Identical report, identical tripwire, 3 seams, **0 config keys**                  |
 

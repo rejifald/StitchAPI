@@ -34,7 +34,7 @@ This is the table worth keeping. Measured across every accessor on a **successfu
 | `.inspect()` (5 keys) / `.report()` (9 keys)            | no — `status`, but no headers                                                         |
 | `StitchError` (5 fields)                                | no                                                                                    |
 | `transform`                                             | no — its one parameter is the body                                                    |
-| the **entire event spine** — 4 events, 17 distinct keys | **no**                                                                                |
+| the **entire event spine** — 4 events, 18 distinct keys | **no**                                                                                |
 
 That last row is the one with consequences: because no event carries a header, a `TraceSink`
 inherits the same hole. It can only aggregate what a `Surface` folded into the value.
@@ -71,7 +71,7 @@ burn retry attempts (5 configured, 1 request made) and it does **not** open the 
 
 1. **No config key, and no reachable parser.** `parseRetryAfter` handles delta-seconds **or** an
    HTTP-date against an injectable clock and returns ms-until — precisely the `Sunset`
-   requirement — and it is not on any of the 17 published subpaths. The public barrel exports
+   requirement — and it is not on any of the 20 published subpaths. The public barrel exports
    `duration`, `size`, `rate`; none parses a date.
 2. **No event carries headers**, so a `TraceSink` sees `null` for a response that carried both —
    unless a `Surface` folded them into the value. And then an ordinary `output` contract that
