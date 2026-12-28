@@ -136,7 +136,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   cleanly" open; the ownership runs the other way. `store` is a config key the USER supplies
   (types.ts:1583-1584) and `memoryStore()` is a public export (index.ts:62). Measured directly: one
   wrapped instance recorded both the ledger's `webhook:` keys and the ENGINE's `rl:` throttle
-  counter. Three deliveries of one event id → `["first:processed","retry:skipped","retry:skipped"]`,
+  cursor. Three deliveries of one event id → `["first:processed","retry:skipped","retry:skipped"]`,
   **1 side effect**.
 - **The dedup ledger everyone writes is racy, and the fix already ships.** `get`-then-`set` with 3
   concurrent claims on one id returned **`[true,true,true]`** — three charges. `increment(key, ttl)`

@@ -651,6 +651,23 @@ describe('denoKvStore — the compare-and-set loop, verb by verb', () => {
         expect((await kv.get(['x'])).value).toBe(5_100);
     });
 
+    test('reserve writes its ttl as the expiry on every call, and none without one', async () => {
+        const rec = recordingKv();
+        const store = denoKvStore(rec.kv);
+
+        // Unlike `increment`, whose window must not slide, the pacing cursor must not lapse while
+        // it is still in use, so the second call renews the full ttl.
+        await store.reserve!('paced', 100, AT, 1_100);
+        await store.reserve!('paced', 100, AT, 1_100);
+        await store.reserve!('forever', 100, AT);
+
+        expect(rec.atomicSets).toEqual([
+            { key: ['paced'], expireIn: 1_100 },
+            { key: ['paced'], expireIn: 1_100 },
+            { key: ['forever'], expireIn: undefined },
+        ]);
+    });
+
     test('lease joins the holder that won, and does not overwrite it', async () => {
         const { kv } = recordingKv();
         const store = denoKvStore(losingOnce(kv, ['x'], { winner: 9_000 }));

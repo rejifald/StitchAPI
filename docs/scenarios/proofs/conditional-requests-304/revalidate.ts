@@ -131,8 +131,10 @@ export function revalidating(
         execute: async (req) => {
             const key = keyOf(req);
             const entry = store.get(key);
+            // Always clear first: a validator the stitch configured itself is already here in
+            // lower case, and the two names would go out joined as one list of tags.
+            clearValidator(req.headers);
             if (entry) req.headers['If-None-Match'] = entry.etag;
-            else clearValidator(req.headers);
 
             const res = await transport(req);
 

@@ -3,7 +3,7 @@
 **Researched:** 2026-08-05 · **Status:** VERIFIED — achievable with user code · page shipped
 **Slug:** `conditional-requests-304`
 
-**Verification:** 9 proof scripts, run offline (172 checks), in
+**Verification:** 9 proof scripts, run offline (176 checks), in
 [`proofs/conditional-requests-304/`](proofs/conditional-requests-304/). Published page:
 [`scenarios/conditional-requests-304.mdx`](../../apps/docs/content/docs/scenarios/conditional-requests-304.mdx).
 Escalated: [`issue-drafts/cache-cannot-revalidate.md`](issue-drafts/cache-cannot-revalidate.md).

@@ -73,8 +73,9 @@ follows.
 
 ### Tuning the compare-and-set loop
 
-`retry` bounds that loop. A bare number is the attempts shorthand; the envelope adds
-a backoff curve, using the same words as core's `retry`:
+`retry` bounds that loop, and the same loop behind `reserve`, `lease` and `release`. A
+bare number is the attempts shorthand; the envelope adds a backoff curve, using the same
+words as core's `retry`:
 
 ```ts
 denoKvStore(kv, { retry: 20 }); // ≡ { attempts: 20 }

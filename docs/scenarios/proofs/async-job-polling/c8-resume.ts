@@ -36,6 +36,18 @@ function spyStore(): StitchStore & { keys: string[] } {
             keys.push(k);
             return inner.increment!(k, ttl);
         },
+        reserve: (k, spacing, now, ttl) => {
+            keys.push(k);
+            return inner.reserve!(k, spacing, now, ttl);
+        },
+        lease: (k, token, concurrency, ttl, now) => {
+            keys.push(k);
+            return inner.lease!(k, token, concurrency, ttl, now);
+        },
+        release: (k, token) => {
+            keys.push(k);
+            return inner.release!(k, token);
+        },
     };
 }
 
