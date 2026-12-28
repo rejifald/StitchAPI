@@ -76,6 +76,18 @@ async function main(): Promise<void> {
                 touched.push(k);
                 return inner.increment!(k, ttl);
             },
+            reserve: (k, spacing, now, ttl) => {
+                touched.push(k);
+                return inner.reserve!(k, spacing, now, ttl);
+            },
+            lease: (k, token, concurrency, ttl, now) => {
+                touched.push(k);
+                return inner.lease!(k, token, concurrency, ttl, now);
+            },
+            release: (k, token) => {
+                touched.push(k);
+                return inner.release!(k, token);
+            },
             close: () => inner.close?.() ?? Promise.resolve(),
         };
         let sideEffects = 0;
@@ -115,7 +127,7 @@ async function main(): Promise<void> {
             true,
         );
         check(
-            '(a) …and the ENGINE wrote its throttle counter to the same instance',
+            '(a) …and the ENGINE wrote its throttle cursor to the same instance',
             touched.some((k) => k.startsWith('rl:')),
             true,
         );

@@ -167,18 +167,20 @@ const sleep = (ms: number): Promise<void> =>
 // ---------------------------------------------------------------------------
 
 /**
- * How {@link StitchStore.increment} rides out a lost compare-and-set race. The
- * subset of core's `RetryOptions` that means anything to a CAS loop: there is no
- * `on`, because the loop retries exactly one condition — another isolate committed
+ * How the four atomic verbs — {@link StitchStore.increment},
+ * {@link StitchStore.reserve}, {@link StitchStore.lease} and
+ * {@link StitchStore.release} — ride out a lost compare-and-set race. The subset
+ * of core's `RetryOptions` that means anything to a CAS loop: there is no `on`,
+ * because the loop retries exactly one condition — another isolate committed
  * first — and nothing else.
  */
 export interface DenoKvRetryOptions {
     /**
      * Total attempts including the first (default `100`). Each attempt re-reads the
      * current value, so the loop only spins under genuine contention. With N callers
-     * racing one counter, the unluckiest needs up to N−1 retries (each round exactly
+     * racing one key, the unluckiest needs up to N−1 retries (each round exactly
      * one commit wins, so contention drains one caller at a time); the default
-     * comfortably covers any realistic per-key concurrency on a single window.
+     * comfortably covers any realistic per-key concurrency.
      */
     attempts?: number;
     /**
@@ -214,8 +216,10 @@ export interface DenoKvStoreOptions {
      */
     keyPrefix?: string;
     /**
-     * Compare-and-set retry policy for {@link StitchStore.increment}. A bare number
-     * is the attempts shorthand (`retry: 20` ≡ `retry: { attempts: 20 }`); the
+     * Compare-and-set retry policy, one for every atomic verb:
+     * {@link StitchStore.increment}, {@link StitchStore.reserve},
+     * {@link StitchStore.lease} and {@link StitchStore.release}. A bare number is
+     * the attempts shorthand (`retry: 20` ≡ `retry: { attempts: 20 }`); the
      * envelope adds a backoff curve. Default `{ attempts: 100 }` with no delay.
      */
     retry?: number | AtLeastOne<DenoKvRetryOptions>;

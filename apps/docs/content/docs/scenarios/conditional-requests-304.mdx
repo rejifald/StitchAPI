@@ -50,8 +50,8 @@ handed to the surface's factory and closed over (`transport` below), next to the
 execute: async (req) => {
     const key = `${req.method} ${req.url} ${credentialOf(req.headers)}`; // per-credential, see below
     const cached = store.get(key);
+    clearValidator(req.headers); // drop any validator already there, in whatever casing
     if (cached) req.headers['If-None-Match'] = cached.etag; // byte-exact, never normalized
-    else clearValidator(req.headers); // a re-attempt must be able to DROP it
 
     const res = await transport(req);
     if (res.status === 304 && cached) return { ...res, body: cached.body };

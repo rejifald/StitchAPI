@@ -46,10 +46,10 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 | `c1-shared-breaker.ts`                  | does one revoked credential fail everyone?                        | **9 of 9 healthy tenants down, 0 requests sent — and it never recovers.** 4 cooldown windows, 503 in every one   |
 | `c2-partition-the-breaker.ts`           | can the breaker be per-tenant? is `circuit.key` static?           | **Yes, via the KEY STRING only.** 1 of 4 spellings compiles. 10 stitch objects → 1 breaker; 10 seams → 1 breaker |
 | `c3-401-is-not-a-dependency-failure.ts` | can a 401 be kept off the breaker without swallowing it?          | **Yes, pure config: `verdict: { accept: [401], flag }`.** `accept` alone hands the caller the 401 body as DATA   |
-| `c4-noisy-neighbour.ts`                 | does one tenant's burst spend other tenants' budget?              | **t=0 → t=2000.** And with `concurrency` the quiet tenant is not slowed, it is **queued last** (t=5000)          |
+| `c4-noisy-neighbour.ts`                 | does one tenant's burst spend other tenants' budget?              | **t=0 → t=2000.** With `concurrency` it waits for a slot: a random one, or **last** (t=5000) with no lease pair  |
 | `c5-partition-the-throttle.ts`          | can the rate budget be partitioned at all?                        | **Yes, two ways** — and `pool: 'host'` collapses both, **and silently re-keys the CIRCUIT**                      |
 | `c6-token-isolation.ts`                 | does `tenancy: 'principal'` isolate tokens under a refresh storm? | **Yes, fail-closed.** But the DEFAULT is `'app'` (one token for all), and the CREDENTIAL cannot be per-tenant    |
-| `c7-cost-of-isolation.ts`               | what does 100 isolated tenants cost? does anything leak?          | **~7kb and 0 timers per tenant — and three things never freed**, incl. breaker keys with no TTL                  |
+| `c7-cost-of-isolation.ts`               | what does 100 isolated tenants cost? does anything leak?          | **~7kb and 0 timers per tenant — and two things never freed**, incl. breaker keys with no TTL                    |
 | `c8-four-resources.ts`                  | token / cache / rate / breaker — isolated or not?                 | **2 by the principal (fail-closed), 2 only by a string you must remember.** Assembled: blast radius **0 of 9**   |
 
 ## Files
@@ -114,10 +114,12 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 - **C4's number is 2000 virtual ms**, and the mechanism is that a seam's throttle **discards the
   member's key** and re-keys every acquire onto `seam:${seamId}` (seam.ts:51-69,64). A longer window
   does not help (`600/m` declares the same 100ms spacing as `10/s` and measured the same 2000); a
-  tighter one is worse (`2/s` → **10 virtual seconds**). **The concurrency half is sharper and the
-  capture does not mention it:** with `concurrency: 2` the quiet tenant's instant call left at
-  **t=5000** with all 20 of the noisy tenant's slow calls ahead of it, because waiters are FIFO over
-  one shared key (resilience.ts:120-127,159-177). It is not slowed proportionally — it is last.
+  tighter one is worse (`2/s` → **10 virtual seconds**). **The concurrency half is one the
+  capture does not mention, and it depends on the store.** With `concurrency: 2` the quiet tenant's
+  instant call always waited out at least one of the noisy tenant's slow ones. On a store with the
+  lease pair (`memoryStore`, `redisStore`, `denoKvStore`) blocked callers poll one shared cap and a
+  random one gets the next slot. On a store without it the cap is an in-process FIFO queue, and the
+  quiet call left at **t=5000** with all 20 noisy calls ahead of it.
 - **C5 refutes the capture in the OPTIMISTIC direction.** "The rate bucket looks un-partitionable by
   tenant" — it is partitionable, twice over: a per-tenant **seam** (the bucket key carries the seam
   id, and it holds even over one shared store) or a per-tenant **`name` plus a member-level
@@ -152,16 +154,16 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   **0 timers**, and **0 connection pools** — a seam owns no transport, and all 100 shared one
   `adapter`. 1 seam + 100 keyed stitches measured the same order of magnitude. The choice between the
   two shapes is about which resource each isolates, not about scale.
-- **The real price is three things that are never freed.** (1) **Breaker records have no TTL** —
-  `circuit.onSuccess`/`onFailure` write without one (resilience.ts:382-403) and the store reads a
+- **The real price is two things that are never freed, and a third on an older store.**
+  (1) **Breaker records have no TTL** — `circuit.onSuccess`/`onFailure` write without one (resilience.ts:382-403) and the store reads a
   missing ttl as live-forever (store.ts:45); a churned tenant's key was **still resident after a
-  virtual YEAR**, while the rate counter beside it does expire. At the capture's 4,000 connections
-  that is 4,000 immortal keys and nothing sweeps them. (2) A **rate-paced limiter retains one
-  in-process map entry per key for the life of the process** — 100/100 after acquire+release, versus
-  0/100 for a concurrency-only limiter (store.ts:243-254). (3) **`seam.stitch()` pins every stitch it
+  virtual YEAR**, while the rate cursor beside it does expire. At the capture's 4,000 connections
+  that is 4,000 immortal keys and nothing sweeps them. (2) **`seam.stitch()` pins every stitch it
   creates**: 200/200 root-created still reachable after a forced GC, versus **0/200** created through
   `seam.as(p).stitch()` (seam.ts:136-141). The only release is `seam.close()` — which also closes the
-  store. The per-request shape is the one that does not leak.
+  store. The per-request shape is the one that does not leak. (3) On a store with **no `reserve`**, a
+  rate-paced limiter retains one in-process map entry per key for the life of the process: 100/100
+  after acquire+release, versus 0/100 with `reserve` and 0/100 for a concurrency-only limiter.
 - **C8, as one sentence: two of the four are isolated by the principal, two only by a string you have
   to remember to write.** Token and cache fold the principal in and **fail closed**; the rate budget
   and the breaker take a hand-written key and **fail open**, silently, with no type error and no

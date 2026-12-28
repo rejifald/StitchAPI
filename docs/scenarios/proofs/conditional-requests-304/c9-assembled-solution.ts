@@ -234,6 +234,48 @@ async function main(): Promise<void> {
         );
     }
 
+    // ── a stitch that configures a validator of its own ────────────────────────────────────────
+    // The engine sends the configured name in lower case, beside the `If-None-Match` the surface
+    // writes, and `Headers` joins the two into one list. Here the configured tag is version 2's, so
+    // once the server reaches version 2 a joined list matches: 304, and the stored version 1 is
+    // served as current.
+    {
+        const clock = manualClock();
+        const api = new FakeEtagApi({ clock, etagScope: 'content' });
+        const issues = stitch({
+            url: api.url,
+            headers: { 'If-None-Match': '"v2"' },
+            kind: revalidating({
+                transport: fetchAdapter({ fetch: api.fetchImpl() }),
+            }),
+            clock,
+        });
+        const versions: (number | null)[] = [];
+        for (let poll = 1; poll <= 3; poll++) {
+            if (poll === 3) api.mutate();
+            const r = await issues.safe({});
+            versions.push(
+                (r.data as { version?: number } | undefined)?.version ?? null,
+            );
+        }
+        checkSeq(
+            'configured validator — tags on the wire',
+            api.hits.map((h) => h.inm),
+            ['(none)', '"v1"', '"v1"'],
+        );
+        checkSeq(
+            'configured validator — statuses',
+            api.statuses,
+            [200, 304, 200],
+        );
+        checkSeq('configured validator — versions', versions, [1, 1, 2]);
+        check(
+            'configured validator — the tag it named is version 2’s',
+            api.etagFor('(none)'),
+            '"v2"',
+        );
+    }
+
     // ── the line count, read off the files ────────────────────────────────────────────────────
     heading('  the line count');
     {
