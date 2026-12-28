@@ -16,6 +16,17 @@ import { manualClock } from '../src/test-clock';
 
 const TOPIC = 'throttle.per-process';
 
+// Typed against the interface, so a new verb does not compile until this spec lists it.
+const EVERY_VERB: Record<keyof StitchStore, true> = {
+    get: true,
+    set: true,
+    increment: true,
+    reserve: true,
+    lease: true,
+    release: true,
+    close: true,
+};
+
 // The Workers KV shape: `get`/`set` and nothing else, over a real memoryStore underneath.
 const getSetOnly = (base: StitchStore = memoryStore()): StitchStore => ({
     get: (k) => base.get(k),
@@ -402,5 +413,37 @@ describe('views report the backend’s real capability', () => {
         const view = vaultView(backend);
         expect(await view.increment!('n', 1000)).toBe(1);
         expect(await backend.get('vault:n')).toBe(1);
+    });
+
+    test('vaultView has every verb when the backend does', () => {
+        const view = vaultView(memoryStore());
+        expect(Object.keys(view).sort()).toEqual(
+            Object.keys(EVERY_VERB).sort(),
+        );
+    });
+
+    test('vaultView prefixes the key on reserve and the lease pair', async () => {
+        const keys: string[] = [];
+        const view = vaultView({
+            get: async () => undefined,
+            set: async () => undefined,
+            reserve: async (k, _spacing, at) => {
+                keys.push(k);
+                return at;
+            },
+            lease: async (k) => {
+                keys.push(k);
+                return true;
+            },
+            release: async (k) => {
+                keys.push(k);
+            },
+        });
+
+        await view.reserve!('r', 100, 1_000);
+        await view.lease!('s', 't', 1, 1_000, 0);
+        await view.release!('s', 't');
+
+        expect(keys).toEqual(['vault:r', 'vault:s', 'vault:s']);
     });
 });
