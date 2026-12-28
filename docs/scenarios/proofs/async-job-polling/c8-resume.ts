@@ -34,7 +34,7 @@ function spyStore(): StitchStore & { keys: string[] } {
         },
         increment: (k, ttl) => {
             keys.push(k);
-            return inner.increment(k, ttl);
+            return inner.increment!(k, ttl);
         },
     };
 }
@@ -201,7 +201,7 @@ async function main(): Promise<void> {
                 },
                 hooks: {
                     onRequest: (ctx) => {
-                        keys.push(ctx.req?.headers['Idempotency-Key']);
+                        keys.push(ctx.req?.headers['idempotency-key']);
                     },
                 },
             });

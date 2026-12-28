@@ -52,7 +52,7 @@ The byte gap is real and measured: the provider signed **162 bytes**; a parse→
 round-trip produces **153** logically identical bytes, and verification returns
 `bad-signature`.
 
-There is also **no inbound-signature primitive anywhere** in the packages. Enumerating all 89
+There is also **no inbound-signature primitive anywhere** in the packages. Enumerating all 87
 runtime exports — one level into namespace exports, so nothing hides behind one — **none** match
 `/verif|hmac|…/`; the only near-misses are the BYO-plugin conformance kit. The
 one HMAC in the repo is `@stitchapi/aws-sigv4`, whose key is imported with
@@ -83,10 +83,11 @@ Fetch-on-receipt converged both events on `active/pro` at a cost of 2 calls for 
 the call survived two 503s in 3 attempts with the retry, backoff, auth and deadline all as
 config rather than handler code.
 
-The **dedup ledger** is also first-class, and the store is yours to supply — `redisStore`,
-`cloudflareKvStore` and `denoKvStore` all implement the same interface, so durability is a
-one-line change and `conformance.store` proves a BYO one conforms (measured: all 11 rules, 0
-violations).
+The **dedup ledger** is also first-class, and the store is yours to supply. The ledger needs the
+store's `increment`, which is optional; `redisStore` and `denoKvStore` have it, so durability is
+a one-line change. `conformance.store` proves a BYO one conforms (measured: all 13 rules, 0
+violations), but it skips the counter rules for a store without `increment` (measured: 8 rules,
+still a pass), so check that the store has the verb as well.
 
 <Callout type="warn">
     **Use `increment`, not `get`-then-`set`, to claim an event id.** Measured
@@ -106,7 +107,7 @@ timestamp (`400 stale`, zero side effects), converges a reversed pair, and acks 
 
 | half         | lines                                  | what it is                                                        |
 | ------------ | -------------------------------------- | ----------------------------------------------------------------- |
-| **Receipt**  | **154** (96 server + 58 `node:crypto`) | imports _nothing_ from `stitchapi` at runtime — one `import type` |
+| **Receipt**  | **157** (99 server + 58 `node:crypto`) | imports _nothing_ from `stitchapi` at runtime — one `import type` |
 | **Reaction** | **63**                                 | almost all config: one seam, two stitches, a 4-line version guard |
 
 **71% of the code by line, 100% by concern, is the half StitchAPI does not participate in.**

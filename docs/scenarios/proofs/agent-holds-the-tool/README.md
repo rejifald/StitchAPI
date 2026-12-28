@@ -52,7 +52,7 @@ cannot ask a human, and code-mode puts a read and a refund behind the same tool 
 cannot either.
 
 Every script is standalone and offline. Each prints one `PASS`/`FAIL` line and exits non-zero on
-failure. **181 checks across 8 scripts.**
+failure. **186 checks across 8 scripts.**
 
 ## Run them
 
@@ -99,7 +99,7 @@ directory, and it is documented in place.
 | --------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `initialize`                      | **no**                | protocol version, `capabilities: { tools }`, `serverInfo`                                                                                           |
 | `tools/list`                      | **no**                | 3 tool descriptors, 1,464 bytes, constant for any registry size                                                                                     |
-| `list_stitches`                   | **no**                | every stitch's **name, method and path** — the route table                                                                                          |
+| `list_stitches`                   | **no**                | every stitch's **name, surface, method, path and URL-scrubbed endpoint** — the route table, base URL included                                       |
 | `describe_stitch`                 | **no**                | ~1KB/stitch: the **full internal endpoint URL**, surface, input-slot booleans, `output`, the **auth scheme**, policies, pipeline, a Mermaid diagram |
 | `run_stitch` success              | **no**                | the validated result body                                                                                                                           |
 | `run_stitch` vendor 4xx/5xx       | **no**                | `HTTP <status>` — **not** `.body`, `.url`, `.status` or the response headers                                                                        |
