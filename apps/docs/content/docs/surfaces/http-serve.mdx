@@ -100,9 +100,9 @@ these fields are dropped:
   by in `/stitch/:name`. A stitch's own name defaults to its `path`, so
   `/internal/ledger/{id}` would otherwise appear there;
 - an `event: drift` frame's `finding` has no `detail`. For a failed output
-  validation that field is the validator's issue message, which can repeat the
-  value the upstream sent. The finding keeps its `level`, `path`, `change` and
-  `sample`.
+  validation that field names the rule of your schema that failed, the type it
+  expected and the type that arrived. The finding keeps its `level`, `path`,
+  `change` and `sample`.
 
 Anything else a stream carries is unchanged: `delta` and `result` payloads, the
 request input echoed on `start`, span ids, `surface` and `transport`, and a

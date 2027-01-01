@@ -103,7 +103,7 @@ async function main(): Promise<void> {
         });
         check('the call FAILED on a corrupted id (Zod 4)', corrupt.ok, false);
         checkSeq('drift findings', corrupt.findings, [
-            'error|invalid|id|Too big: expected int to be <=9007199254740991',
+            'error|invalid|id|too_big: received number',
         ]);
         const intact = await run(ONE_SAFE_ID_TEXT, {
             output: z.object({ id: z.number().int() }),
@@ -169,7 +169,7 @@ async function main(): Promise<void> {
         check('rejects the CORRUPTED id', bad.ok, false);
         check('ACCEPTS the intact id — no false positive', good.ok, true);
         checkSeq('the finding it produced', bad.findings, [
-            'error|invalid|id|integer exceeds 2^53 — precision was lost in transit',
+            'error|invalid|id|custom: received number',
         ]);
         seamRow(
             'output: .refine(isSafeInteger)',
@@ -502,7 +502,7 @@ async function main(): Promise<void> {
 
     finish(
         'C2',
-        'PARTIALLY REFUTED — the capture is right about the seams it named and wrong about its conclusion, and Zod 4 has since retired its headline example. CONFIRMED: every named seam holds the parsed double — `.inspect().raw` is an OBJECT whose `.id` is the number 1234567890123456768 (`raw` means pre-VALIDATION, not pre-parse); `hooks.onResponse` gets `ctx = {attempt,name,res}` and `ctx.res = {body,headers,status,url}` with `body.id = 1234567890123456768` and no key that could hold text; `Surface.interpret` sees the same; a `TraceSink` sees four events, no wire text and no symbol channels. And drift\'s left side is measured, not assumed: under `z.coerce.string()` the finding is `warn|coerced|id|number -> string` and the coerced value is "1234567890123456800" — a NUMBER on the left, not the sent digits — so `diff(raw, validated)` compares parsed-to-validated, and on a matching schema `drift()` reports nothing at all. OVERTAKEN: "`output: z.number().int()` accepts 1234567890123456768 with zero findings" was true on Zod 3; Zod 4\'s `.int()` enforces the safe-integer range, so the same schema now REJECTS it — `error|invalid|id|Too big: expected int to be <=9007199254740991` — while accepting the intact id. TWO REFUTATIONS. (i) `z.number().refine(Number.isSafeInteger)` IS a working detector: it rejects the corrupted id and ACCEPTS the intact one, and walking 2^53-1 / 2^53 / 2^53+1 / 2^53+2 shows `lossless=false` never co-occurs with `flagged=false` — false negatives are impossible; the cost is false positives on large-but-representable integers. (ii) The Adapter is NOT the only seam that can see bytes: `wire: { response: "text" }` is published config that makes `ctx.res.body` the verbatim string {"id":1234567890123456789} on the STOCK `fetchAdapter`, and `transform` then runs pre-parse — a config-only repair that recovered the exact sent digits',
+        'PARTIALLY REFUTED — the capture is right about the seams it named and wrong about its conclusion, and Zod 4 has since retired its headline example. CONFIRMED: every named seam holds the parsed double — `.inspect().raw` is an OBJECT whose `.id` is the number 1234567890123456768 (`raw` means pre-VALIDATION, not pre-parse); `hooks.onResponse` gets `ctx = {attempt,name,res}` and `ctx.res = {body,headers,status,url}` with `body.id = 1234567890123456768` and no key that could hold text; `Surface.interpret` sees the same; a `TraceSink` sees four events, no wire text and no symbol channels. And drift\'s left side is measured, not assumed: under `z.coerce.string()` the finding is `warn|coerced|id|number -> string` and the coerced value is "1234567890123456800" — a NUMBER on the left, not the sent digits — so `diff(raw, validated)` compares parsed-to-validated, and on a matching schema `drift()` reports nothing at all. OVERTAKEN: "`output: z.number().int()` accepts 1234567890123456768 with zero findings" was true on Zod 3; Zod 4\'s `.int()` enforces the safe-integer range, so the same schema now REJECTS it — `error|invalid|id|too_big: received number` — while accepting the intact id. TWO REFUTATIONS. (i) `z.number().refine(Number.isSafeInteger)` IS a working detector: it rejects the corrupted id and ACCEPTS the intact one, and walking 2^53-1 / 2^53 / 2^53+1 / 2^53+2 shows `lossless=false` never co-occurs with `flagged=false` — false negatives are impossible; the cost is false positives on large-but-representable integers. (ii) The Adapter is NOT the only seam that can see bytes: `wire: { response: "text" }` is published config that makes `ctx.res.body` the verbatim string {"id":1234567890123456789} on the STOCK `fetchAdapter`, and `transform` then runs pre-parse — a config-only repair that recovered the exact sent digits',
     );
 }
 

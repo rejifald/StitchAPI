@@ -115,16 +115,13 @@ OTLP.
    `logger.error({ err })` writes no body. The same shape repeats on success: ADR 0016's
    non-enumerability protects `.inspect().raw` and nothing else, because `.inspect().data` holds
    the same record enumerably.
-4. **A validation error can carry the value into a log — when the validator's message echoes
-   it.** `validationErrors` (`drift.ts:50-56`) copies the validator's own message into `detail`
-   verbatim, so what escapes is decided by the message's wording, not by anything in this
-   library. Stock Zod 4 (the workspace's validator since
-   [#589](https://github.com/rejifald/StitchAPI/pull/589)) no longer echoes the received value —
-   its enum error reads `Invalid option: expected one of "enterprise"|"free"`, and every sink
-   measures clean. A message that does embed the input — a custom `refine`/`check` message, or
-   Zod 3's enum wording — is measured reaching the JSONL file, `consoleSink` **and** `loggerSink`
-   — the two sinks that are otherwise 0 of 7. Only OTLP stays clean, because it drops `detail`.
-5. **The `fileSink` body cap is a size control, not a privacy control.** On a 2.9 KB body all
+4. **The message of an input schema is yours to word.** A drift finding's `detail` names the rule
+   that failed and the type that arrived (`invalid_value: received string`), so a response
+   puts 0 of 7 in every sink whatever the schema's message says. A rejected **input** keeps that message in `err.message` and the `error` event,
+   because the caller corrects its input by it. A value under a secret name reads `REDACTED` there; a
+   name or an email is not a secret name. Word a custom `refine` without the value.
+5. **The `fileSink` body cap is a size control, not a privacy control.** It bounds the request
+   `body`, GraphQL `variables`, the response and each chunk alike. On a 2.9 KB body all
    seven sentinels still persisted into the `preview`; only an eighth planted past character 2048
    was absent. It keeps a _prefix_, so reordering the vendor's JSON changes which fields leak.
 6. **Only `hooks.onResponse` covers the failure path.** On a 200, `interpret`, `transform` and the

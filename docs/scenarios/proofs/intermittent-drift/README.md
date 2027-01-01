@@ -104,14 +104,14 @@ spelling is `import { z } from 'zod'`.
   guarantees you cannot read it.** The trade is exact — with a schema you get the finding and lose
   the value; without one you get the value and no finding.
 - **C2's level distinction is real and it is not a property of the removal.** `error|invalid|
-currency|Invalid input: expected string, received undefined` against C1's `info|undeclared` is
+currency|invalid_type: expected string, received undefined` against C1's `info|undeclared` is
   three levels and a different kind. But the
   same wire body against `.optional()` produces a successful call and **zero findings**, and against
   `.default("usd")` produces `verbose|defaulted` **plus a currency the vendor never sent**. One
   vendor change, four declarations, four answers. "Removal is breaking" is something you have to
   have already declared.
 - **C3 refutes the capture on the mechanism and confirms it on the outcome.** `z.number()` on
-  `"12345"` is `error|invalid|transaction_id|Invalid input: expected number, received string` and
+  `"12345"` is `error|invalid|transaction_id|invalid_type: expected number, received string` and
   the call fails with `data: null`. `z.coerce.number()` on `"abc"` **also** fails — `Number("abc")` is `NaN` and
   Zod rejects `NaN`. StitchAPI does not manufacture a $0 charge on its own.
 - **Two ordinary spellings do, and one of them needs no `.catch()`.** `z.coerce.number().catch(0)`
@@ -165,7 +165,8 @@ currency|Invalid input: expected string, received undefined` against C1's `info|
   (3) **`.report()` pollutes both sides of the fraction**: it is a fresh run, so it added a request
   _and_ a tick to the denominator.
 - **C7: the field path is always there; expected/actual is only half there.** A hard finding carries
-  both types (`Invalid input: expected number, received string` — Zod's message). A soft one carries
+  the rule and both types (`invalid_type: expected number, received string`): the rule and the expected
+  type come from the validator, the received one from the response. A soft one carries
   `kindOf(old) -> kindOf(new)` and no values, on any accessor except `.inspect().raw`.
 - **`.safe()` is the worst accessor and it is the one everybody uses.** On a soft finding it carries
   **nothing** — `{ok: true, data, error: null}` and a `transaction_id` of `0`. On a hard one it

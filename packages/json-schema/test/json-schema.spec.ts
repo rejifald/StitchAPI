@@ -117,10 +117,32 @@ describe('JsonSchema.adapt feeds core validate/compile (P23)', () => {
         const result = await check({ query: 42 });
         expect(result.ok).toBe(false);
         if (!result.ok) {
+            // The keyword that failed and the type it wanted, without the value: what a drift
+            // finding shows.
             expect(result.issues).toContainEqual({
                 message: expect.any(String),
                 path: ['query'],
+                rule: 'type: expected string',
             });
         }
+    });
+
+    it('names each type of a list, and none for another keyword', async () => {
+        const check = compile(
+            JsonSchema.adapt(
+                {
+                    properties: {
+                        size: { type: ['integer', 'null'] },
+                        kind: { enum: ['string'] },
+                    },
+                },
+                { ajv: new Ajv({ allErrors: true }) },
+            ),
+        );
+        const result = await check({ size: 'x', kind: 'y' });
+        expect(!result.ok && result.issues.map((i) => i.rule)).toEqual([
+            'type: expected integer | null',
+            'enum',
+        ]);
     });
 });

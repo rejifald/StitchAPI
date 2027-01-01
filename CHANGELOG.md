@@ -66,8 +66,59 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   stream fails; an `error` event used to be dropped in silence. The chunks that arrived stay
   cached. Without it, nothing changes.
 
+- **`Issue.rule` names the check that failed, without the value.** `validate` and `compile` return it
+  beside `message`, built from the `code` or `type` a validator sets, and from its `expected` or
+  `format` where that names a type. `JsonSchemaIssue` in `@stitchapi/json-schema` takes an optional
+  `code` and `expected` for a `check` of your own.
+- **A `redact` pattern accepts `[]` for every element of an array**, as in a drift finding's `path`:
+  `secrets.redact(body, ['contacts[].email'])`.
+
 ### Changed
 
+- **BREAKING CHANGE (pre-GA): one rule names a secret in every output, and it covers more names.**
+  Sinks, `serve` and `stitch run` frames, `__config`, error messages and JSON, the MCP server and the
+  query keys all read it. To keep a field readable, give it a name the rule does not match; to add one,
+  `secrets.register(name)`.
+    - `pass`, `pin`, `otp`, `passcode`, `cookie`, `x-auth`, `accessKey`, `authorization` with or without a prefix,
+      and names that contain `passphrase`, `private_key` or `jwt` or end in `assertion` are secrets. Short words match a whole name, so `author`, `monkey` and `pinned` are not.
+      `secrets.has('authorization')` is `true`.
+    - A URL query is judged by the header rules too: a name that ends in `-key` or contains `session`
+      reads `REDACTED`, as in the `query` map beside it. So does a part in brackets (`filter[token]`)
+      and a pair in a percent-encoded URL.
+    - A secret-named path param reads `REDACTED` in the `start` event's `url` for every sink. `code`,
+      `key` and `auth` are data in a path.
+    - A string in a payload is read too: JSON or form text loses the values of its secret names, and a
+      URL its credentials. This applies to `secrets.redact` and `.inspect({ redact })` as well.
+    - A number is redacted where the name ends in the word for the secret (`pin`, `otp`, `password`,
+      `api_key`, `token`); a count (`max_tokens`) stays. Query and SWR keys of such an input change once.
+    - An error message, a `retry` detail and an auth `info` detail read `REDACTED` where they repeat a
+      value the request holds under a secret name, if it is four characters or longer. That covers a key
+      or a password in the URL, a `Basic` password, and a header or query pair that auth added.
+- **BREAKING CHANGE (pre-GA): a hard drift finding names the rule that failed and the types, not the
+  validator's text.** That text can quote the response, and a finding goes to every sink. `detail` is
+  the rule, the type it expected and the type that arrived:
+  `invalid_type: expected string, received null`. An `expected` that is not the name of a type is left
+  out, and a validator that names no rule gives `received null`. To migrate, read the text from
+  `validate(schema, value)`. A Standard Schema names its rule with `code` or `type` on an issue;
+  `@stitchapi/json-schema` passes the Ajv keyword and type.
+- **A rejected input names the field beside the schema's own message**:
+  `invalid body: name: name is required`. A value of a secret-named field that the message quotes
+  reads `REDACTED`. The validator's issues are on `err.cause.issues`.
+- **BREAKING CHANGE (pre-GA): `StitchError.url` is not enumerable**, like `body`. `err.url` and
+  `JSON.stringify(err)` work as before; code that spreads an error or lists its keys reads `err.url`
+  by name.
+- **BREAKING CHANGE (pre-GA): the JSONL trace file is created with mode `0600` and its directory with
+  `0700`.** An existing file or directory keeps its mode. If another account reads the trace, create
+  the file first with the mode it needs. The body cap (`body: { chars }`, `body: false`) also applies
+  to GraphQL `variables`.
+- **The console, `loggerSink`, `traceView` and `@stitchapi/sentry` write an event on one line.** A
+  control character is written as its escape (`\n`, `\u001b`); a `format` of your own is logged as
+  written. A GraphQL error message is one line too, and a surface's message is cut at 1000 characters.
+- **The OTLP exporter does not follow a redirect.** Its `headers` go to the configured endpoint and no
+  other host. If a collector answers with a redirect, the export warning says so: set the endpoint to
+  the final URL.
+- **The OTLP export warning names an error by its code or class** (`ECONNREFUSED`, `TypeError`), not
+  by its message.
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and

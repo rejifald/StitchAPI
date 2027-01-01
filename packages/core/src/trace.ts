@@ -6,18 +6,23 @@ import type {
     AtLeastOne,
     DriftLevel,
     StitchEvent,
+    StitchInput,
     TraceContext,
     TraceSink,
 } from './types';
 import {
-    SECRET_HEADERS,
     dirnameOf,
+    isSecretPayloadKey,
     nodeFs,
+    oneLine,
     readEnv,
+    redactDeep,
     redactKeys,
     redactSecretsDeep,
     scrubUrl,
 } from './util';
+
+type StartEvent = Extract<StitchEvent, { type: 'start' }>;
 
 export interface TraceOptions {
     console?: boolean; // pretty one-line-per-event to stderr (default true)
@@ -62,47 +67,46 @@ export interface TraceBodyOptions {
 // this PRESERVES the response payload (`delta`/`result` — a streaming consumer, or the operator who
 // ran the stitch, asked for it); it only scrubs the credential-bearing metadata a `start` frame
 // echoes back from the caller's own request input:
-//   - URL credentials + secret query values in the URL string (via `scrubUrl`);
-//   - the SAME secret query values in the structured `input.query`, and any secret header value
-//     in `input.headers` (`authorization` / `cookie` / a secret-named `x-auth-token` …) — both via
-//     `redactKeys`, since `scrubUrl` reaches only the URL string;
-//   - secret-named fields anywhere in the request `input.body` and GraphQL `input.variables`
-//     (via `redactSecretsDeep` — the shared deep secret-key redactor, keyed on the same
-//     `isSecretKey` set: `password` / `client_secret` / `token` / `api_key` / …). A `start`
-//     frame echoes the request input verbatim, so an OAuth password-grant body
-//     (`{ grant_type, client_secret, password }`) or a GraphQL `login($password:)` variable
-//     would otherwise ride the unauthenticated stream in the clear.
-// Every other event type passes through untouched.
+//   - the URL string (`scrubUrl`: userinfo and secret query values; a secret path param is already
+//     out of a `start` event's URL);
+//   - `input.headers` and `input.query`, name→value maps, by the same rule (`redactKeys`), and
+//     `input.params` (`safeParams`);
+//   - every other slot of `input` — `body`, `variables`, and any added later — by the deep
+//     secret-name redactor (`redactSecretsDeep`: `password` / `client_secret` / `token` / …), so a
+//     slot has to be exempted to ride in the clear, not remembered to be redacted.
+// Every other event type passes through untouched: the engine writes no request text on one that it
+// has not already scrubbed (`safeText`), and a drift finding holds no value.
 export function redactEventForTransport(event: StitchEvent): StitchEvent {
     if (event.type !== 'start') return event;
-    // `redactKeys(undefined) === undefined`, so an absent slot stays absent (see `compact` below).
-    const safeHeaders = redactKeys(event.input.headers) as
-        Record<string, string> | undefined;
-    const safeQuery = redactKeys(event.input.query) as
-        Record<string, unknown> | undefined;
-    // Deep-scrub secret-named fields in the echoed request body / GraphQL variables.
-    // `redactSecretsDeep(undefined) === undefined`, so an absent `body`/`variables` yields
-    // `undefined` and is dropped by `compact` below — matching the pre-fix behaviour of the
-    // `...event.input` spread. A present-but-falsy body (`null`/`''`/`0`) redacts to itself and
-    // is kept. `variables` is a plain object; the cast restores its declared shape.
-    const safeBody = redactSecretsDeep(event.input.body);
-    const safeVariables = redactSecretsDeep(event.input.variables) as
-        Record<string, unknown> | undefined;
+    const { input } = event;
     return {
         ...event,
         url: scrubUrl(event.url),
-        // `compact` drops `headers`/`query`/`body`/`variables` when their redacted values are
-        // undefined — which is exactly when `event.input` lacked them (each safe* value is derived
-        // from the corresponding `event.input` field), so it only ever omits the conditional
-        // override, never a key the `...event.input` spread provided.
+        // `compact` drops an override for a slot the caller left out (each redactor maps `undefined`
+        // to itself), so the frame has the keys the input had.
         input: compact({
-            ...event.input,
-            headers: safeHeaders,
-            query: safeQuery,
-            body: safeBody,
-            variables: safeVariables,
+            ...(redactSecretsDeep(input) as StitchInput),
+            headers: redactKeys(input.headers) as StitchInput['headers'],
+            query: redactKeys(input.query) as StitchInput['query'],
+            params: safeParams(event),
         }),
     };
+}
+
+// The `params` of a `start` event as its URL shows them. A secret name goes, as in a payload. So does
+// one the URL redacts by name, `code` in `/cb{?code}`, where it is a query param; `code` in
+// `/countries/{code}` is a path segment and stays in both.
+function safeParams({
+    input: { params },
+    url,
+}: StartEvent): StitchInput['params'] {
+    if (!params) return params;
+    const shown = scrubUrl(url);
+    return redactDeep(
+        params,
+        (k) => isSecretPayloadKey(k) || shown.includes(`${k}=REDACTED`),
+        '[REDACTED]',
+    ) as StitchInput['params'];
 }
 
 // Default body/result truncation cap: large enough to keep a small JSON response or
@@ -163,7 +167,7 @@ function capBody(value: unknown, max: number | false): unknown {
 //     payloads, so they are re-redacted from the live event as maps: the header rules
 //     (`api-key`, `x-session-id`, … — a superset of `isSecretKey`) apply whatever the value, so
 //     a query param named `code` or `key` is a credential here though it is data in a payload —
-//     what `scrubUrl` strips from `url`;
+//     what `scrubUrl` strips from `url`. `input.params` follows the URL too (`safeParams`);
 //   - URL credential-scrubbing on `start`;
 //   - body/result truncation — AFTER the scrub, so a `preview` never holds a secret either.
 function prepareRecord(
@@ -182,11 +186,13 @@ function prepareRecord(
         const input = record['input'];
         if (input !== null && typeof input === 'object') {
             const i = input as Record<string, unknown>;
-            const { headers, query } = event.input;
+            const { headers, query, params } = event.input;
             if (headers) i['headers'] = redactKeys(headers, denylist);
             if (query) i['query'] = redactKeys(query, denylist);
-            // Body: size-bound it (already scrubbed above).
-            if ('body' in i) i['body'] = capBody(i['body'], maxBody);
+            if (params) i['params'] = safeParams(event);
+            // The request payload, under either name: size-bound it (already scrubbed above).
+            for (const k of ['body', 'variables'])
+                if (k in i) i[k] = capBody(i[k], maxBody);
         }
     } else if (event.type === 'result') {
         record['data'] = capBody(record['data'], maxBody);
@@ -212,15 +218,16 @@ const LEVEL_COLOR: Record<DriftLevel, string> = {
     verbose: DIM,
 };
 
+// The text goes on one line first, so the only escape sequences in it are the colours added here.
 function paint(color: string, text: string): string {
-    return `${color}${text}${RESET}`;
+    return `${color}${oneLine(text)}${RESET}`;
 }
 
 // Render one StitchEvent as a compact human-readable line (without trailing newline).
 function format(name: string, event: StitchEvent): string | null {
     switch (event.type) {
         case 'start':
-            return `${paint(CYAN, '→')} ${name} ${event.method} ${scrubUrl(event.url)}`;
+            return `${paint(CYAN, '→')} ${oneLine(`${name} ${event.method} ${scrubUrl(event.url)}`)}`;
         case 'progress': {
             const waited =
                 event.waited != null ? ` waited ${event.waited}ms` : '';
@@ -242,7 +249,7 @@ function format(name: string, event: StitchEvent): string | null {
             );
         }
         case 'result':
-            return `${paint(GREEN, '←')} ${name} ${event.status} ok (${event.attempts} attempt(s))`;
+            return `${paint(GREEN, '←')} ${oneLine(name)} ${event.status} ok (${event.attempts} attempt(s))`;
         case 'error': {
             const status = event.status != null ? ` ${event.status}` : '';
             return paint(RED, `✗ ${name} ${event.message}${status}`);
@@ -403,7 +410,8 @@ export function loggerSink(
                 ? format(event, ctx)
                 : summary(ctx.name, event);
             if (message == null) return;
-            logger[level](message);
+            // The default line is one line; a `format` of your own is logged as you wrote it.
+            logger[level](format ? message : oneLine(message));
         },
         // Logging is synchronous; nothing is buffered to drain.
     };
@@ -439,10 +447,7 @@ export function createTrace(
     // Privacy policy resolved once: the denylist is the built-ins WIDENED by any
     // caller-supplied names (never shrunk), and bodies truncate at the cap unless
     // full capture is requested.
-    const denylist = [
-        ...SECRET_HEADERS,
-        ...(opts?.redactHeaders ?? []).map((h) => h.toLowerCase()),
-    ];
+    const denylist = (opts?.redactHeaders ?? []).map((h) => h.toLowerCase());
     const maxBody = resolveBodyCap(opts?.body);
 
     return {
@@ -450,12 +455,18 @@ export function createTrace(
         handle(event: StitchEvent, ctx: TraceContext): void {
             if (fs && path) {
                 if (!dirReady) {
-                    fs.mkdirSync(dirnameOf(path), { recursive: true });
+                    // Owner-only, like a shell history: a trace holds request and response data. The
+                    // modes apply to what is created here; an existing file keeps its own.
+                    fs.mkdirSync(dirnameOf(path), {
+                        recursive: true,
+                        mode: 0o700,
+                    });
                     dirReady = true;
                 }
                 fs.appendFileSync(
                     path,
                     `${JSON.stringify(prepareRecord(ctx.name, event, denylist, maxBody), bigintSafe)}\n`,
+                    { mode: 0o600 },
                 );
             }
             if (toConsole) {

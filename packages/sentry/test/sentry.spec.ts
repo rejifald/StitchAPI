@@ -8,6 +8,7 @@ import type {
     SentryLike,
 } from '../src';
 
+import { stitch } from 'stitchapi';
 import type { StitchEvent, TraceContext } from 'stitchapi';
 import { describe, expect, test } from 'vitest';
 
@@ -97,6 +98,64 @@ describe('sentrySink', () => {
             phase: 'throttled',
             waited: 50,
         });
+    });
+
+    test('text is one line in every breadcrumb and capture', () => {
+        const { sentry, breadcrumbs, captures } = mockSentry();
+        const sink = sentrySink(sentry, { capture: { drift: true } });
+        sink.handle({ ...ev.error, message: 'bad\nline' }, ctx);
+        sink.handle(
+            {
+                ...ev.driftError,
+                finding: {
+                    path: 'user\nname',
+                    level: 'error',
+                    change: 'invalid',
+                    detail: 'invalid_type: expected string',
+                },
+            },
+            ctx,
+        );
+        expect(JSON.stringify([breadcrumbs, captures])).toContain(
+            String.raw`user\\nname`,
+        );
+        for (const { message } of [...breadcrumbs, ...captures])
+            expect(message).not.toContain('\n');
+        expect(captures[1]!.context).toMatchObject({
+            extra: { detail: 'invalid_type: expected string' },
+        });
+    });
+
+    test('a value the output schema refuses is not sent; the rule is', async () => {
+        const { sentry, breadcrumbs, captures } = mockSentry();
+        const getUser = stitch({
+            url: 'https://api.example.com/users',
+            adapter: async () => ({
+                status: 200,
+                headers: {},
+                body: { email: 'ada@example.com' },
+            }),
+            output: {
+                '~standard': {
+                    version: 1,
+                    vendor: 'test',
+                    validate: (value: unknown) => ({
+                        issues: [
+                            {
+                                type: 'email',
+                                message: `received ${JSON.stringify(value)}`,
+                                path: ['email'],
+                            },
+                        ],
+                    }),
+                },
+            },
+            trace: sentrySink(sentry, { capture: { drift: true } }),
+        });
+        await getUser.safe();
+        const all = JSON.stringify([breadcrumbs, captures]);
+        expect(all).toContain('"detail":"email: received string"');
+        expect(all).not.toContain('ada@example.com');
     });
 
     test('lifecycle is off by default, on when enabled', () => {

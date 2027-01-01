@@ -10,10 +10,11 @@ throws tells you which side failed — and the two sides report very differently
 
 - **Input, before the request.** When call input doesn't match the `input`
   schema, the stitch fails fast — the error is thrown _before_ any network call,
-  so nothing leaves the process. The message names the failing slot and issue
-  (`invalid body: name is required`), and the error carries `attempts: 0` with
-  no `status`. This is the common case for a malformed `params`, `query`,
-  `body`, or `headers`.
+  so nothing leaves the process. The message names the failing slot and field and
+  keeps the schema's own text (`invalid body: name: name is required`), so a
+  caller, or a model over MCP, can correct its input. The error carries
+  `attempts: 0` with no `status`. This is the common case for a malformed
+  `params`, `query`, `body`, or `headers`.
 - **Response, after the request.** When the response doesn't match `output`, the
   error is thrown after the response returns and has been transformed and
   picked — the request did go out. The message is the generic
@@ -21,7 +22,8 @@ throws tells you which side failed — and the two sides report very differently
   response arrived, the contract broke). **The failing path is not on the
   error** — it rides the `drift` event on
   [the event stream](/docs/concepts/event-stream), as a finding with
-  `level: 'error'` and `change: 'invalid'`.
+  `level: 'error'` and `change: 'invalid'`, and a `detail` that names the rule,
+  the expected type and the type that arrived.
 
 <Callout type="warn">
     `STITCH_VALIDATION` is this page's [catalog ID](/docs/errors), not a runtime
@@ -43,6 +45,19 @@ The value didn't satisfy the schema you adapted onto the config:
 - **Response didn't match `output`.** A real contract mismatch: the API dropped a
   field you require, returned a field with the wrong type, or changed a shape your
   `output` schema declares. The validator reports each issue with its path.
+
+On the input side, a value the schema's text quotes reads `REDACTED` when the input
+holds it under a secret name (`password`, `api_key`, a numeric `pin`). A value
+shorter than four characters is left, and so is one under an ordinary name: a
+`refine` message that quotes an email puts it in `err.message`. The issues as the
+validator wrote them are on `err.cause.issues`. The match is by value, so an ordinary
+word sent under a secret name goes from the text too: for `{ pageToken: 'string' }`,
+"expected a string" reads "expected a REDACTED".
+
+On the response side, a finding holds no text of the validator's. Its rule comes
+from the fields a validator sets beside the text: Zod's `code` and `expected`, a
+Standard Schema issue's `type`, or the Ajv keyword from `@stitchapi/json-schema`. A
+validator that sets none leaves the path alone.
 
 ## How to fix
 

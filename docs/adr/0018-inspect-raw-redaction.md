@@ -124,7 +124,8 @@ This is the crux:
 The soft/hard diff runs on the **unredacted** body (findings need real values to
 classify), then `raw` is redacted for the result object. This is safe because
 `detailFor` emits **kinds only, never values** (`string -> number`,
-`undeclared field (string)`) — so `findings` never leak a secret even when
+`undeclared field (string)`), and a hard finding's `detail` is the rule that failed and the
+types it expected and received, never the validator's message — so `findings` never leak a secret even when
 `redact` is off. When `redact` is set, `.inspect()` places the **redacted clone**
 on `wrapper.raw` and drops the unredacted body (otherwise redaction is pointless);
 `source`/`status`/`findings` are unaffected.

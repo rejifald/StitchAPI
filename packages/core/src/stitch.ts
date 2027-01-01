@@ -57,6 +57,7 @@ import {
     type ResolvedStitchConfig,
     type RetryOptions,
     type RunContext,
+    type SecurityScheme,
     type Stitch,
     type StitchConfig,
     type StitchEvent,
@@ -74,6 +75,7 @@ import {
     isSafeMethod,
     newRunContext,
     readEnv,
+    redactDeep,
     redactKeys,
     scrubUrl,
     systemClock,
@@ -750,7 +752,14 @@ export function redactConfig(cfg: ResolvedStitchConfig): RedactedStitchConfig {
     // defensive reset of that (type-forbidden) stray before re-derivation; the scheme round-trips as
     // JSON (the contract gate) and feeds `export --openapi`'s `securitySchemes`.
     delete redacted.authScheme;
-    if (cfg.auth?.scheme) redacted.authScheme = cfg.auth.scheme;
+    // By URL and not by name: a scheme names credentials (`tokenUrl`, `scopes`) and holds none, but
+    // the URLs in it can.
+    if (cfg.auth?.scheme)
+        redacted.authScheme = redactDeep(
+            cfg.auth.scheme,
+            () => false,
+            '',
+        ) as SecurityScheme;
     // Normalise the surface to its id string so __config round-trips as JSON (ADR 0005 Decision 11):
     // never expose the live Surface (its hooks don't serialise), only its identity.
     redacted.kind = cfg.kind.id;
@@ -805,7 +814,6 @@ export function makeStitch<T = unknown>(
     if (shared?.vault) rtOpts.vault = shared.vault;
     if (shared?.principal !== undefined) rtOpts.principal = shared.principal;
     const rt: Runtime = makeRuntime(cfg, throttle, trace, store, rtOpts);
-    const name = nameOf(cfg);
     const made = makeHandle<T>({
         config: () => redactConfig(cfg),
         fullConfig: cfg,
@@ -815,7 +823,8 @@ export function makeStitch<T = unknown>(
             tee<T>(
                 execute(rt, input, run, flags) as never,
                 rt.trace,
-                name,
+                // Per run, as the engine stamps it: `secrets.register` may have come since.
+                nameOf(cfg),
                 run,
             ),
         // The cache surface (ADR 0003 §8) reaches the cache engine lazily via the runtime, so a

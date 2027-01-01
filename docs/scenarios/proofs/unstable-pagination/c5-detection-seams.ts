@@ -7,7 +7,7 @@
 // first — a dedupe that lives inside the loop can empty a page, and an empty page ends the run.
 //
 //   pnpm exec tsx docs/scenarios/proofs/unstable-pagination/c5-detection-seams.ts
-import { stitch } from '../../../../packages/core/src/index';
+import { stitch, validate } from '../../../../packages/core/src/index';
 import type { Surface } from '../../../../packages/core/src/surface';
 import type {
     AdapterResult,
@@ -220,9 +220,15 @@ async function main(): Promise<void> {
         }).report({ query: { limit: LIMIT, offset: 0 } });
         check('(e) report.error is set', rep.error !== null, true);
         checkSeq(
-            '(e) report.findings — the issue text, reachable here',
-            rep.findings.map((f) => `${f.level}:${f.detail}`),
-            ['error:pagination drift: duplicate ids r04'],
+            '(e) report.findings — the kind and the type that arrived, no issue text',
+            rep.findings.map((f) => `${f.level}|${f.change}|${f.detail}`),
+            ['error|invalid|received array'],
+        );
+        const verdict = await validate(rejectDuplicates, rep.raw);
+        check(
+            '(e) `validate(schema, report.raw)` names the duplicate ids',
+            verdict.ok ? '' : verdict.issues[0]?.message,
+            'pagination drift: duplicate ids r04',
         );
         check(
             '(e) report.raw still carries the 11 aggregated rows',
@@ -230,7 +236,7 @@ async function main(): Promise<void> {
             11,
         );
         note(
-            '(e) → `.report()`/`.inspect()` recover both the naming AND the partial data from a failed contract. `.safe()` alone recovers neither',
+            '(e) → `.report()`/`.inspect()` recover the partial data from a failed contract, and `validate` on it recovers the naming. `.safe()` alone recovers neither',
             '',
         );
     }
@@ -418,7 +424,7 @@ async function main(): Promise<void> {
 
     finish(
         'C5',
-        'CONFIRMED WITH A TRAP. Five seams reach the duplicate. `items` and `transform` dedupe INSIDE the loop and both are booby-trapped: on a workload where page 2 repeats page 1 verbatim, the deduper emptied the page, `paginated` broke at engine.ts:984, and the run ended ok having SKIPPED ["r05".."r10"] — 6 rows lost BY the fix, against a declared total of 14. `output` is the safe seam: a hand-rolled Validator over the aggregated array either dedupes (10 rows, run ok, pages unchanged) or rejects (run fails, "contract violation (drift)"), and `.report()` recovers both the naming and the 11 partial rows that `.safe()` throws away. `drift()` turns the dedupe into 4 findings — 3 `coerced` and 1 `undeclared` — none of which says "duplicate", because removing an element re-indexes the array. `hooks.onResponse` sees all 3 pages and can change nothing. A custom `Surface.interpret` is the only seam that stops the run AT the drifted page with the id named — at the cost of discarding every row already collected. And `.report()` is a FRESH probe: it re-paginated the collection (3 more requests) and did not reproduce the duplicate at all',
+        'CONFIRMED WITH A TRAP. Five seams reach the duplicate. `items` and `transform` dedupe INSIDE the loop and both are booby-trapped: on a workload where page 2 repeats page 1 verbatim, the deduper emptied the page, `paginated` broke at engine.ts:984, and the run ended ok having SKIPPED ["r05".."r10"] — 6 rows lost BY the fix, against a declared total of 14. `output` is the safe seam: a hand-rolled Validator over the aggregated array either dedupes (10 rows, run ok, pages unchanged) or rejects (run fails, "contract violation (drift)"), and `.report()` recovers the 11 partial rows that `.safe()` throws away; `validate(schema, report.raw)` names the ids, which a finding leaves out. `drift()` turns the dedupe into 4 findings — 3 `coerced` and 1 `undeclared` — none of which says "duplicate", because removing an element re-indexes the array. `hooks.onResponse` sees all 3 pages and can change nothing. A custom `Surface.interpret` is the only seam that stops the run AT the drifted page with the id named — at the cost of discarding every row already collected. And `.report()` is a FRESH probe: it re-paginated the collection (3 more requests) and did not reproduce the duplicate at all',
     );
 }
 

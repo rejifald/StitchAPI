@@ -17,7 +17,7 @@ import type {
     ResolvedStitchConfig,
     StitchInput,
 } from './types';
-import { getPath } from './util';
+import { getPath, oneLine } from './util';
 
 /**
  * The result a surface's {@link Surface.interpret} produces from a buffered response. The success
@@ -334,7 +334,10 @@ export const graphqlSurface: Surface & { readonly id: 'graphql' } = {
         if (errs?.length)
             return {
                 ok: false,
-                message: `GraphQL: ${errs.map((e) => e.message ?? 'error').join('; ')}`,
+                // The upstream's own words: kept, but on one line.
+                message: oneLine(
+                    `GraphQL: ${errs.map((e) => e.message ?? 'error').join('; ')}`,
+                ),
                 status: res.status,
             };
         return { ok: true, data: res.body };

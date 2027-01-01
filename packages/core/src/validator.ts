@@ -1,11 +1,64 @@
 // A tiny adapter that makes validation flexible: a `Validator` can be backed by
 // Zod (`safeParse`), any Standard Schema (`~standard`), or a plain predicate.
 // This is how we honour "Zod-first projects keep Zod" while also accepting Valibot/ArkType.
+import { compact } from './compact';
 import { isStandardSchema } from './standard-schema';
 
 export interface Issue {
     path: (string | number)[];
+    /** The validator's own text. It can quote the value that failed. */
     message: string;
+    /**
+     * Which check failed, without the value: `invalid_type: expected string`, `too_small`, `email`.
+     * Built from the fields a validator sets beside its text: `code` or `type` where it is one short
+     * word, `expected` or `format` where it names a type. A drift finding's `detail` starts with it.
+     * Absent when the validator sets none of them.
+     */
+    rule?: string;
+}
+
+// How validators spell a type: `string`, `a string`, `(string | null)`. These are the only words (types
+// and common formats) repeated from an issue. `expected` can hold anything a schema's author wrote, a
+// literal of the data included, so it is used only when all of it is on this list.
+const TYPES =
+    /^\(*(?:(?:an?|or|string|number|int(?:eger)?|bigint|boolean|null|undefined|object|array|tuple|record|map|set|date(?:time)?|function|email|url|uuid)\b[\s|,()]*)+$/;
+
+/**
+ * Which check failed, in words a sink may show: the rule where it is one short word, the type it
+ * `expected` where that names one, and the type that arrived (`received`, from the library itself).
+ */
+export function ruleOf(
+    code: unknown,
+    expected: unknown,
+    received?: string,
+): string | undefined {
+    const text = typeof expected === 'string' ? expected.toLowerCase() : '';
+    const types =
+        TYPES.test(text) && text.match(/\b(?!(?:an?|or)\b)\w+/g)?.join(' | ');
+    const facts = [
+        types && `expected ${types}`,
+        received && `received ${received}`,
+    ].filter(Boolean);
+    const rule =
+        typeof code === 'string' && /^[\w.-]{1,64}$/.test(code) && code;
+    return [rule, facts.join(', ')].filter(Boolean).join(': ') || undefined;
+}
+
+function toIssue(issue: {
+    message: string;
+    path?: readonly (PropertyKey | { key: PropertyKey })[] | undefined;
+}): Issue {
+    const i = issue as typeof issue &
+        Partial<Record<'code' | 'type' | 'expected' | 'format', unknown>>;
+    return compact({
+        // Not `path.map`: ArkType's path is an `Array` subclass whose empty copy has an element.
+        path: Array.from(
+            i.path ?? [],
+            (p) => (typeof p === 'object' ? p.key : p) as string | number,
+        ),
+        message: i.message,
+        rule: ruleOf(i.code ?? i.type, i.expected ?? i.format),
+    });
 }
 
 export type ValidationResult<T> =
@@ -65,10 +118,7 @@ export function toValidator(schema: unknown): Validator | undefined {
                     if (r.success) return { ok: true, value: r.data };
                     return {
                         ok: false,
-                        issues: (r.error?.issues ?? []).map((i) => ({
-                            path: i.path ?? [],
-                            message: i.message,
-                        })),
+                        issues: (r.error?.issues ?? []).map(toIssue),
                     };
                 },
             },
@@ -85,14 +135,7 @@ export function toValidator(schema: unknown): Validator | undefined {
                     if ('issues' in r && r.issues) {
                         return {
                             ok: false,
-                            issues: r.issues.map((i) => ({
-                                path: (i.path ?? []).map((p) =>
-                                    typeof p === 'object'
-                                        ? (p.key as string | number)
-                                        : (p as string | number),
-                                ),
-                                message: i.message,
-                            })),
+                            issues: r.issues.map(toIssue),
                         };
                     }
                     return { ok: true, value: (r as { value: unknown }).value };
@@ -112,7 +155,11 @@ export function toValidator(schema: unknown): Validator | undefined {
                     return {
                         ok: false,
                         issues: [
-                            { path: [], message: 'Predicate returned false' },
+                            {
+                                path: [],
+                                message: 'Predicate returned false',
+                                rule: 'predicate',
+                            },
                         ],
                     };
                 },

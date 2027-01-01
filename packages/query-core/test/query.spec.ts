@@ -5,6 +5,7 @@ import * as api from '../src';
 import { createStitchQuery, stitchKey, stitchQueryOptions } from '../src';
 import type { StitchLike, StitchQuery } from '../src';
 import { KEY_FIXTURES, fixtureStitch } from './support/key-fixtures';
+import { judgeNames } from './support/secret-names';
 
 import { stitch as createStitch, graphql, secrets } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
@@ -547,6 +548,10 @@ describe('stitchKey.input()', () => {
         ['x-csrf-token', true],
         ['x-client-secret', true],
         ['x-amz-signature', true],
+        ['x-authorization', true],
+        ['x-auth', true],
+        ['Cf-Access-Jwt-Assertion', true],
+        ['x-passphrase', true],
         ['Idempotency-Key', false],
         ['x-idempotency-key', false],
         ['Sec-WebSocket-Key', false],
@@ -558,12 +563,23 @@ describe('stitchKey.input()', () => {
         ['user-agent', false],
         ['x-request-id', false],
         ['if-none-match', false],
+        ['x-author', false],
+        ['filter[x-acme-key]', true], // a query may spell a nested field in brackets
+        ['filter[cache-key]', false],
     ])('header name table (mirrors core): %s → secret: %s', (name, secret) => {
         const out = stitchKey.input({ headers: { [name]: 'value' } }) as {
             headers: Record<string, unknown>;
         };
         expect(REDACTED.test(String(out.headers[name]))).toBe(secret);
         expect(out.headers[name] === 'value').toBe(!secret);
+    });
+
+    test('names a secret exactly where core does', () => {
+        const { ours, core } = judgeNames((name) => {
+            const out = stitchKey.input({ query: { [name]: 'value' } });
+            return !JSON.stringify(out).includes('"value"');
+        });
+        expect(ours).toEqual(core);
     });
 
     test("reuses core's secrets.has: secrets.register widens header redaction", () => {
@@ -757,6 +773,21 @@ describe('stitchKey — secrets redacted at every depth, by digest (#880)', () =
             );
         },
     );
+
+    test('a name registered after the stitch was built is out of its key', () => {
+        const list = createStitch({
+            url: 'https://h.test/x?acme_late=S-880&page=2',
+        });
+        secrets.register('acme_late');
+        const name = stitchKey.name(list);
+        expect(name).toContain('acme_late=REDACTED&page=2');
+        expect(name).not.toContain('S-880');
+        // …and two secrets still give two keys.
+        const other = createStitch({
+            url: 'https://h.test/x?acme_late=S-881&page=2',
+        });
+        expect(stitchKey.name(other)).not.toBe(name);
+    });
 
     test('a registered name is redacted at depth too', () => {
         secrets.register('acme_ref880');

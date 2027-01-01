@@ -19,15 +19,11 @@ they measured otherwise before it.
 changed, and it was the cache. Across the whole of `packages/core/src` there are **two** reads of
 the value: one keeps the response out of the cache, one only mutes the streaming-bypass notice.
 
-Two ADR claims were refuted by measurement:
+Two ADR claims were put to the measurement:
 
-- **ADR 0018 §4** — "`findings` never leak a secret even when `redact` is off". True of soft drift,
-  conditional for hard validation, where the finding `detail` is the validator's own message copied
-  verbatim — so the message's wording decides. Stock Zod 4 (the workspace's validator since #589)
-  no longer echoes the received value and every sink measures clean (C7(g)); a message that does
-  embed the input — a custom `refine`/`check` message here, Zod 3's enum wording at the time this
-  was first measured — reaches `consoleSink` and `loggerSink`, the two sinks C1 measured as
-  carrying nothing (C7(h)).
+- **ADR 0018 §4** — "`findings` never leak a secret even when `redact` is off". It holds: a soft
+  finding's `detail` is kinds only and a hard one's is the rule that failed and the type that arrived. C7(g) and C7(h) measure
+  it with a stock Zod 4 enum and with a custom message that quotes the value: 0 of 7 in every sink.
 - **`DriftOptions.level`** — "soft drift is always non-fatal". At the type level yes
   (`Exclude<DriftLevel, 'error'>` excludes `error`); at runtime `level: { undeclared: 'error' }`
   re-levels the
@@ -110,7 +106,7 @@ rather than quietly applied.
 | `c4-credentials.ts`      | is the credential half genuinely safe?     | **PARTIAL, mostly closed by #873.** Declarative auth 0/3 everywhere; a stem-named token in a body is scrubbed (was 3/3), `session_cookie` 1/3 is not |
 | `c5-boundary.ts`         | can PII be stripped at the boundary?       | **Yes — and only `hooks.onResponse` covers the failure path.** Order measured, not inferred                                                          |
 | `c6-allowlist.ts`        | is an allowlist expressible?               | **Yes, 7 → 0 at every value-reading destination.** Residue: `.inspect().raw` and `StitchError.body`                                                  |
-| `c7-drift-signal.ts`     | does drift notice a new PII field?         | **Yes, 3 new `undeclared` findings, 0 values.** ADR 0018 §4 is only as safe as the validator's message wording                                       |
+| `c7-drift-signal.ts`     | does drift notice a new PII field?         | **Yes, 3 new `undeclared` findings, 0 values.** A hard finding names the rule and the types, so ADR 0018 §4 holds there too                          |
 | `c8-assembled.ts`        | the best available setup, and its cost     | **42 lines, 2 seams, 0 of 9 destinations.** The boundary and the drift signal are mutually exclusive                                                 |
 
 ## The C1 table

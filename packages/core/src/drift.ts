@@ -17,6 +17,7 @@
 // One word for the concept, everywhere (CONTRACT.md P1): it is `level` on the option, on the
 // finding, and in every helper below. `severity` used to name the authoring half and `level` the
 // read-back half, which made one knob read as two.
+import { compact } from './compact';
 import { type Diff, diff } from './diff';
 import type {
     DriftFinding,
@@ -25,7 +26,7 @@ import type {
     SoftDriftChange,
 } from './types';
 import { matchAny } from './util';
-import type { Issue } from './validator';
+import { type Issue, ruleOf } from './validator';
 
 /** Render a diff/issue path into the drift grammar: object keys join with `.`, an array index → `[]`. */
 function renderPath(path: (string | number)[]): string {
@@ -38,7 +39,7 @@ function renderPath(path: (string | number)[]): string {
 }
 
 /** Render a diff path keeping concrete numeric indices (e.g. `items[3].x`). Used for `sample`: array summaries (ADR 0017) and hard findings. */
-function renderConcretePath(path: (string | number)[]): string {
+export function renderConcretePath(path: (string | number)[]): string {
     let out = '';
     for (const seg of path) {
         if (typeof seg === 'number') out += `[${seg}]`;
@@ -48,22 +49,45 @@ function renderConcretePath(path: (string | number)[]): string {
 }
 
 /**
- * A hard validation failure → `error` / `invalid` findings (one per issue). Not leveled or
- * suppressible: a contract violation fails the call. The engine throws on any of these.
+ * A hard validation failure → `error` / `invalid` findings (one per issue). `detail` is the rule that
+ * failed with the types it expected and received (`raw` is the value that was validated), never the
+ * validator's own text, which can quote the value: a finding goes to every sink.
+ * Not leveled or suppressible: a contract violation fails the call. The engine throws on any of these.
  */
-export function validationErrors(issues: Issue[]): DriftFinding[] {
+export function validationErrors(
+    issues: Issue[],
+    raw: unknown,
+): DriftFinding[] {
     return issues.map((iss) => {
         const path = renderPath(iss.path);
         const sample = renderConcretePath(iss.path);
-        return {
+        return compact({
             level: 'error',
             path,
             change: 'invalid',
-            detail: iss.message,
+            detail: issueDetail(iss, raw),
             // The two renderings differ only on a path through an array.
-            ...(path !== sample && { sample }),
-        };
+            sample: path === sample ? undefined : sample,
+        });
     });
+}
+
+/**
+ * What a sink may show of a failed issue: the rule, the type it expected, and the type of the value
+ * that arrived (`invalid_type: expected string, received null`). The type that arrived is read from
+ * `raw` here, not from the issue, and a `rule` a validator wrote itself is read as untrusted text, so
+ * neither a value nor a message can get in.
+ */
+function issueDetail({ path, rule }: Issue, raw: unknown): string | undefined {
+    const [code, expected] = (rule ?? '').split(/(?:: )?expected /);
+    let at = raw;
+    for (const key of path) {
+        // The path leads through something the validator made of the value: what is there is unknown.
+        if (at === null || typeof at !== 'object')
+            return ruleOf(code, expected);
+        at = (at as Record<string | number, unknown>)[key];
+    }
+    return ruleOf(code, expected, kindOf(at));
 }
 
 const OP_CHANGE: Record<Diff['op'], SoftDriftChange> = {

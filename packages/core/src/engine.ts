@@ -7,7 +7,7 @@
 // block (bundle-frugal gate — ADR 0003 decision 11).
 import type { CacheController, CacheHit, RequestDescriptor } from './cache';
 import { compact } from './compact';
-import { classifyDiff, validationErrors } from './drift';
+import { classifyDiff, renderConcretePath, validationErrors } from './drift';
 import { fetchAdapter } from './http-adapter';
 import {
     CircuitOpenError,
@@ -49,11 +49,14 @@ import {
     getPath,
     hex,
     isSafeMethod,
+    isSecretPayloadKey,
     joinUrl,
     newRunContext,
     now,
     parseDuration,
+    scrubText,
     scrubUrl,
+    shown,
     startTimer,
     systemClock,
     topLevelQueryIndex,
@@ -132,21 +135,22 @@ export function makeRuntime(
 // per-call: spread a fresh ctx (sharing store/vault/principal) with a private emit, run the
 // strategy, then yield whatever it announced. `apply`/`refresh` are plain async fns and can't yield.
 function emitInto(
-    authCtx: AuthContext,
+    run: Run,
     sink: StitchEvent[],
-    run: RunContext,
+    parent: RunContext,
 ): AuthContext {
     return {
-        ...authCtx,
+        ...run.rt.authCtx,
         // The current run (ADR 0007) so a strategy that spawns a sub-call — `cookieSession`'s
         // login — can run it as a CHILD of this run (parentSpanId = run.spanId).
-        run,
+        run: parent,
         emit: (topic, detail) =>
             sink.push(
                 compact({
                     type: 'info',
                     topic,
-                    detail,
+                    // It can quote a request or an error, so it is text like any other.
+                    detail: detail && safeText(run, detail),
                     at: now(),
                 }),
             ),
@@ -235,12 +239,13 @@ function buildRequest(
             >,
         );
     }
-    const path = expandPath(tpl, input.params ?? {});
     const query = { ...predefined, ...(input.query ?? {}) };
-    const url = appendQueryString(
-        joinUrl(base, path),
-        buildQuery(query, cfg.wire?.array),
-    );
+    const urlWith = (params: Record<string, unknown> = {}): string =>
+        appendQueryString(
+            joinUrl(base, expandPath(tpl, params)),
+            buildQuery(query, cfg.wire?.array),
+        );
+    const url = urlWith(input.params);
     // A relative endpoint can't be fetched by the default transport — fail with a clear config
     // error here instead of a cryptic "Failed to parse URL" from fetch. A custom `adapter` OR a
     // surface that replaces the transport (`cfg.kind.execute`, ADR 0008 — e.g. `shell`, whose
@@ -305,6 +310,19 @@ function buildRequest(
     );
     // Idempotency runs AFTER surface shaping so a surface that forces a write still gets a key.
     applyIdempotency(cfg, input, req.method, req.headers);
+    // The URL as the `start` event shows it. A path has no names in it, so the value of a secret-named
+    // param (`/reset/{token}`) can only be left out here, where the template is still at hand.
+    if (input.params && req.url === url)
+        shown.set(req, {
+            url: urlWith(
+                Object.fromEntries(
+                    Object.entries(input.params).map(([k, v]) => [
+                        k,
+                        v != null && isSecretPayloadKey(k) ? 'REDACTED' : v,
+                    ]),
+                ),
+            ),
+        });
     return req;
 }
 
@@ -402,6 +420,10 @@ interface Run {
     id: RunContext;
     /** When the run began: `done.elapsed` and `timeout.total` count from here. */
     t0: number;
+    /** What the caller passed, and the request before (`base`) and after auth: see `safeText`. */
+    input: StitchInput;
+    base?: AdapterRequest;
+    req?: AdapterRequest;
     /** The live attempt counter every event stamps. */
     attempts: number;
     /** The `timeout.total` deadline. A stream's reopen starts a new one (ADR 0026). */
@@ -410,12 +432,18 @@ interface Run {
     retainRaw: boolean | undefined;
 }
 
-const newRun = (rt: Runtime, id: RunContext, retainRaw?: boolean): Run => {
+const newRun = (
+    rt: Runtime,
+    id: RunContext,
+    input: StitchInput,
+    retainRaw?: boolean,
+): Run => {
     const t0 = now();
     return {
         rt,
         name: nameOf(rt.cfg),
         id,
+        input,
         t0,
         attempts: 0,
         budget: totalBudget(rt.cfg, t0),
@@ -500,6 +528,16 @@ const errorType = (err: unknown): string | undefined => {
 // `message` — or a `throw undefined` / `throw null`, which has no properties at all — is reported
 // as the string it stringifies to.
 //
+// `safeText` also takes out what the text repeats of the request's own secrets — a header value a
+// transport refused, a variable an upstream quoted back — since a bare value has no name beside it.
+const safeText = ({ input, req, base }: Run, text: string): string =>
+    scrubText(text, input, req, base);
+
+// A surface's verdict is often an upstream's wording, so it is bounded too — after the scrub, which
+// a cut value would escape.
+const verdictText = (run: Run, text: string): string =>
+    safeText(run, text).replace(/^([^]{1000})[^]+/, '$1…');
+
 // `rides` says whether the live error reaches the awaited caller; only a caller that knows better than
 // `ridesThrough` passes it.
 function errEvt(
@@ -507,11 +545,25 @@ function errEvt(
     err: unknown,
     rides = ridesThrough(err),
 ): StitchEvent {
-    const e = (err ?? {}) as { message?: string; status?: number };
+    const e = (err ?? {}) as {
+        message?: string;
+        status?: number;
+        response?: AdapterResult;
+    };
+    // An error that already ended a run of its own (a login, a stitch called from a callback) was
+    // read there, by the run that knew its secrets: start from that text.
+    const message = safeText(
+        run,
+        shown.get(e)?.message ?? String(e.message ?? err),
+    );
+    const url = e.response?.url;
+    // A thrown string or `undefined` cannot be a weak key, and has nothing to look up later.
+    if (e === Object(e))
+        shown.set(e, { message, url: url && safeText(run, url) });
     const evt: Extract<StitchEvent, { type: 'error' }> = compact({
         type: 'error',
         name: run.name,
-        message: scrubUrl(String(e.message ?? err)),
+        message,
         errorType: errorType(err),
         attempts: run.attempts,
         at: now(),
@@ -593,10 +645,17 @@ async function validateInput(
         if (!v) continue;
         const r = await v.validate(out[part]);
         if (!r.ok) {
+            // Which field, and what the schema's author says about it: a caller (a model, over MCP)
+            // corrects its input by this. The text can quote what it was given, so a value under a
+            // secret name is taken out; the issues as the validator wrote them are read on purpose.
+            const text = r.issues.map(({ path, message }) =>
+                [renderConcretePath(path), message].filter(Boolean).join(': '),
+            );
             const e = new Error(
-                `invalid ${part}: ${r.issues.map((i) => i.message).join(', ')}`,
+                scrubText(`invalid ${part}: ${text.join(', ')}`, input),
             );
             e.name = 'ValidationError';
+            Object.defineProperty(e, 'issues', { value: r.issues });
             throw e;
         }
         out[part] = r.value;
@@ -622,7 +681,7 @@ async function validateValue(
         : (out as Validator);
     const r = await validator.validate(value);
     if (r.ok) return { value: r.value, errors: [] };
-    return { value, errors: validationErrors(r.issues) };
+    return { value, errors: validationErrors(r.issues, value) };
 }
 
 // Buffered output check: validate `raw` (→ the parsed value), then — when wrapped in `drift()` — diff
@@ -851,7 +910,7 @@ async function* attemptLoop(
     ): Promise<StitchEvent[]> => {
         const infos: StitchEvent[] = [];
         await within(
-            () => step(emitInto(rt.authCtx, infos, parent)),
+            () => step(emitInto(run, infos, parent)),
             budget,
             baseReq.signal,
         );
@@ -882,6 +941,8 @@ async function* attemptLoop(
             // Inside the `try`: a reader may stop at one of these, and the slot has to go back.
             if (grant) yield* grantEvents(grant, attempt);
             const req = cloneReq(baseReq);
+            run.base = baseReq;
+            run.req = req;
             if (auth) yield* await authStep((ctx) => auth.apply(req, ctx));
             await cfg.hooks?.onRequest?.({ name: nameOf(cfg), attempt, req });
             // One span per PHYSICAL request (ADR 0017 D6): its id is minted HERE, at request time,
@@ -941,7 +1002,8 @@ async function* attemptLoop(
                         type: 'progress',
                         phase: 'retry',
                         attempt,
-                        detail: scrubUrl(
+                        detail: safeText(
+                            run,
                             String((err as Error)?.message ?? err),
                         ),
                         errorType: errorType(err),
@@ -1042,7 +1104,7 @@ async function* attemptLoop(
                     type: 'progress',
                     phase: 'retry',
                     attempt,
-                    detail: scrubUrl(`interpret: ${outcome.message}`),
+                    detail: verdictText(run, `interpret: ${outcome.message}`),
                     status: res.status,
                     at: now(),
                 };
@@ -1078,13 +1140,15 @@ async function* attemptLoop(
             // the breaker on graphql's `errors`. It honours `verdict.accept`, so a declared 404 the
             // surface later rejects on body grounds stays off the circuit too.
             if (!outcome.ok && classifyStatus(res.status, cfg)) {
-                const e = new Error(outcome.message) as Error & {
-                    status: number;
-                    response: AdapterResult;
-                };
-                e.status = res.status;
-                e.response = res;
-                throw e;
+                // The response is readable and not enumerable, as on a RateLimitError: a printed
+                // error must not bring its headers and body along.
+                throw Object.defineProperty(
+                    Object.assign(new Error(outcome.message), {
+                        status: res.status,
+                    }),
+                    'response',
+                    { value: res },
+                );
             }
             return { res, outcome };
         } finally {
@@ -1403,7 +1467,7 @@ const startEvt = (
         type: 'start',
         name,
         method: baseReq.method,
-        url: baseReq.url,
+        url: shown.get(baseReq)?.url ?? baseReq.url,
         input,
         // Which surface shaped the call, and what carried it: the HTTP adapter, or the surface
         // itself when its `execute` replaces the transport (ADR 0008 — shell, postmessage). The
@@ -1464,7 +1528,7 @@ function surfaceErrEvt(
     const evt: Extract<StitchEvent, { type: 'error' }> = {
         type: 'error',
         name: run.name,
-        message: scrubUrl(outcome.message),
+        message: verdictText(run, outcome.message),
         attempts: run.attempts,
         at: now(),
     };
@@ -1866,13 +1930,14 @@ export async function* execute(
     flags?: RunFlags,
 ): AsyncGenerator<StitchEvent, void> {
     const { cfg } = rt;
-    const run = newRun(rt, id, flags?.retainRaw);
+    const run = newRun(rt, id, callInput, flags?.retainRaw);
     let end: RunOutcome;
     try {
         // Everything below runs on the VALIDATED input — the parsed value of every declared slot
         // (issue #648) — so the request, the cache key it derives, and the events that echo it all
         // describe the same call.
         const input = await validateInput(cfg, callInput);
+        run.input = input;
 
         // Teach, don't no-op: an upload progress bar the transport can't draw gets one `info` event,
         // not silence (and not a throw — see `uploadProgressWarning`). Emitted once per call, before
@@ -2002,7 +2067,7 @@ export async function executeRawTraced(
     sink: TraceSink,
     id: RunContext,
 ): Promise<AdapterResult> {
-    const run = newRun(rt, id);
+    const run = newRun(rt, id, input);
     const ctx = compact({
         name: run.name,
         spanId: id.spanId,

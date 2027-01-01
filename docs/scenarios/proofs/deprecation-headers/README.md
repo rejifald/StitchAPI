@@ -73,22 +73,22 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 response carried `Deprecation: @1735689600` and `Sunset: Thu, 01 Jan 2026 00:00:00 GMT`. Reproduce
 the whole table with `pnpm exec tsx docs/scenarios/proofs/deprecation-headers/c1-accessors.ts`.
 
-| Accessor                | Headers? | What it carries instead                                                 | Can it act?                                  |
-| ----------------------- | -------- | ----------------------------------------------------------------------- | -------------------------------------------- |
-| `await` / `.unwrap()`   | **no**   | the body, and only the body                                             | —                                            |
-| `.safe()`               | **no**   | `{ ok, data, error }` — 3 keys                                          | —                                            |
-| `.inspect()`            | **no**   | `{ data, raw, findings, status, error, source }` — `status`, no headers | —                                            |
-| `.inspect().raw`        | **no**   | the pre-validation **body**                                             | —                                            |
-| `.report()`             | **no**   | the above + `{ attempts, timing, config, cache }` — 9 keys              | —                                            |
-| `.report().config`      | **no**   | the **request** config (its `headers` are the ones you _sent_)          | —                                            |
-| `.stream()`             | **no**   | 4 events, **18 distinct keys**, none a header                           | —                                            |
-| `TraceSink.handle`      | **no**   | the same events; `ctx` is `{ name, spanId, traceId, parentSpanId? }`    | —                                            |
-| `StitchError`           | **no**   | `{ attempts, name, status, url }` + non-enumerable `body` (scenario 15) | —                                            |
-| `transform(body)`       | **no**   | one argument, and it is the body                                        | —                                            |
-| `pick` / `output`       | **no**   | operate on the value, downstream of the body                            | —                                            |
-| **`adapter`**           | **YES**  | it _built_ the response — but knows no stitch `name`                    | no                                           |
-| **`hooks.onResponse`**  | **YES**  | `ctx.res.headers` (full `AdapterResult`) + `ctx.name`                   | **observe** (mutation works — see footgun 1) |
-| **`Surface.interpret`** | **YES**  | `res.headers` + `cfg.name` + `cfg.clock`                                | **decides the value, and can fail the call** |
+| Accessor                | Headers? | What it carries instead                                                      | Can it act?                                  |
+| ----------------------- | -------- | ---------------------------------------------------------------------------- | -------------------------------------------- |
+| `await` / `.unwrap()`   | **no**   | the body, and only the body                                                  | —                                            |
+| `.safe()`               | **no**   | `{ ok, data, error }` — 3 keys                                               | —                                            |
+| `.inspect()`            | **no**   | `{ data, raw, findings, status, error, source }` — `status`, no headers      | —                                            |
+| `.inspect().raw`        | **no**   | the pre-validation **body**                                                  | —                                            |
+| `.report()`             | **no**   | the above + `{ attempts, timing, config, cache }` — 9 keys                   | —                                            |
+| `.report().config`      | **no**   | the **request** config (its `headers` are the ones you _sent_)               | —                                            |
+| `.stream()`             | **no**   | 4 events, **18 distinct keys**, none a header                                | —                                            |
+| `TraceSink.handle`      | **no**   | the same events; `ctx` is `{ name, spanId, traceId, parentSpanId? }`         | —                                            |
+| `StitchError`           | **no**   | `{ attempts, name, status }` + non-enumerable `url` and `body` (scenario 15) | —                                            |
+| `transform(body)`       | **no**   | one argument, and it is the body                                             | —                                            |
+| `pick` / `output`       | **no**   | operate on the value, downstream of the body                                 | —                                            |
+| **`adapter`**           | **YES**  | it _built_ the response — but knows no stitch `name`                         | no                                           |
+| **`hooks.onResponse`**  | **YES**  | `ctx.res.headers` (full `AdapterResult`) + `ctx.name`                        | **observe** (mutation works — see footgun 1) |
+| **`Surface.interpret`** | **YES**  | `res.headers` + `cfg.name` + `cfg.clock`                                     | **decides the value, and can fail the call** |
 
 Read the two positive rows together: `onResponse` is the **observation** seat and `interpret` is the
 **decision** seat. `interpret` is the only place in the library where a response header and the

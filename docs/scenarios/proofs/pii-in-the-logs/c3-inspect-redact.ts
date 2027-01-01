@@ -176,7 +176,7 @@ async function main(): Promise<void> {
     }
 
     heading(
-        'C3 (d) — the path grammar: prefix, wildcard, and the `[]` mismatch',
+        'C3 (d) — the path grammar: prefix, wildcard, and `[]` for an array',
     );
     {
         const body = {
@@ -209,33 +209,33 @@ async function main(): Promise<void> {
             at(wild, ['profile', 'contact', 'mail']),
             'REDACTED',
         );
-        // The array-index grammar mismatch.
+        // Arrays: the collapsed `[]` a finding prints, and a concrete index.
         const bracket = secrets.redact(body, ['contacts[].email']);
         check(
-            '`contacts[].email` — the DRIFT grammar — matches nothing',
+            '`contacts[].email` — the DRIFT grammar — matches at every index',
             bytesOf(bracket).includes(ARRAY),
-            true,
+            false,
         );
         const star = secrets.redact(body, ['contacts.*.email']);
         check(
-            '`contacts.*.email` matches nothing either — the path is `contacts[1].email`',
+            '`contacts.*.email` matches nothing — `*` is one object level, not an index',
             bytesOf(star).includes(ARRAY),
             true,
         );
         const indexed = secrets.redact(body, ['contacts[1].email']);
         check(
-            'only the concrete index `contacts[1].email` matches',
+            'the concrete index `contacts[1].email` matches that element',
             bytesOf(indexed).includes(ARRAY),
             false,
         );
         const bare = secrets.redact(body, ['email']);
         check(
-            'so for arrays the usable spelling is the BARE key name, which matches at every index',
+            'and the BARE key name matches at every index, wherever it sits',
             bytesOf(bare).includes(ARRAY),
             false,
         );
         note(
-            '→ NOT IN THE CLAIMS: the library carries two path grammars that disagree on arrays. A drift finding reports `contacts[].email`; pasting that exact string into `redact` matches nothing. `matchPath` handles `*` per dot-segment and `[` only as a prefix boundary, so the collapsed `[]` form — the one the library PRINTS at you — is the one form that cannot be used here',
+            '→ NOT IN THE CLAIMS: one path grammar serves both sides. A drift finding reports `contacts[].email`, and that exact string works as a `redact` pattern, so a list of findings can be pasted in as it is printed',
         );
     }
 
@@ -370,7 +370,7 @@ async function main(): Promise<void> {
 
     finish(
         'C3',
-        "CONFIRMED as an opt-in, name-based, per-call DENYLIST over `raw` only — and measured to be far narrower against PII than its name suggests. Four numbers: (1) `redact: true`, the shared denylist, removes 0 of 7 sentinels from a customer record — none of `name`/`email`/`ssn`/`mail`/`note`/`contacts`/`primaryContactMail` is a secret key, because the list is the credential list (`token`/`secret`/`password`/`apikey`/`signature`/`sig`/`pwd`), reused; (2) `redact: [names]` DOES work at depth and across array elements — a bare `mail` reaches `profile.contact.mail`, a bare `email` reaches `contacts[1].email` at every index — so nested and array coverage is genuinely there, but only for names you enumerate; (3) a renamed key (`primaryContactMail`) and an address inside free text are unreachable by construction, which is the capture's thesis reproduced exactly; (4) the default is off and there is NO stitch-level or process-level default — `defaultInspect` from ADR 0018 §1 was never implemented, so no single configuration can make every `.inspect()` call safe. Two findings not in the claims: the path grammar disagrees with the DRIFT path grammar on arrays (a finding printed as `contacts[].email` matches nothing when pasted into `redact`; only the bare key or a concrete `contacts[1].email` works), and `redact` scrubs `raw` while leaving the ENUMERABLE `data` untouched — so after a full redact, `JSON.stringify(wrapper)` still leaks all 7",
+        "CONFIRMED as an opt-in, name-based, per-call DENYLIST over `raw` only — and measured to be far narrower against PII than its name suggests. Four numbers: (1) `redact: true`, the shared denylist, removes 0 of 7 sentinels from a customer record — none of `name`/`email`/`ssn`/`mail`/`note`/`contacts`/`primaryContactMail` is a secret key, because the list is the credential list (`token`/`secret`/`password`/`apikey`/`signature`/`sig`/`pwd`), reused; (2) `redact: [names]` DOES work at depth and across array elements — a bare `mail` reaches `profile.contact.mail`, a bare `email` reaches `contacts[1].email` at every index — so nested and array coverage is genuinely there, but only for names you enumerate; (3) a renamed key (`primaryContactMail`) and an address inside free text are unreachable by construction, which is the capture's thesis reproduced exactly; (4) the default is off and there is NO stitch-level or process-level default — `defaultInspect` from ADR 0018 §1 was never implemented, so no single configuration can make every `.inspect()` call safe. Two findings not in the claims: the path grammar is the DRIFT path grammar (a finding printed as `contacts[].email` works when pasted into `redact`, beside the bare key and a concrete `contacts[1].email`), and `redact` scrubs `raw` while leaving the ENUMERABLE `data` untouched — so after a full redact, `JSON.stringify(wrapper)` still leaks all 7",
     );
 }
 

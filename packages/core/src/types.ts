@@ -17,7 +17,7 @@ import type {
     SchemaLike,
 } from './infer';
 import type { Surface } from './surface';
-import { scrubUrl } from './util';
+import { scrubUrl, shown } from './util';
 import type { Validator } from './validator';
 
 /**
@@ -80,6 +80,13 @@ export interface DriftFinding {
     level: DriftLevel;
     path: string;
     change: DriftChange;
+    /**
+     * What happened, in kinds and rule names, never in values: `string -> number`, `undeclared field
+     * (string)`, or for `invalid` the rule that failed, the type it expected and the type that arrived
+     * (`invalid_type: expected string, received null`). What the validator does not say is left out,
+     * down to `received null` alone. The validator's own text, which can quote the value, comes from
+     * {@link validate}.
+     */
     detail?: string;
     /** Concrete-index path (e.g. `"items[3].x"`), present only when `path` goes through an array: the first occurrence within a soft array summary (ADR 0017), or the failing element itself on a hard `invalid` finding. */
     sample?: string;
@@ -2098,7 +2105,7 @@ export interface StitchErrorResult {
     status?: number;
     /** Attempts made before giving up. */
     attempts: number;
-    /** The final request URL, with userinfo and secret query values redacted. */
+    /** The final request URL, with userinfo, secret query values and secret path params redacted. */
     url?: string;
 }
 
@@ -2110,15 +2117,15 @@ export interface StitchErrorResult {
  * `JSON.stringify(err)` is {@link StitchError.toJSON}'s {@link StitchErrorResult}: `{ name, message,
  * status?, attempts, url? }` with URL credentials scrubbed. The upstream `body`, a
  * `RateLimitError`'s raw `response` and the `cause` stay readable as properties but never ride that
- * JSON. What is NOT covered: a secret the upstream or an adapter put in `message` in a shape that is
- * not a URL (an error text quoting a bare token), and a logger that bypasses `toJSON` (pino's `err`
- * serializer copies enumerable properties — see the errors page).
+ * JSON, and `body`, `url` and `response` are not enumerable, so a logger that copies an error's own
+ * keys (pino's `err` serializer) does not write them either. What is NOT covered: a credential the
+ * request did not hold under a secret name, and the `cause`, which such a logger may print.
  *
- * `message` is already scrubbed of URL credentials at the engine boundary where a thrown value
- * becomes an error (a transport quotes the request URL, and with `apiKey({ in: 'query' })` that
- * URL holds the key): userinfo dropped, secret query values read `REDACTED`, in an absolute,
- * schemeless or relative URL alike. The original error rides on `cause`, unmodified and so with its
- * raw message.
+ * `message` is already scrubbed at the engine boundary where a thrown value becomes an error. In a
+ * URL it quotes, userinfo is dropped and secret query values read `REDACTED`; a value the request
+ * holds under a secret name (an `authorization` header, a `password` variable) reads `REDACTED`
+ * wherever the text repeats it. The original error rides on `cause`, unmodified and so with its raw
+ * message.
  *
  * Open for extension (CONTRACT.md P27): a minor release may add a subclass, so test `instanceof
  * StitchError` and handle an unknown subclass generically.
@@ -2142,10 +2149,11 @@ export class StitchError extends Error {
     declare readonly body?: unknown;
     /**
      * The final request URL (after redirects) of the failing response, when the transport exposes
-     * it. The live value, unscrubbed — {@link StitchError.toJSON} emits it with userinfo and secret
-     * query values (`api_key`, `access_token`, …) redacted.
+     * it. The live value, unscrubbed, so it is NON-enumerable like {@link StitchError.body}:
+     * {@link StitchError.toJSON} emits it with userinfo, secret query values (`api_key`,
+     * `access_token`, …) and secret path params redacted.
      */
-    readonly url?: string;
+    declare readonly url?: string;
     constructor(
         message: string,
         opts: {
@@ -2168,7 +2176,8 @@ export class StitchError extends Error {
         // `err`, a spread) must not carry the unredacted upstream body.
         if (opts.body !== undefined)
             Object.defineProperty(this, 'body', { value: opts.body });
-        if (opts.url !== undefined) this.url = opts.url;
+        if (opts.url !== undefined)
+            Object.defineProperty(this, 'url', { value: opts.url });
     }
 
     /**
@@ -2186,7 +2195,9 @@ export class StitchError extends Error {
             message: scrubUrl(this.message),
             status: this.status,
             attempts: this.attempts,
-            url: this.url && scrubUrl(this.url),
+            url:
+                (shown.get(this) ?? shown.get(this.cause as object))?.url ??
+                (this.url && scrubUrl(this.url)),
         });
     }
 }

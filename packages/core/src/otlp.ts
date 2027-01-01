@@ -154,10 +154,18 @@ const warned = (): Set<string> =>
 function warnOnce(where: string, why: unknown): void {
     if (warned().size) return;
     warned().add(where);
+    // An error is named by its code or its class and not by its message: a transport's message quotes
+    // the endpoint or the header it refused, and either can hold the collector's credential.
+    const e = why as { code?: unknown; cause?: { code?: unknown } };
+    const code = e.code ?? e.cause?.code;
+    const reason =
+        why instanceof Error
+            ? typeof code === 'string'
+                ? code
+                : why.name
+            : String(why);
     console.warn(
-        `stitchapi: the OTLP export to ${where} failed (${
-            why instanceof Error ? why.message : String(why)
-        }), so spans are dropped. Later failures are not reported.`,
+        `stitchapi: the OTLP export to ${where} failed (${reason}), so spans are dropped. Later failures are not reported.`,
     );
 }
 
@@ -669,7 +677,8 @@ const lowerKeys = (h: Record<string, string> = {}): Record<string, string> =>
  * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (the full URL, used as-is), else `OTEL_EXPORTER_OTLP_ENDPOINT`
  * (a base URL, `/v1/traces` appended), else `http://localhost:4318`. Headers are
  * `OTEL_EXPORTER_OTLP_HEADERS`, then `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, then `opts.headers`,
- * each overriding the last. Fire-and-forget — a failure drops the batch and never breaks a stitch
+ * each overriding the last. A redirect is not followed, so the headers reach that URL and no other.
+ * Fire-and-forget — a failure drops the batch and never breaks a stitch
  * call, and the first one in the process is reported with a single `console.warn`.
  */
 function otlpHttpExporter(opts: OtlpExporterOptions = {}): SpanExporter {
@@ -695,8 +704,21 @@ function otlpHttpExporter(opts: OtlpExporterOptions = {}): SpanExporter {
                     method: 'POST',
                     headers,
                     body: JSON.stringify(toOtlpJson(spans, resource)),
+                    // `headers` can hold the collector's credential, and `fetch` would send them on
+                    // to wherever a redirect points.
+                    redirect: 'manual',
                 });
-                if (!res.ok) warnOnce(scrubUrl(url), `HTTP ${res.status}`);
+                // A browser hides the status of a redirect it did not follow.
+                const moved =
+                    res.type === 'opaqueredirect' ||
+                    (res.status >= 300 && res.status < 400);
+                if (!res.ok)
+                    warnOnce(
+                        scrubUrl(url),
+                        moved
+                            ? 'the collector answered with a redirect, which is not followed: set the endpoint to the final URL'
+                            : `HTTP ${res.status}`,
+                    );
             } catch (error) {
                 // No collector / network error / a header `fetch` refuses: drop the batch, never
                 // throw, say so once.

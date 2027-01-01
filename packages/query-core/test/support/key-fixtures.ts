@@ -200,7 +200,7 @@ export const KEY_FIXTURES: readonly KeyFixture[] = [
         title: 'a non-string secret is digested as sorted-key JSON',
         config: { name: 'n' },
         input: { body: { credentials: { user: 'u', pin: 1234 } } },
-        key: ['n', { body: { credentials: '[redacted:3fc2873b5c91f250]' } }],
+        key: ['n', { body: { credentials: '[redacted:66de1e961497cafc]' } }],
     },
     {
         title: 'a null secret stays null',
