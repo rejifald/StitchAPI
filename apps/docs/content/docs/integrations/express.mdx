@@ -25,12 +25,14 @@ Install the package alongside core and Express:
 @stitchapi/express stitchapi express
 ```
 
-Build (and own) the seam once at startup, then register the middleware. With a
-`principal` resolver, each request's `req.stitch` is a `seam.as(id)` handle — a
+Build (and own) the seam once at startup, then register the middleware after your
+auth middleware. With a `principal` resolver, each request's `req.stitch` is a `seam.as(id)` handle — a
 principal-bound seam with separate auth sessions per principal over one shared
 throttle:
 
 ```ts
+import { requireSession } from './auth';
+
 import { stitch } from '@stitchapi/express';
 import express from 'express';
 import { seam } from 'stitchapi';
@@ -40,8 +42,11 @@ const api = seam({ baseUrl: 'https://api.example.com' });
 
 const app = express();
 
+// Your auth middleware comes first: it verifies the session and sets `req.user`.
+app.use(requireSession);
+
 // Put a principal-bound seam on every request.
-app.use(stitch({ seam: api, principal: (req) => req.header('x-tenant') }));
+app.use(stitch({ seam: api, principal: (req) => req.user?.id }));
 
 app.get('/me', async (req, res) => {
     const me = await req.stitch.stitch({
@@ -55,6 +60,16 @@ app.get('/me', async (req, res) => {
 The principal lives in the closure, never in a call argument, so a handler can
 never name another identity. **Borrow, don't own:** the middleware never calls
 `seam.close()` — you build the seam at startup and close it on shutdown.
+
+<Callout type="warn">
+    **Take the principal from an authenticated identity, and authenticate
+    first.** A request header the client can set, such as `x-tenant`, is not an
+    identity, unless a trusted proxy sets it and strips the client's copy.
+    `principal` runs when this middleware does, so an identity set later is
+    missed and the request gets the unbound root seam. Auth on the route itself
+    (`app.get('/me', requireSession, handler)`) runs after every earlier
+    `app.use(...)`: put `stitch(...)` behind it on the route too.
+</Callout>
 
 A generic helper that only holds a loosely-typed `Request` can read the same
 handle back with `currentStitch(req)`, which returns `undefined` if the

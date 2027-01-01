@@ -2159,6 +2159,9 @@ DownloadIdleTimeoutError` and `.idle` read directly off the settled item. `toSti
   anonymous request falls back to the unbound base seam, the behaviour express and fastify
   already document. Member JSDoc, `forFeatureScoped`'s JSDoc, the inline factory comment and the
   README example (`req.user?.tenantId ?? 'anonymous'` → `req.user?.tenantId`) all follow.
+  _Changed 2026-12-25:_ Nest resolves the principal before guards run, so `undefined` there more
+  often means "too early" than "anonymous". `forFeatureScoped` now fails such a request unless
+  `anonymous: true` allows it. The signature stays the same as on the other hosts.
 - **Stale doc, flagged rather than swept** the redis README claimed "**Concurrency limits stay
   in-process** (a shared store distributes the rate budget, not the concurrency semaphore)",
   which [ADR 0025](adr/0025-fleet-wide-concurrency-by-lease.md) made false — all three bundled

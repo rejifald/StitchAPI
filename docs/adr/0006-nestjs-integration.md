@@ -14,6 +14,8 @@
 >
 > **Amendment — `StitchFeatureOptions.seam`/`seamToken` folded into one `seam` envelope.** Decision 4 below shipped its bare `seam?: SeamConfig` renamed to `seamConfig` (to stop reading as the `seam()` function) plus a sibling `seamToken?: InjectionToken`. CONTRACT.md's P24 rule (a shared leading-word prefix across ≥2 flat fields is an envelope) later flagged that `seamConfig`/`seamToken` pair; it is now `seam?: AtLeastOne<NestFeatureSeamOptions>` with `NestFeatureSeamOptions { config?: AtLeastOne<SeamConfig>; token?: InjectionToken }` — a hard break, no alias (P19/D5). Read `seam: cfg` / `seamToken` in the code below as `seam?.config` / `seam?.token`. See [CONTRACT.md §6](../CONTRACT.md#6-migration-record-2026-07-08-hard-break-sweep) (P24) and [`packages/nest/src/module.ts`](../../packages/nest/src/module.ts).
 
+> **Amendment (2026-12-25) — a missing principal is an error, and the identity comes from middleware.** Nest creates request-scoped providers **before** it runs guards (read in `@nestjs/core` 12.6.3 and tested on 11.1.27 and 12.6.3), so a `req.user` that a guard sets is still `undefined` when Decision 5's factory reads it. The recipe there fell back to `'anonymous'`, which bound every such tenant to one shared principal; it now throws, and `req.user` must be set in middleware. `forFeatureScoped` follows: when `principal` returns `undefined` the request fails with an error that names both ways out, and the new **`anonymous: true`** (default off) keeps the unbound base seam for modules that serve requests without a principal. Decision 5 itself is unchanged: principal-scoped over a shared store, bound in `REQUEST` scope at the HTTP edge.
+
 ## Context
 
 A stitch is a plain function: `stitch(config)` returns a callable that runs an HTTP/GraphQL/streaming call ([`stitch.ts`](../../packages/core/src/stitch.ts)). That works in any runtime, but it is **unwired** in a NestJS backend — there is no module to import, no provider to inject, no lifecycle hook, and no idiomatic path from Nest's `ConfigService`/`Logger`/request scope into a stitch. Today a Nest user hand-rolls all of that, and gets three things subtly wrong:
@@ -226,8 +228,12 @@ There is precedent for "host integration as a thin, framework-free adapter over 
     {
         provide: TENANT_SEAM,
         scope: Scope.REQUEST,
-        useFactory: (root: Seam, req: { user?: { tenantId?: string } }) =>
-            root.as(req.user?.tenantId ?? 'anonymous'), // PrincipalSeam — lifecycle-free by design
+        // `req.user` is set by middleware, from a verified session or token: this factory runs before guards
+        useFactory: (root: Seam, req: { user?: { tenantId?: string } }) => {
+            const tenantId = req.user?.tenantId;
+            if (tenantId === undefined) throw new Error('no tenant on the request');
+            return root.as(tenantId); // PrincipalSeam — lifecycle-free by design
+        },
         inject: [STITCH_SEAM, REQUEST],
     }
     // request-scoped stitches reuse the SAME StitchDef, built from the tenant handle:

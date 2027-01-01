@@ -44,8 +44,16 @@ export interface ElysiaStitchPluginOptions {
      */
     seam: Seam;
     /**
-     * Resolve the request's principal id from the context (e.g. a header/cookie/token on
-     * `ctx.request`). When it returns a string, the context seam is `seam.as(id)` — a
+     * Resolve the request's principal id from its **authenticated identity**: a session or token
+     * your app has verified for `ctx.request`. A request header the client can set is not an
+     * identity, unless a trusted proxy sets it and strips the client's copy.
+     *
+     * It runs in a `.derive`, **before `.resolve`, `beforeHandle` and macros**, and sees only the
+     * `Request`: authenticate in `.onRequest`, or in a `.derive` registered before this plugin, and
+     * keep the result by request (a `WeakMap`). An identity set later is missed, and the request
+     * gets the unbound root seam.
+     *
+     * When it returns a string, the context seam is `seam.as(id)` — a
      * principal-bound handle with separate auth sessions per principal and one shared throttle
      * bucket. When it returns `undefined` (or is omitted), the root seam is used unbound. The
      * principal lives in the closure, never in a call argument, so a handler can never impersonate
@@ -78,9 +86,14 @@ export interface ElysiaStitchPluginOptions {
  * import { stitch } from '@stitchapi/elysia';
  *
  * const api = seam({ baseUrl: 'https://api.example.com' });
+ * const users = new WeakMap<Request, { id: string }>();
  *
  * const app = new Elysia()
- *   .use(stitch({ seam: api, principal: ({ request }) => userOf(request) }))
+ *   .onRequest(async ({ request }) => {
+ *     const user = await verifySession(request); // your check
+ *     if (user) users.set(request, user);
+ *   })
+ *   .use(stitch({ seam: api, principal: ({ request }) => users.get(request)?.id }))
  *   .get('/me', ({ stitch }) => stitch.stitch('/me')());
  * ```
  *

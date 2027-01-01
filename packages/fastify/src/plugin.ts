@@ -27,10 +27,20 @@ export type FastifyRequestSeam = Seam | PrincipalSeam;
 /** Options shared by both arms of {@link FastifyStitchPluginOptions}. */
 interface FastifyStitchPluginCommon {
     /**
-     * Derive the request's principal id (e.g. a tenant or user id) from the incoming request.
+     * Derive the request's principal id (e.g. a tenant or user id) from its **authenticated
+     * identity**: a verified session or token, such as the `req.user` your auth hook sets. A
+     * request header the client can set is not an identity, unless a trusted proxy sets it and
+     * strips the client's copy.
+     *
      * When set, each request gets a `seam.as(principal)` handle (a separate session/token over
      * the *shared* store + throttle) on `request.stitch` and via `currentStitch()`. Return
      * `undefined` to fall back to the unbound root seam for that request (e.g. anonymous).
+     *
+     * **Resolved on the first read** of `request.stitch` or `currentStitch()`, not when the request
+     * arrives, so an identity set by any hook that runs before that read is seen, a route-level one
+     * included. An id is kept for the rest of the request; `undefined` is not, so the next read asks
+     * again. A route that reads neither never runs the resolver, so do not reject requests here:
+     * that is the auth hook's job. An error it throws is thrown by the read.
      */
     principal?: (req: FastifyRequest) => string | undefined;
     /**
@@ -105,15 +115,17 @@ export interface FastifyStitchPluginBuildOptions extends FastifyStitchPluginComm
 export type FastifyStitchPluginOptions =
     FastifyStitchPluginBorrowOptions | FastifyStitchPluginBuildOptions;
 
-// The ambient request-scoped host. `currentStitch()` reads it; the `onRequest` hook runs each
-// request inside `als.run(host, …)` so the value is the per-request principal handle.
-const als = new AsyncLocalStorage<FastifyRequestSeam>();
+// The ambient request-scoped host, as a thunk: the `onRequest` hook runs each request inside
+// `als.run(…)`, which is before the app has authenticated it, so the context carries how to resolve
+// the handle and `currentStitch()` does so when it is read.
+const als = new AsyncLocalStorage<() => FastifyRequestSeam>();
 
 /**
  * The ambient request-scoped {@link FastifyRequestSeam} for the in-flight request — the principal-bound
  * `seam.as(principal)` handle (or the root seam when no principal resolver is set). Returns
  * `undefined` outside a request (no ambient context), so a caller can fall back to an explicit
- * seam. Never throws on a miss — `undefined` is the whole miss contract. Backed by Node's
+ * seam. Never throws on a miss — `undefined` is the whole miss contract; an error thrown by your own
+ * `principal` resolver does reach the caller. Backed by Node's
  * {@link AsyncLocalStorage}: a value-add a Node integration offers that the browser-first core
  * cannot.
  *
@@ -126,7 +138,7 @@ const als = new AsyncLocalStorage<FastifyRequestSeam>();
  * ```
  */
 export function currentStitch(): FastifyRequestSeam | undefined {
-    return als.getStore();
+    return als.getStore()?.();
 }
 
 const pluginImpl: FastifyPluginAsync<FastifyStitchPluginOptions> = async (
@@ -160,23 +172,38 @@ const pluginImpl: FastifyPluginAsync<FastifyStitchPluginOptions> = async (
     // app overrides `closeSeam` explicitly. Never close a borrowed seam by default.
     const ownsSeam = options.closeSeam ?? built;
 
-    // Decorate the app with the root seam, and reserve `request.stitch` (set in onRequest, which
-    // runs before any handler, so the declared non-null `FastifyRequestSeam` type is always satisfied).
-    fastify.decorate('stitch', instance);
-    fastify.decorateRequest('stitch');
-
-    // Per-request: compute the principal, bind `seam.as(principal)`, stash it on the request,
-    // and run the rest of the request inside the ALS context so `currentStitch()` is ambient.
-    fastify.addHook('onRequest', (request, _reply, done) => {
+    // The request's handle, bound on the first read rather than in a hook of ours: this plugin's
+    // `onRequest` runs before any route-level hook and before every hook registered after it, so an
+    // identity set there would be missed. Only a bound handle is kept. The unbound seam is not: a
+    // read that comes before authentication (a logger's, say) must not decide for the whole request.
+    // `seam.as()` is lifecycle-free (it shares the root runtime), so the handle needs no teardown.
+    const hosts = new WeakMap<FastifyRequest, FastifyRequestSeam>();
+    const hostOf = (request: FastifyRequest): FastifyRequestSeam => {
+        const kept = hosts.get(request);
+        if (kept) return kept;
         const principal = options.principal?.(request);
-        const host: FastifyRequestSeam =
-            principal !== undefined ? instance.as(principal) : instance;
-        // `seam.as()` is lifecycle-free (it shares the root runtime), so the per-request handle
-        // needs no teardown — it is dropped when the request ends.
-        (request as { stitch: FastifyRequestSeam }).stitch = host;
-        // Enter the ALS context for the whole request lifecycle. `done` is called *inside*
-        // `run`, so every subsequent hook/handler on this request sees the ambient host.
-        als.run(host, done);
+        if (principal === undefined) return instance;
+        const bound = instance.as(principal);
+        hosts.set(request, bound);
+        return bound;
+    };
+
+    fastify.decorate('stitch', instance);
+    // An accessor on the request prototype (Fastify 4 and 5 both take `{ getter, setter }`). The
+    // setter keeps `request.stitch = …` working, and `currentStitch()` in step with it.
+    fastify.decorateRequest('stitch', {
+        getter(this: FastifyRequest) {
+            return hostOf(this);
+        },
+        setter(this: FastifyRequest, host: FastifyRequestSeam) {
+            hosts.set(this, host);
+        },
+    });
+
+    // Enter the ALS context for the whole request lifecycle. `done` is called *inside* `run`, so
+    // every subsequent hook/handler on this request can read the ambient host.
+    fastify.addHook('onRequest', (request, _reply, done) => {
+        als.run(() => hostOf(request), done);
     });
 
     // Map StitchErrors to HTTP responses (unless the app opted out).
@@ -211,7 +238,7 @@ const pluginImpl: FastifyPluginAsync<FastifyStitchPluginOptions> = async (
  * const app = Fastify({ logger: true });
  * await app.register(stitchPlugin, {
  *   seam: { baseUrl: 'https://api.example.com' },
- *   principal: (req) => req.headers['x-tenant'] as string | undefined,
+ *   principal: (req) => req.user?.id, // set by your auth hook from a verified session or token
  * });
  * ```
  */
@@ -229,8 +256,8 @@ declare module 'fastify' {
     interface FastifyRequest {
         /**
          * The request-scoped {@link FastifyRequestSeam}: a `seam.as(principal)` handle when a
-         * `principal` resolver is set, else the root seam. The same value `currentStitch()`
-         * returns inside the request.
+         * `principal` resolver is set, else the root seam. The principal is resolved when this is
+         * read. The same value `currentStitch()` returns inside the request.
          */
         stitch: FastifyRequestSeam;
     }

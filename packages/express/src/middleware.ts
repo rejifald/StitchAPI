@@ -26,8 +26,13 @@ export interface ExpressStitchMiddlewareOptions {
      */
     seam: Seam;
     /**
-     * Resolve the request's principal id from the request (e.g. `req.user?.id`, a header, a tenant
-     * claim). When it returns a string, `req.stitch` is `seam.as(id)` — a principal-bound handle with
+     * Resolve the request's principal id from its **authenticated identity**: a verified session or
+     * token, such as `req.user?.id`. A request header the client can set is not an identity, unless
+     * a trusted proxy sets it and strips the client's copy. It runs when this middleware does, so
+     * **register it after your auth middleware**: an identity set later is missed, and the request
+     * gets the unbound root seam.
+     *
+     * When it returns a string, `req.stitch` is `seam.as(id)` — a principal-bound handle with
      * separate auth sessions per principal and one shared throttle bucket. When it returns
      * `undefined` (or is omitted), the root seam is used unbound. The principal lives in the closure,
      * never in a call argument, so a handler can never impersonate another identity (ADR 0002 §2).
@@ -48,6 +53,7 @@ export interface ExpressStitchMiddlewareOptions {
  * const api = seam({ baseUrl: 'https://api.example.com' });
  * const app = express();
  *
+ * app.use(requireSession); // your auth middleware, first: it sets `req.user`
  * app.use(stitch({ seam: api, principal: (req) => req.user?.id }));
  * app.get('/me', async (req, res) => res.json(await req.stitch.stitch('/me')()));
  * ```

@@ -21,6 +21,9 @@ const api = seam({ baseUrl: 'https://api.example.com' });
 
 const app = new Hono<StitchEnv>();
 
+// Your auth middleware comes first: it verifies the session and calls `c.set('user', …)`.
+app.use(requireSession);
+
 // Put a principal-bound seam on every request's context.
 app.use(stitch({ seam: api, principal: (c) => c.get('user')?.id }));
 
@@ -36,6 +39,15 @@ On each request the middleware sets `c.set('stitch', …)`:
   throttle bucket). The principal lives in the closure, never in a call
   argument, so a handler can't impersonate another identity (ADR 0002 §2).
 - `principal` returns `undefined` (or is omitted) → the **root** seam, unbound.
+
+Take the id from an authenticated identity: a verified session or token. A request
+header the client can set, such as `x-tenant`, is not one, unless a trusted proxy sets
+it and strips the client's copy.
+
+**Register it after your auth middleware.** `principal` runs when this middleware
+does, so an identity set later is missed and the request gets the unbound root seam.
+That includes auth on the route itself (`app.get('/me', requireSession, handler)`):
+put `stitch(...)` behind it on the route too.
 
 Parametrise your app with `StitchEnv` so `c.get('stitch')` is typed. Have other
 variables? Intersect: `new Hono<StitchEnv & MyEnv>()`.

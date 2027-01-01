@@ -68,6 +68,15 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): `@stitchapi/nest` `forFeatureScoped` fails a request without a principal.** Nest
+  creates request-scoped providers before guards run, so an identity set by a guard is not seen there. Set the
+  identity in middleware, or pass `anonymous: true` to allow requests without one.
+- **`@stitchapi/fastify` resolves `principal` on the first read of `request.stitch` or `currentStitch()`,**
+  so an identity set by a later or route-level hook is seen. A resolver that throws fails only a request that
+  reads the handle.
+- **The host adapters' docs take the principal from an authenticated identity** and state in which order to
+  register the auth step.
+
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and

@@ -16,7 +16,15 @@ const app = Fastify({ logger: true });
 
 await app.register(stitchPlugin, {
     seam: { baseUrl: 'https://api.example.com' },
-    principal: (req) => req.headers['x-tenant'] as string | undefined,
+    principal: (req) => req.user?.id,
+});
+
+// Your auth hook sets the identity from a verified session or token.
+app.decorateRequest('user');
+app.addHook('onRequest', async (req, reply) => {
+    const user = await verifySession(req);
+    if (!user) return reply.code(401).send();
+    req.user = user;
 });
 
 app.get('/me', async (request) => request.stitch.stitch({ path: '/me' })());
@@ -32,7 +40,8 @@ encapsulation and are visible app-wide.
 - **Binds a request-scoped principal.** With a `principal` resolver, every
   request gets a `seam.as(principal)` handle — a separate session/token over the
   **shared** store + throttle — on `request.stitch`. This is the trusted boundary
-  StitchAPI's seam exists for: the caller can never name another principal.
+  StitchAPI's seam exists for: a handler can never name another principal. See
+  [Principal](#principal) for where the id comes from and when it is read.
 - **Ambient principal via `AsyncLocalStorage`.** `currentStitch()` reads the
   request's bound seam from Node's `AsyncLocalStorage`, so handlers and services
   don't have to thread `request.stitch` through every call — a value-add a Node
@@ -78,6 +87,23 @@ seam, build it yourself and pass it prebuilt (`seam: seam()`), adding
 The ownership rule mirrors `@stitchapi/nest`: a seam the plugin **built** is
 closed on the Fastify `onClose` hook; a **borrowed** seam is never closed by the
 plugin. Override with `closeSeam: true | false`.
+
+## Principal
+
+Take the id from an authenticated identity: a verified session or token. A request
+header the client can set, such as `x-tenant`, is not one, unless a trusted proxy sets
+it and strips the client's copy.
+
+The plugin runs `principal` on the **first read** of `request.stitch` or
+`currentStitch()`, not when the request arrives. Your auth hook may therefore be
+registered after the plugin, or sit on the route (`onRequest`, `preValidation`,
+`preHandler`): it only has to run before that read.
+
+- An id is kept for the rest of the request, and both reads give the same handle.
+- `undefined` gives the unbound root seam and is **not** kept. A logger that reads
+  `request.stitch` before authentication does not decide for the handler.
+- A resolver that throws fails the request at the read. A route that reads neither never
+  runs it, so reject unauthenticated requests in your auth hook, not in `principal`.
 
 ## Ambient principal (`currentStitch()`)
 

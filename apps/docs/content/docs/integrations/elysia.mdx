@@ -30,19 +30,26 @@ throttle. A `.derive` runs per request and puts it on the context, so a handler
 reads it straight off the destructured context:
 
 ```ts
+import { verifySession } from './auth';
+
 import { stitch } from '@stitchapi/elysia';
 import { Elysia } from 'elysia';
 import { seam } from 'stitchapi';
 import { z } from 'zod';
 
 const api = seam({ baseUrl: 'https://api.example.com' });
+const users = new WeakMap<Request, { id: string }>();
 
 const app = new Elysia()
+    // Authenticate first: `verifySession` is your own check. Keep the verified user by request.
+    .onRequest(async ({ request }) => {
+        const user = await verifySession(request);
+        if (user) users.set(request, user);
+    })
     .use(
         stitch({
             seam: api,
-            principal: ({ request }) =>
-                request.headers.get('x-tenant') ?? undefined,
+            principal: ({ request }) => users.get(request)?.id,
         }),
     )
     .get('/me', ({ stitch }) =>
@@ -58,6 +65,16 @@ never name another identity. Returning `undefined` falls back to the unbound roo
 seam for that request (e.g. anonymous). **Borrow, don't own:** the plugin never
 calls `seam.close()` — you build the seam at startup and `await api.close()` on
 shutdown.
+
+<Callout type="warn">
+    **Take the principal from an authenticated identity, and authenticate
+    first.** A request header the client can set, such as `x-tenant`, is not an
+    identity, unless a trusted proxy sets it and strips the client's copy.
+    `principal` runs in the plugin's `.derive` and sees only the `Request`, so
+    set the identity in `.onRequest`, or in a `.derive` registered before
+    `.use(stitch(...))`. `.resolve`, `beforeHandle` and macros run later: an
+    identity set there is missed and the request gets the unbound root seam.
+</Callout>
 
 ## Streaming — `streamStitchSse`
 

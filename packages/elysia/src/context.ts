@@ -7,7 +7,7 @@ import type { ElysiaRequestSeam } from './plugin';
 
 /**
  * The slice of Elysia's request context the `principal` resolver reads: just the incoming
- * Web-standard {@link Request}. Resolve the principal id from a header/cookie/token on it.
+ * Web-standard {@link Request}. Resolve the principal id from the identity your app verified for it.
  */
 export interface PrincipalContext {
     request: Request;

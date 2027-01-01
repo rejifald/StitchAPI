@@ -119,24 +119,67 @@ Two bridges connect the framework, and neither changes core:
   twin of `env()`. It resolves synchronously at call time, so the credential
   never lands on the config or in a trace.
 
-For multi-tenancy, bind a principal per request with `seam.as(...)`. The principal
+## Multi-tenancy — a principal per request
+
+`forFeatureScoped` binds a principal per request with `seam.as(...)`. The principal
 scopes sessions and cache over the one shared store, so each tenant gets its own
 login while the connection pool stays shared:
 
 ```ts twoslash
-import { Scope } from '@nestjs/common';
-import { REQUEST } from '@nestjs/core';
-import { STITCH_SEAM } from '@stitchapi/nest';
-import type { Seam } from 'stitchapi';
+import {
+    type MiddlewareConsumer,
+    Module,
+    type NestMiddleware,
+    type NestModule,
+} from '@nestjs/common';
+import { StitchModule, defineStitch } from '@stitchapi/nest';
 
-const TenantSeam = {
-    provide: 'TENANT_SEAM',
-    scope: Scope.REQUEST,
-    useFactory: (root: Seam, req: { user?: { tenantId?: string } }) =>
-        root.as(req.user?.tenantId ?? 'anonymous'),
-    inject: [STITCH_SEAM, REQUEST],
-};
+interface TenantRequest {
+    user?: { tenantId: string } | undefined;
+}
+// Yours: a verified session or token → the user.
+declare function verifySession(
+    req: TenantRequest,
+): Promise<{ tenantId: string } | undefined>;
+
+const GetInvoices = defineStitch((api) => api.stitch({ path: '/invoices' }));
+
+class SessionMiddleware implements NestMiddleware {
+    async use(req: TenantRequest, _res: unknown, next: () => void) {
+        req.user = await verifySession(req);
+        next();
+    }
+}
+
+@Module({
+    imports: [
+        StitchModule.forFeatureScoped({
+            stitches: [GetInvoices],
+            principal: (req: TenantRequest) => req.user?.tenantId,
+        }),
+    ],
+})
+export class InvoicesModule implements NestModule {
+    configure(consumer: MiddlewareConsumer) {
+        consumer.apply(SessionMiddleware).forRoutes('invoices');
+    }
+}
 ```
+
+**Set the identity in middleware, not in a guard.** Nest runs middleware, then creates
+request-scoped providers, then runs guards, so an identity that only a guard sets
+(Passport's `AuthGuard` included) is not there yet when `principal` reads it. A guard can
+still authorize what the middleware identified. On the Fastify platform, Nest middleware
+gets the raw request, so what it sets is on `req.raw`: read `req.raw.user?.tenantId`.
+
+**Take the id from an authenticated identity:** a verified session or token. A request
+header the client can set, such as `x-tenant`, is not one, unless a trusted proxy sets it
+and strips the client's copy.
+
+When `principal` returns `undefined`, the request fails with a `500` and the log says
+why. Pass `anonymous: true` to serve requests without a principal: they get the unbound
+base seam and share its state. Leave it off when a guard sets your identity, because every
+request would then look anonymous.
 
 <Callout type="warn">
     **Anti-pattern:** don't swap the store per request to isolate tenants — bind
