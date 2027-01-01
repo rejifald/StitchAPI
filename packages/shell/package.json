@@ -2,7 +2,7 @@
     "name": "@stitchapi/shell",
     "version": "1.0.0-rc.9",
     "type": "commonjs",
-    "description": "Run a static local command as a StitchAPI surface — Node-only, injection-proof by construction (static binary + argv array + no shell). ADR 0008.",
+    "description": "Run a static local command as a StitchAPI surface — Node-only, static binary, argv array, no shell, author-bounded arguments. ADR 0008.",
     "main": "lib/index.js",
     "module": "lib/index.mjs",
     "types": "lib/index.d.ts",
