@@ -8,8 +8,17 @@ Stable [Standard Schema](https://standardschema.dev) fingerprint strategy for
 It walks Effect's `.ast` into a canonical structural descriptor hashed into an
 opaque, synchronous token. The token changes iff the schema's validation/shape
 semantics change. It is an **allowlist**: it abstains (returns `token: null`) on
-anything it can't soundly capture —
-any node with an `encoding` (a transformation or decoding default) or `checks` (an opaque filter), and `Suspend` and `Declaration` AST nodes.
+anything it can't soundly capture:
+
+- any node with an `encoding` (a transformation or decoding default) or `checks` (an
+  opaque filter).
+- `Suspend` and `Declaration` nodes, and a node or key this version of the package
+  doesn't know.
+- a property named by a symbol.
+- a wrapper made with another `onExcessProperty` than the default `'ignore'`. The AST
+  doesn't show that option, so the strategy finds it out by validating one sample
+  value. A union whose first member takes any value, such as
+  `S.Union([S.Unknown, S.Struct({ … })])`, abstains for the same reason.
 
 An abstain means **the response is not cached** by default: every call goes to
 the server. To cache it anyway, set `cache.fingerprint` to a version string that

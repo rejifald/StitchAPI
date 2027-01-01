@@ -48,6 +48,32 @@ describe('resolveFingerprint: no-output (rung 4) folds pick + transform', () => 
     });
 });
 
+describe('resolveFingerprint: the parts of a generation stay apart', () => {
+    it('never reads one part as two', () => {
+        const generation = (
+            input: Parameters<typeof resolveFingerprint>[0],
+        ): string => resolveFingerprint(input).generation;
+        expect(generation({ version: '1|u|a' })).not.toBe(
+            generation({ version: '1', pick: 'a|u|' }),
+        );
+        expect(generation({ version: '1|u|a', pick: 'b' })).not.toBe(
+            generation({ version: '1', pick: 'a|u|b' }),
+        );
+        const transform = (x: unknown): unknown => x;
+        expect(
+            generation({ pick: 'a|x:v:1', transform, transformVersion: 2 }),
+        ).not.toBe(
+            generation({ pick: 'a', transform, transformVersion: '1|x:v:2' }),
+        );
+    });
+
+    it('reads a numeric version and its text as one', () => {
+        expect(resolveFingerprint({ version: 1 }).generation).toBe(
+            resolveFingerprint({ version: '1' }).generation,
+        );
+    });
+});
+
 describe('resolveFingerprint: the transform gate outranks the no-schema fast path', () => {
     it('an opaque transform with no output still refuses (rung 2 before rung 4)', () => {
         const r = resolveFingerprint({ transform: (x: unknown) => x });

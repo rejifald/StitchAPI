@@ -5,12 +5,16 @@
 Stable [Standard Schema](https://standardschema.dev) fingerprint strategy for
 **ArkType**, for StitchAPI's response-cache invalidation (ADR 0004).
 
-It reads ArkType's canonical `t.json` representation and hashes a canonicalised
-form into an opaque, synchronous token. The token changes iff the schema's
+It reads ArkType's canonical `t.json` representation, with every alias a cyclic type
+names, and hashes a canonicalised form into an opaque, synchronous token. The token changes iff the schema's
 validation/shape semantics change. It is an **allowlist**: it abstains (returns
-`token: null`) on anything it can't
-soundly capture — morphs (`.pipe`) and narrows (`.narrow`), which ArkType emits as
-opaque, non-deterministic `$ark.fn<n>` references, and property defaults.
+`token: null`) on anything it can't soundly capture:
+
+- morphs (`.pipe`), narrows (`.narrow`) and class instances, which ArkType emits as
+  opaque `$ark…` references.
+- a default made by a function, and a default inside a tuple. A property default that
+  is a plain value is part of the token.
+- an `onFail` handler, and an alias it can't resolve to one type.
 
 An abstain means **the response is not cached** by default: every call goes to
 the server. To cache it anyway, set `cache.fingerprint` to a version string that

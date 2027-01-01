@@ -239,6 +239,10 @@ function vendorOf(schema: unknown): string | undefined {
     return isStandardSchema(schema) ? schema['~standard'].vendor : undefined;
 }
 
+// Each part is quoted, so no two lists of parts read alike whatever the parts hold.
+const generationOf = (...parts: unknown[]): string =>
+    hash(JSON.stringify(parts.map(String)));
+
 /**
  * Resolve a stitch's fingerprint and caching policy via the ADR 0004 ladder
  * (highest precedence first):
@@ -260,7 +264,7 @@ export function resolveFingerprint(
     // rung 1 — an explicit cache.fingerprint.version is authoritative.
     if (input.version != null) {
         return {
-            generation: hash(`v|${input.version}|u|${pick}`),
+            generation: generationOf('version', input.version, pick),
             policy: 'fast',
             reason: 'explicit cache.fingerprint.version',
         };
@@ -305,8 +309,13 @@ export function resolveFingerprint(
     const token = fp?.token;
     if (token != null) {
         return {
-            generation: hash(
-                `s|${vendor}|${token}|${fp?.strength}|u|${pick}|${xTag}`,
+            generation: generationOf(
+                'schema',
+                vendor,
+                token,
+                fp?.strength,
+                pick,
+                xTag,
             ),
             policy: 'fast',
             reason: 'sound structural fingerprint',
@@ -317,7 +326,7 @@ export function resolveFingerprint(
     // is nothing to go stale. Cache fast; `pick`/transform tag still fold in.
     if (input.output == null) {
         return {
-            generation: hash(`noschema|u|${pick}|${xTag}`),
+            generation: generationOf('none', pick, xTag),
             policy: 'fast',
             reason: 'no output schema',
         };

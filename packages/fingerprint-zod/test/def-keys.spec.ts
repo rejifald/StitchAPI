@@ -1,43 +1,25 @@
-// Every key Zod puts on a def is either read by the walker or listed here as
-// irrelevant to what validates. A constraint kept outside `checks` and never read
-// gives two different schemas one token, so a new key must fail this test.
+// The walker reads every key Zod puts on a def, and abstains on one it doesn't know,
+// so a constraint a later Zod adds can never go unseen. An abstain turns caching off,
+// so this file also pins that every schema below keeps its token.
 import { zodFingerprinter } from '../src';
 
 import { describe, expect, it } from 'vitest';
+import * as m from 'zod/mini';
 import { z } from 'zod/v3';
 import * as z4 from 'zod/v4';
 
-const IGNORED = new Set([
-    // Error messages and descriptions.
-    'errorMap',
-    'description',
-    // A discriminated union accepts what the plain union of its options does:
-    // every option requires its own discriminator value.
-    'discriminator',
-    'optionsMap',
-]);
+const token = (schema: unknown): string | null =>
+    zodFingerprinter.fingerprint(schema as never).token;
 
-// Fingerprint the schema through a def that records each key the walker touches.
-function unread(schema: unknown): string[] {
-    const s = schema as {
-        _zod?: { def: object; traits: Set<string> };
-        _def?: object;
-    };
-    const def = s._zod?.def ?? s._def!;
-    const read = new Set<PropertyKey>();
-    const spy = new Proxy(def, {
-        get: (target, key): unknown => {
-            read.add(key);
-            return Reflect.get(target, key);
-        },
-    });
-    const { token } = zodFingerprinter.fingerprint(
-        (s._zod ? { _zod: { ...s._zod, def: spy } } : { _def: spy }) as never,
-    );
-    // An abstain makes no claim about the schema.
-    if (token === null) return [];
-    return Object.keys(def).filter((k) => !read.has(k) && !IGNORED.has(k));
+interface Internals {
+    def: Record<string, unknown>;
+    traits: Set<string>;
 }
+const internals = (schema: unknown): Internals =>
+    (schema as { _zod: Internals })._zod;
+const defOf = (schema: unknown): Record<string, unknown> =>
+    (schema as { _zod?: Internals })._zod?.def ??
+    (schema as { _def: Record<string, unknown> })._def;
 
 const str = z.string();
 const v3: unknown[] = [
@@ -114,11 +96,114 @@ describe.each([
     ['Zod 3', v3],
     ['Zod 4', v4],
 ])('%s def keys', (_major, schemas) => {
-    it('reads or ignores every key of every def it accepts', () => {
-        expect(
-            schemas.flatMap((schema, i) =>
-                unread(schema).map((key) => `#${i}: ${key}`),
-            ),
-        ).toEqual([]);
+    it('gives every schema a stable token', () => {
+        for (const [i, schema] of schemas.entries()) {
+            expect(token(schema), `#${i}`).not.toBeNull();
+            expect(token(schema), `#${i}`).toBe(token(schema));
+        }
     });
+
+    it('never ignores a def key it does not know', () => {
+        for (const [i, schema] of schemas.entries()) {
+            const before = token(schema);
+            const def = defOf(schema);
+            def['newConstraint'] = 1;
+            const after = token(schema);
+            delete def['newConstraint'];
+            expect(after, `#${i}`).not.toBe(before);
+        }
+    });
+});
+
+describe('Zod 4 constructors', () => {
+    it('gives Zod Mini the token of the same classic schema', () => {
+        const mini = m.object({ a: m.optional(m.string()), b: m.int() });
+        const classic = z4.object({ a: z4.string().optional(), b: z4.int() });
+        expect(token(mini)).not.toBeNull();
+        expect(token(mini)).toBe(token(classic));
+    });
+
+    it('abstains on a constructor or a subclass Zod does not ship', () => {
+        const Even = z4.core.$constructor(
+            'Even',
+            (inst: z4.ZodNumber, def: z4.core.$ZodNumberDef) => {
+                z4.ZodNumber.init(inst, def);
+            },
+        );
+        expect(
+            token(new Even({ type: 'number', checks: [] } as never)),
+        ).toBeNull();
+
+        const variant = z4.string().optional();
+        internals(variant).traits.add('$ZodStrictOptional');
+        expect(token(variant)).toBeNull();
+
+        class Sub extends z4.ZodString {}
+        expect(token(new Sub({ type: 'string' } as never))).toBeNull();
+    });
+
+    // `when` decides whether a check runs at all.
+    it('abstains on a check with its own `when`', () => {
+        // The methods pass it on, though their types leave it out.
+        const own = { when: () => false } as never;
+        expect(z4.string().min(5, own).safeParse('a').success).toBe(true);
+        expect(token(z4.string().min(5))).not.toBeNull();
+        for (const schema of [
+            z4.string().min(5, own),
+            z4.string().max(5, own),
+            z4.string().length(5, own),
+            z4.array(s4).min(5, own),
+            z4.set(s4).min(5, own),
+            z4.set(s4).max(5, own),
+            z4.set(s4).size(5, own),
+            z4.number().min(5, own),
+            m.string().check(m.minLength(5, own)),
+        ])
+            expect(token(schema)).toBeNull();
+    });
+
+    // Earlier Zod 4 releases make the default `when` anew for each check.
+    it('knows a default `when` that is made per check', () => {
+        const Min = z4.core.$constructor(
+            '$ZodCheckMinLength',
+            (
+                inst: z4.core.$ZodCheckMinLength,
+                def: z4.core.$ZodCheckMinLengthDef,
+            ) => {
+                z4.core.$ZodCheck.init(inst as never, def);
+                def.when ??= (payload) => payload.value != null;
+            },
+        );
+        const min = (params: object): string | null =>
+            token(
+                z4.string().check(
+                    new Min({
+                        check: 'min_length',
+                        ...params,
+                        minimum: 5,
+                    } as never),
+                ),
+            );
+        expect(min({})).not.toBeNull();
+        expect(min({})).toBe(token(z4.string().min(5)));
+        expect(min({ when: () => false })).toBeNull();
+    });
+
+    it('abstains on a check it does not know', () => {
+        const check = new z4.core.$ZodCheck({ check: 'even' });
+        check._zod.check = () => undefined;
+        expect(token(z4.number().check(check as never))).toBeNull();
+    });
+});
+
+it('abstains on a subclass of a Zod 3 class', () => {
+    class Lenient extends z.ZodString {
+        override _parse(input: z.ParseInput): z.ParseReturnType<string> {
+            return z.OK(String(input.data));
+        }
+    }
+    const lenient = new Lenient(z.string()._def);
+    expect(lenient.safeParse(1).success).toBe(true);
+    expect(token(lenient)).toBeNull();
+    expect(token(z.object({ a: lenient }))).toBeNull();
 });

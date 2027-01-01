@@ -11,7 +11,9 @@
 // `token: null`) on anything else — a node with an `encoding` (a transformation
 // or applied default), a node with `checks` (opaque filters such as
 // `isMinLength`), `Suspend` (lazy/recursive), `Declaration`, or any unknown
-// `_tag`. Abstain is sound: the response is then not cached by default (or is
+// `_tag` or key. It also abstains when `S.toStandardSchemaV1` was given parse options
+// that change how excess properties are treated: they never reach the AST. Abstain is
+// sound: the response is then not cached by default (or is
 // re-validated on hit, when the caller opts in), rather than trusted to a token
 // that might collide across semantically-different schemas. Soundness beats
 // coverage.
@@ -50,13 +52,43 @@ interface AstNode {
     readonly enums: readonly (readonly [string, string | number])[];
 }
 
+type StandardSchema = Parameters<SchemaFingerprinter['fingerprint']>[0];
+
 const isAstNode = (value: unknown): value is AstNode =>
     typeof value === 'object' &&
     value !== null &&
     '_tag' in value &&
     typeof value._tag === 'string';
 
-const key = (k: PropertyKey): string => JSON.stringify(String(k));
+function key(k: PropertyKey): string {
+    // Two symbols can share a description.
+    if (typeof k === 'symbol') throw ABSTAIN;
+    return JSON.stringify(String(k));
+}
+
+// The keys of any node, and those that each kind of node adds. A key that isn't here
+// would go unseen, so `describeAst` abstains on it. Annotations word an error or
+// document the schema; nothing that parses reads them.
+const NODE_KEYS =
+    '~effect/Schema _tag annotations checks encoding context'.split(' ');
+const TAG_KEYS: Record<string, string> = {
+    Objects: 'propertySignatures indexSignatures encodingChecks',
+    Arrays: 'elements rest isMutable encodingChecks',
+    Union: 'types options encodingChecks',
+    Literal: 'literal',
+    Enum: 'enums',
+};
+
+function assertKnown(
+    node: object,
+    known: readonly string[],
+    more?: string,
+): void {
+    const more_ = more?.split(' ') ?? [];
+    for (const [k, v] of Object.entries(node))
+        if (v !== undefined && !known.includes(k) && !more_.includes(k))
+            throw ABSTAIN;
+}
 
 const hasEntries = (checks: unknown): boolean =>
     Array.isArray(checks) && checks.length > 0;
@@ -86,6 +118,7 @@ function describeAst(ast: unknown): string {
     // Checks are opaque predicates and an encoding is a transformation: neither
     // is captured by the node's shape, so a bare shape token would collide.
     if (hasEntries(ast.checks) || ast.encoding) throw ABSTAIN;
+    assertKnown(ast, NODE_KEYS, TAG_KEYS[ast._tag]);
 
     switch (ast._tag) {
         // ---- object / record ------------------------------------------------
@@ -104,10 +137,10 @@ function describeAst(ast: unknown): string {
             // must be captured so a Record is never confused with an empty/other
             // struct: `S.Record({key,value})` has no propertySignatures.
             const idx = (ast.indexSignatures ?? [])
-                .map(
-                    (s) =>
-                        `${describeAst(s.parameter)}=>${describeAst(s.type)}`,
-                )
+                .map((s) => {
+                    assertKnown(s, ['parameter', 'type']);
+                    return `${describeAst(s.parameter)}=>${describeAst(s.type)}`;
+                })
                 .sort();
             return `obj{${fields.join(',')};idx[${idx.join(',')}]}`;
         }
@@ -179,6 +212,88 @@ function describeAst(ast: unknown): string {
     }
 }
 
+// ---- parse options ---------------------------------------------------------
+
+// Effect drops a property a struct doesn't declare, unless the wrapper was given
+// `parseOptions: { onExcessProperty: … }`. No key of the schema shows that option, so
+// find it out: validate a value that fits, with one property too many.
+const EXCESS = '~stitchapi/excess';
+
+// A value that fits a described node, with the excess property on every struct.
+// `structs` counts them. No value fits a `Never`, so a struct that needs one fails the
+// validation and abstains.
+function sample(ast: AstNode, seen: { structs: number }): unknown {
+    const of = (child: unknown): unknown => sample(child as AstNode, seen);
+    switch (ast._tag) {
+        case 'Objects': {
+            const out: Record<PropertyKey, unknown> = {};
+            const props = ast.propertySignatures ?? [];
+            for (const p of props) out[String(p.name)] = of(p.type);
+            for (const { parameter, type } of ast.indexSignatures ?? []) {
+                const symbol = (parameter as AstNode)._tag === 'Symbol';
+                // `0` is a string key and a number key.
+                out[symbol ? Symbol('sample') : '0'] = of(type);
+            }
+            // On a record the property is an entry like any other, and an empty
+            // struct takes any value as it is.
+            if (props.length && !ast.indexSignatures?.length) {
+                seen.structs++;
+                out[EXCESS] = true;
+            }
+            return out;
+        }
+        case 'Arrays':
+            return [...(ast.elements ?? []), ...(ast.rest ?? [])].map(of);
+        case 'Union': {
+            // The first member that holds a struct, or else the first one.
+            const values: unknown[] = [];
+            for (const member of ast.types) {
+                const before = seen.structs;
+                const value = of(member);
+                if (seen.structs > before) return value;
+                values.push(value);
+            }
+            return values[0];
+        }
+        case 'Literal':
+            return ast.literal;
+        case 'Enum':
+            return ast.enums[0]?.[1];
+        case 'String':
+            return '';
+        case 'Number':
+            return 0;
+        case 'Boolean':
+            return false;
+        case 'BigInt':
+            return BigInt(0);
+        case 'Symbol':
+            return Symbol('sample');
+        case 'ObjectKeyword':
+            return {};
+        case 'Undefined':
+        case 'Void':
+        case 'Never':
+            return undefined;
+        // Null, Any, Unknown
+        default:
+            return null;
+    }
+}
+
+function assertDropsExcess(schema: StandardSchema, ast: AstNode): void {
+    const seen = { structs: 0 };
+    const value = sample(ast, seen);
+    // Without a struct the option changes nothing.
+    if (!seen.structs) return;
+    const result = schema['~standard'].validate(value);
+    if (!('value' in result)) throw ABSTAIN;
+    JSON.stringify(result.value, (k, v: unknown) => {
+        if (k === EXCESS) throw ABSTAIN;
+        return typeof v === 'bigint' ? null : v;
+    });
+}
+
 /**
  * Fingerprint strategy for Effect Schema. The schema handed in must be the
  * Standard Schema produced by `S.toStandardSchemaV1(...)` (it carries both
@@ -197,10 +312,11 @@ export const effectFingerprinter: SchemaFingerprinter = {
     fingerprint(schema) {
         try {
             const ast = (schema as { ast?: unknown }).ast;
-            if (!ast) throw ABSTAIN;
-            // `efp2` tags the descriptor format: bump it to force a one-time,
+            const descriptor = describeAst(ast);
+            assertDropsExcess(schema, ast as AstNode);
+            // `efp3` tags the descriptor format: bump it to force a one-time,
             // safe re-fingerprint if the descriptor scheme ever changes.
-            const token = hash(`efp2|${describeAst(ast)}`);
+            const token = hash(`efp3|${descriptor}`);
             return { token, strength: 'strong' };
         } catch {
             // ABSTAIN sentinel or any unexpected introspection failure → abstain.

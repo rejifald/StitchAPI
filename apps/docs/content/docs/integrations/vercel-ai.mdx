@@ -65,6 +65,16 @@ When the schema is all you need, pass it positionally —
 `stitchTool(getUser, { inputSchema: … })` with the args used as the stitch input
 directly.
 
+Without `toInput`, the stitch gets the `params`, `query`, `body` and `variables` of
+the args. `headers` goes through only when the stitch declares an
+[`input.headers` schema](/docs/guides/validation/validation), because a header of
+the call replaces one the stitch sets itself. Other keys are dropped. To send a
+header the stitch does not declare, return it from `toInput`.
+
+When the AI SDK aborts the run (`abortSignal`), the stitch call is aborted with it:
+the request, its retries and its waits stop. A `signal` that `toInput` returns still
+works; either one aborts.
+
 The tool's result is the stitch's validated output, so the model reasons over real
 data, not a guess; a failure rejects, and the AI SDK's tool-error handling reports it.
 That report is the error's `message`, which the AI SDK sends to the model as the

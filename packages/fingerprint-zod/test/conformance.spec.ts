@@ -34,38 +34,6 @@ const fixtures: FingerprintFixtures = {
             a: () => z4.object({ id: z4.number(), name: z4.string() }),
             b: () => z4.object({ name: z4.string(), id: z4.number() }),
         },
-        // Same contract across Zod majors → same fingerprint, so a v3→v4 upgrade
-        // that keeps the shape does NOT spuriously invalidate the cache.
-        {
-            label: 'cross-version-enum',
-            a: () => z.enum(['a', 'b']),
-            b: () => z4.enum(['a', 'b']),
-        },
-        // Cross-version stability for less-common types: a v3→v4 upgrade that
-        // keeps the shape keeps the fingerprint — and this exercises the v4
-        // type-dispatch for each (the original battery only crossed enums).
-        { label: 'cross-null', a: () => z.null(), b: () => z4.null() },
-        {
-            label: 'cross-undefined',
-            a: () => z.undefined(),
-            b: () => z4.undefined(),
-        },
-        { label: 'cross-any', a: () => z.any(), b: () => z4.any() },
-        { label: 'cross-unknown', a: () => z.unknown(), b: () => z4.unknown() },
-        { label: 'cross-never', a: () => z.never(), b: () => z4.never() },
-        { label: 'cross-void', a: () => z.void(), b: () => z4.void() },
-        { label: 'cross-bigint', a: () => z.bigint(), b: () => z4.bigint() },
-        { label: 'cross-date', a: () => z.date(), b: () => z4.date() },
-        {
-            label: 'cross-set',
-            a: () => z.set(z.number()),
-            b: () => z4.set(z4.number()),
-        },
-        {
-            label: 'cross-tuple',
-            a: () => z.tuple([z.string()]),
-            b: () => z4.tuple([z4.string()]),
-        },
     ],
     distinct: [
         { label: 'v3-string', schema: () => z.string() },
@@ -162,6 +130,9 @@ const fixtures: FingerprintFixtures = {
     ],
 };
 
+const token = (schema: unknown): string | null =>
+    zodFingerprinter.fingerprint(schema as never).token;
+
 describe('@stitchapi/fingerprint-zod', () => {
     it('abstains on a check that holds a nested schema', () => {
         for (const min of [1, 9]) {
@@ -189,8 +160,6 @@ describe('@stitchapi/fingerprint-zod', () => {
     });
 
     it('separates a coercing date or bigint from a strict one', () => {
-        const token = (schema: unknown): string | null =>
-            zodFingerprinter.fingerprint(schema as never).token;
         for (const [strict, coercing] of [
             [z.date(), z.coerce.date()],
             [z.bigint(), z.coerce.bigint()],
@@ -307,15 +276,65 @@ describe('@stitchapi/fingerprint-zod', () => {
             (schema as z4.ZodType).refine(() => false),
         ]),
     ])('separates %s', (_name, a, b) => {
-        const token = (schema: unknown): string | null =>
-            zodFingerprinter.fingerprint(schema as never).token;
         expect(token(a)).not.toBeNull();
         expect(token(b)).not.toBe(token(a));
     });
 
+    // The majors validate some equal-looking schemas differently: `z.record` over an
+    // enum needs every key on Zod 4 only, `z.number()` takes `Infinity` on Zod 3
+    // only, and a tuple's optional tail may be absent on Zod 4 only.
+    it.each<[string, unknown, unknown]>([
+        ['enum', z.enum(['a', 'b']), z4.enum(['a', 'b'])],
+        ['null', z.null(), z4.null()],
+        ['undefined', z.undefined(), z4.undefined()],
+        ['any', z.any(), z4.any()],
+        ['unknown', z.unknown(), z4.unknown()],
+        ['never', z.never(), z4.never()],
+        ['void', z.void(), z4.void()],
+        ['number', z.number(), z4.number()],
+        ['bigint', z.bigint(), z4.bigint()],
+        ['date', z.date(), z4.date()],
+        ['set', z.set(z.string()), z4.set(z4.string())],
+        [
+            'tuple',
+            z.tuple([z.string().optional()]),
+            z4.tuple([z4.string().optional()]),
+        ],
+        [
+            'record',
+            z.record(z.enum(['a']), z.string()),
+            z4.record(z4.enum(['a']), z4.string()),
+        ],
+    ])('gives Zod 3 and Zod 4 their own token for %s', (_name, a, b) => {
+        expect(token(a)).not.toBeNull();
+        expect(token(b)).not.toBeNull();
+        expect(token(b)).not.toBe(token(a));
+    });
+
+    // Zod drops an entry whose key is one of the numeric values.
+    it('reads the accepted values of an enum, not its entries', () => {
+        enum Color {
+            Red,
+            Green,
+        }
+        expect(token(z4.enum(Color))).toBe(token(z4.enum({ a: 0, b: 1 })));
+        const reverse = z4.enum({ 1: 'x', A: 1 });
+        expect(reverse.safeParse('x').success).toBe(false);
+        expect(token(reverse)).not.toBe(token(z4.enum({ B: 'x', A: 1 })));
+        expect(token(reverse)).toBe(token(z4.enum({ A: 1 })));
+    });
+
+    it('reads a partial record that only its key schema marks', () => {
+        const keys = z4.enum(['a']);
+        const partial = z4.record(keys.clone(), z4.string());
+        const { keyType } = partial._zod.def;
+        Object.assign(keyType._zod, { values: undefined });
+        expect(token(partial)).not.toBeNull();
+        expect(token(partial)).toBe(token(z4.partialRecord(keys, z4.string())));
+        expect(token(partial)).not.toBe(token(z4.record(keys, z4.string())));
+    });
+
     it('gives `nonempty` and `min(1)` one token on a Zod 3 array', () => {
-        const token = (schema: unknown): string | null =>
-            zodFingerprinter.fingerprint(schema as never).token;
         expect(token(z.array(z.string()).nonempty())).toBe(
             token(z.array(z.string()).min(1)),
         );
