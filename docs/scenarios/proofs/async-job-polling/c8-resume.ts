@@ -34,7 +34,19 @@ function spyStore(): StitchStore & { keys: string[] } {
         },
         increment: (k, ttl) => {
             keys.push(k);
-            return inner.increment(k, ttl);
+            return inner.increment!(k, ttl);
+        },
+        reserve: (k, spacing, now, ttl) => {
+            keys.push(k);
+            return inner.reserve!(k, spacing, now, ttl);
+        },
+        lease: (k, token, concurrency, ttl, now) => {
+            keys.push(k);
+            return inner.lease!(k, token, concurrency, ttl, now);
+        },
+        release: (k, token) => {
+            keys.push(k);
+            return inner.release!(k, token);
         },
     };
 }
@@ -201,7 +213,7 @@ async function main(): Promise<void> {
                 },
                 hooks: {
                     onRequest: (ctx) => {
-                        keys.push(ctx.req?.headers['Idempotency-Key']);
+                        keys.push(ctx.req?.headers['idempotency-key']);
                     },
                 },
             });

@@ -5,7 +5,7 @@ Runnable evidence for the claims in [`../../webhook-receipt.md`](../../webhook-r
 **This is the first scenario whose answer is a boundary rather than a technique, and the boundary
 runs down the middle.** Receipt — arbitrary route, raw bytes, HMAC, replay window, fast ack — is
 **out of scope by design**. Reaction — fetch-on-receipt, the dedup ledger, the downstream write — is
-squarely in scope. C7 measures the split as a number: **154 executable lines the library does not
+squarely in scope. C7 measures the split as a number: **157 executable lines the library does not
 participate in, 63 it does.**
 
 Every script is standalone and offline. Where a claim is about a server, it starts a REAL
@@ -47,12 +47,12 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 | Script                       | Question                                             | Measured                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `c1-serve-raw-body.ts`       | can `serve` receive a signed webhook?                | **No — 404 at all five paths tried**, body already `JSON.parse`d, and the signature header dropped entirely                      |
-| `c2-no-inbound-primitive.ts` | is there ANY inbound-signature primitive?            | **No.** 89 runtime exports, 0 matches; the only near-misses are the BYO-plugin conformance kit. The one HMAC signs OUTBOUND only |
+| `c2-no-inbound-primitive.ts` | is there ANY inbound-signature primitive?            | **No.** 87 runtime exports, 0 matches; the only near-misses are the BYO-plugin conformance kit. The one HMAC signs OUTBOUND only |
 | `c3-serve-seams.ts`          | is there a seam — surface, hook, `ServeBodyOptions`? | **No.** The mount point that exists is defeated by verifying: reading the stream leaves `readBody` hanging                       |
 | `c4-out-of-order.ts`         | does fetch-on-receipt make ordering moot?            | **PAYLOAD order yes, WRITE order no.** Converged `active/pro`; two concurrent handlers still landed on the older v2              |
 | `c5-dedup-ledger.ts`         | can `StitchStore` be the dedup ledger?               | **Yes, and the ownership is the other way round.** `get`+`set` triple-processed; `increment` processed exactly once              |
 | `c6-fast-ack.ts`             | does anything help with ack-now-process-later?       | **No, and `void call()` is a silent DROP.** The ack measured exactly 10 virtual seconds late through `serve`                     |
-| `c7-the-boundary.ts`         | the honest end-to-end answer, and its shape          | **154 lines of receipt / 63 of reaction** — 71% of the code is the half StitchAPI does not participate in                        |
+| `c7-the-boundary.ts`         | the honest end-to-end answer, and its shape          | **157 lines of receipt / 63 of reaction** — 71% of the code is the half StitchAPI does not participate in                        |
 
 ## Files
 
@@ -90,7 +90,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 - **A form-encoded provider cannot be received at all.** Slack signs an
   `application/x-www-form-urlencoded` body; `serve` answered **400 `invalid JSON body`** before any
   of the above could matter.
-- **C2 by enumeration rather than grep.** Importing all six public entry points and filtering 89
+- **C2 by enumeration rather than grep.** Importing all six public entry points and filtering 87
   runtime exports for `/verif|hmac|signature|webhook|…/` returned **nothing** — the enumeration
   descends one level into namespace exports, so no member hides behind one. The only names that
   ever matched are the BYO-plugin conformance verifiers, now spelled `conformance.store`,
@@ -136,7 +136,7 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   cleanly" open; the ownership runs the other way. `store` is a config key the USER supplies
   (types.ts:1583-1584) and `memoryStore()` is a public export (index.ts:62). Measured directly: one
   wrapped instance recorded both the ledger's `webhook:` keys and the ENGINE's `rl:` throttle
-  counter. Three deliveries of one event id → `["first:processed","retry:skipped","retry:skipped"]`,
+  cursor. Three deliveries of one event id → `["first:processed","retry:skipped","retry:skipped"]`,
   **1 side effect**.
 - **The dedup ledger everyone writes is racy, and the fix already ships.** `get`-then-`set` with 3
   concurrent claims on one id returned **`[true,true,true]`** — three charges. `increment(key, ttl)`
@@ -150,9 +150,10 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 - **Durability is the real gap in the default, and the swap is first-class.**
   `memoryStore.close()` is `data.clear()` (store.ts:59-61) — the ledger did **not** survive, so a
   deploy inside the retry window re-processes every event still being retried. A BYO durable store
-  over the same interface survived a restart and passed **all 11 rules** of `conformance.store`
-  (testing.ts:185) with **0 violations**; `redisStore` / `cloudflareKvStore` / `denoKvStore` are that
-  interface.
+  over the same interface survived a restart and passed **all 13 rules** of `conformance.store`
+  (testing.ts:185) with **0 violations**. `redisStore` and `denoKvStore` have the `increment` the
+  ledger needs. The verb is optional, and `conformance.store` skips the counter rules for a store
+  without it: a store with only `get` and `set` passed **8 rules** and still reported `ok`.
 - **C6's finding is a silent data-loss bug in the obvious workaround.** `void call(input)` — the
   spelling anyone writes to ack-then-continue — made **0 HTTP calls and raised 0 errors**. A stitch
   call is a lazy thenable that starts on `.then` (stitch.ts:729,781), so the work is dropped after
@@ -173,7 +174,7 @@ interpret → result`, nothing matching `/queue|background|detach|ack|defer|asyn
   acked **200** and converged on `active/pro` with the guard rejecting `[2]`; the provider's duplicate
   acked **200 at a cost of 0 API calls**, with exactly one `Idempotency-Key` (`evt_updated`) ever
   reaching the downstream write — two independent guards, both fired.
-- **The boundary, as a number.** Receipt: **154 executable lines** (96 of `node:http` server + 58 of
+- **The boundary, as a number.** Receipt: **157 executable lines** (99 of `node:http` server + 58 of
   `node:crypto` signature verification), importing **nothing** from `stitchapi` at runtime — its one
   reference is `import type { StitchStore }`. Reaction: **63 executable lines**, almost all config.
   **71% of the code is the half StitchAPI does not participate in**, and by concern the split is
