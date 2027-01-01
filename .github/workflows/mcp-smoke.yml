@@ -125,9 +125,11 @@ jobs:
                     echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
                   fi
                   echo "Probing $url"
-                  echo "url=$url" >> "$GITHUB_OUTPUT"
-                  echo "protected=$protected" >> "$GITHUB_OUTPUT"
-                  echo "skip=false" >> "$GITHUB_OUTPUT"
+                  {
+                    echo "url=$url"
+                    echo "protected=$protected"
+                    echo "skip=false"
+                  } >> "$GITHUB_OUTPUT"
 
             # The probe is pure fetch + tsx — no docs build, no model load, no
             # Playwright. It needs nothing from the repo except the script.
