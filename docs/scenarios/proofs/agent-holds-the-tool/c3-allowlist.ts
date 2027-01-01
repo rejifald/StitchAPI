@@ -119,11 +119,8 @@ async function main(): Promise<void> {
         JSON.stringify(listed),
         '/auth/login',
     );
-    check(
-        'the base URL is NOT in list_stitches',
-        JSON.stringify(listed).includes(BASE),
-        false,
-    );
+    // Since #865 each row carries a URL-scrubbed `endpoint`, so the base URL is on the map too.
+    checkDiscloses('…and the base URL', JSON.stringify(listed), BASE);
 
     heading('C3 (c) — what `describe_stitch` discloses');
     const described = JSON.parse(
@@ -270,7 +267,7 @@ async function main(): Promise<void> {
 
     finish(
         'C3',
-        "NO ALLOW-LIST BEYOND THE REGISTRY OBJECT, AND THE DISCOVERY TOOLS ARE A MAP. Every registered stitch is equally callable: an irreversible `POST /v1/refunds` ran on first ask with no opt-in, and none of `StitchConfig`'s 32 top-level slots excludes a stitch from MCP — the nearest-looking word, `sensitive: true`, is a CACHE opt-out (types.ts:1652-1658) and a stitch carrying it was still listed and still ran. The allow-list is therefore the object handed to `createMcpServer` — which is a real, usable seam (one `Object.fromEntries` filter, measured in C8) — but the documented starter, `stitch mcp --module ./stitches.ts`, builds that object with `collectStitches`, which sweeps up EVERY exported stitch: the module here exposed a write and a login stitch alongside the read. DISCLOSED to the model: every stitch NAME, METHOD and PATH from `list_stitches`; and from `describe_stitch`, the full internal endpoint URL (`GET https://api.vendor.test/v1/metrics`), the surface, which input slots exist, whether output is validated, THE AUTH SCHEME, which of retry/throttle/cache/timeout are on, the engine-order pipeline, and a Mermaid diagram that repeats the endpoint — about 1KB per stitch. NOT disclosed: the credential (C1), the operator's configured request headers (an `x-internal-tenant` pin and an internal shard hostname stayed hidden), and the env var name the credential resolves from. THE BYPASS, CLOSED IN #866: `selectStitch` used to fall back from the registry key to each stitch's CONFIGURED `name`, so a filtered registry that RENAMED a stitch still answered to the original name — reachable, and absent from `list_stitches`, at the same time. It resolves the registry's own key alone now, so the rename really hides the old name",
+        "NO ALLOW-LIST BEYOND THE REGISTRY OBJECT, AND THE DISCOVERY TOOLS ARE A MAP. Every registered stitch is equally callable: an irreversible `POST /v1/refunds` ran on first ask with no opt-in, and none of `StitchConfig`'s 32 top-level slots excludes a stitch from MCP — the nearest-looking word, `sensitive: true`, is a CACHE opt-out (types.ts:1652-1658) and a stitch carrying it was still listed and still ran. The allow-list is therefore the object handed to `createMcpServer` — which is a real, usable seam (one `Object.fromEntries` filter, measured in C8) — but the documented starter, `stitch mcp --module ./stitches.ts`, builds that object with `collectStitches`, which sweeps up EVERY exported stitch: the module here exposed a write and a login stitch alongside the read. DISCLOSED to the model: every stitch NAME, METHOD, PATH and endpoint, base URL included, from `list_stitches`; and from `describe_stitch`, the full internal endpoint URL (`GET https://api.vendor.test/v1/metrics`), the surface, which input slots exist, whether output is validated, THE AUTH SCHEME, which of retry/throttle/cache/timeout are on, the engine-order pipeline, and a Mermaid diagram that repeats the endpoint — about 1KB per stitch. NOT disclosed: the credential (C1), the operator's configured request headers (an `x-internal-tenant` pin and an internal shard hostname stayed hidden), and the env var name the credential resolves from. THE BYPASS, CLOSED IN #866: `selectStitch` used to fall back from the registry key to each stitch's CONFIGURED `name`, so a filtered registry that RENAMED a stitch still answered to the original name — reachable, and absent from `list_stitches`, at the same time. It resolves the registry's own key alone now, so the rename really hides the old name",
     );
 }
 

@@ -7,14 +7,14 @@
 // things — the adapter (and its pool) is a config value that per-tenant seams SHARE. The expensive
 // construction from the literature is not the expensive construction here.
 //
-// The real costs are three, and all three are leaks rather than footprint:
+// The real costs are leaks rather than footprint: two on any store, a third on an older one.
 //
 //   • Breaker records NEVER EXPIRE. `circuit.onSuccess`/`onFailure` write with no TTL
 //     (resilience.ts:382-403), so one key per tenant lives forever — measured still present after a
 //     virtual YEAR of the tenant not existing (d).
-//   • A rate-paced limiter key is never dropped from its in-process map. `release` only deletes a
-//     key with no window bookkeeping (store.ts:249-254), so a `rate` throttle retains one entry per
-//     tenant key for the life of the process (e).
+//   • On a store with no `reserve`, a rate-paced limiter key is never dropped from its in-process
+//     map: the fallback keeps window bookkeeping per key, so a `rate` throttle retains one entry per
+//     tenant key for the life of the process. With `reserve` it retains none (e).
 //   • `seam.stitch()` — the ROOT builder — retains every stitch it ever made in the seam's registry
 //     (seam.ts:138-141). `seam.as(p).stitch()` does not. Measured with `WeakRef` after a forced GC:
 //     200/200 root-created alive, 0/200 principal-created (f).
@@ -26,10 +26,14 @@ import {
     createStoreThrottle,
 } from '../../../../packages/core/src/store';
 import { manualClock } from '../../../../packages/core/src/testing';
-import type { Stitch } from '../../../../packages/core/src/types';
+import type {
+    Stitch,
+    StitchStore,
+    ThrottleOptions,
+} from '../../../../packages/core/src/types';
 import { FakeVendor } from './fake-vendor';
 import { check, finish, heading, note } from './harness';
-import { probeStore } from './probe-store';
+import { counterOnlyStore, probeStore } from './probe-store';
 
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
@@ -156,7 +160,7 @@ async function main(): Promise<void> {
             store.keys('circuit:').length,
             N,
         );
-        check('(c) rate-counter keys', store.keys('rl:').length, N);
+        check('(c) rate-budget keys', store.keys('rl:').length, N);
         check('(c) → store keys per tenant', store.keys().length / N, 2);
         note(
             "(c) → at 500 customers × 8 connections (the capture's number)",
@@ -194,47 +198,46 @@ async function main(): Promise<void> {
         check('(d) still resident after a virtual YEAR', stillThere, true);
         check('(d) live circuit keys', store.live('circuit:').length, 1);
         note(
-            '(d) → the rate counter DOES expire (`rate.per + 100` ms, store.ts:203-206)',
+            '(d) → the rate cursor DOES expire (`rate.per + 100` ms after its last use)',
             'the breaker record does not; a per-tenant breaker is one immortal key per tenant per endpoint, and nothing in the library sweeps them',
         );
     }
 
-    // ── (e) …and the in-process limiter state for a rate-paced key is never dropped ────────────
-    // Measured on the primitive directly, since the engine's instances are internal. `release`
-    // deletes a key only when it carries no window bookkeeping (store.ts:249-254) — true for a
-    // concurrency-only limiter, never for a rate-paced one.
+    // ── (e) …and what the limiter itself retains in process, per key ───────────────────────────
+    // Measured on the primitive directly, since the engine's instances are internal. With `reserve`
+    // the pacing state is the store's `rl:` cursor and the process keeps nothing. On a store with
+    // only `increment`, the fallback keeps window bookkeeping per key and never drops it.
     {
-        const clock = manualClock();
-        const store = probeStore();
-        const paced = createStoreThrottle({ rate: '10/s' }, store, clock);
-        const pacedLocal = (
-            paced as unknown as Record<symbol, Map<string, unknown>>
-        )[THROTTLE_LOCAL]!;
-        for (let i = 0; i < N; i++) {
-            await paced.acquire(`items:t${i}`);
-            paced.release(`items:t${i}`);
-        }
+        const retained = async (
+            opts: ThrottleOptions,
+            store: StitchStore,
+        ): Promise<number> => {
+            const limiter = createStoreThrottle(opts, store, manualClock());
+            for (let i = 0; i < N; i++) {
+                await limiter.acquire(`items:t${i}`);
+                limiter.release(`items:t${i}`);
+            }
+            return (limiter as unknown as Record<symbol, Map<string, unknown>>)[
+                THROTTLE_LOCAL
+            ]!.size;
+        };
         check(
-            '(e) rate-paced limiter: entries retained after release',
-            pacedLocal.size,
+            '(e) rate-paced, store with `reserve`: entries retained after release',
+            await retained({ rate: '10/s' }, probeStore()),
+            0,
+        );
+        check(
+            '(e) rate-paced, store with only `increment`: entries retained',
+            await retained({ rate: '10/s' }, probeStore(counterOnlyStore())),
             N,
         );
-
-        const capped = createStoreThrottle({ concurrency: 2 }, store, clock);
-        const cappedLocal = (
-            capped as unknown as Record<symbol, Map<string, unknown>>
-        )[THROTTLE_LOCAL]!;
-        for (let i = 0; i < N; i++) {
-            await capped.acquire(`items:t${i}`);
-            capped.release(`items:t${i}`);
-        }
         check(
             '(e) concurrency-only limiter: entries retained',
-            cappedLocal.size,
+            await retained({ concurrency: 2 }, probeStore()),
             0,
         );
         note(
-            '(e) → the retention is deliberate and documented (store.ts:243-254)',
+            '(e) → the retention on an `increment`-only store is deliberate',
             'dropping a rate-paced key mid-pace would reset its cursor and let the next acquire burst — but the consequence for a per-TENANT key is unbounded growth in a long-lived process',
         );
     }
@@ -299,7 +302,7 @@ async function main(): Promise<void> {
 
     finish(
         'C7',
-        "CHEAP IN FOOTPRINT, LEAKY IN STATE — and the capture's cost model does not apply. 100 per-tenant seams constructed in single-digit ms at well under 40kb each, arming ZERO timers, because a seam owns no transport: `adapter` is a config value and all 100 shared one, so the \"4,000 connection pools\" the literature warns about is not a cost this construction has. 1 seam + 100 per-tenant KEYED stitches measured the same order of magnitude, so the choice between the two shapes is about which resource each isolates (C2/C5), not about scale. The real price is THREE pieces of state that are never freed. (1) Breaker records have NO TTL (resilience.ts:382-403 writes with no `ttl`; store.ts:45 treats that as live-forever): a churned tenant's key was still resident after a virtual YEAR — at the capture's 4,000 connections that is 4,000 immortal keys, and nothing in the library sweeps them, while the rate counter beside it does expire. (2) A rate-paced limiter retains one in-process map entry per key for the life of the process — 100/100 after acquire+release, versus 0/100 for a concurrency-only limiter (store.ts:243-254). (3) `seam.stitch()` pins every stitch it creates in the seam registry: measured with WeakRef after a forced GC, 200/200 root-created still reachable versus 0/200 created through `seam.as(p).stitch()`, and the only release is `seam.close()` — which also closes the store. The per-request shape is the one that does not leak",
+        "CHEAP IN FOOTPRINT, LEAKY IN STATE — and the capture's cost model does not apply. 100 per-tenant seams constructed in single-digit ms at well under 40kb each, arming ZERO timers, because a seam owns no transport: `adapter` is a config value and all 100 shared one, so the \"4,000 connection pools\" the literature warns about is not a cost this construction has. 1 seam + 100 per-tenant KEYED stitches measured the same order of magnitude, so the choice between the two shapes is about which resource each isolates (C2/C5), not about scale. The real price is TWO pieces of state that are never freed, and a third on an older store. (1) Breaker records have NO TTL (resilience.ts:382-403 writes with no `ttl`; store.ts:45 treats that as live-forever): a churned tenant's key was still resident after a virtual YEAR — at the capture's 4,000 connections that is 4,000 immortal keys, and nothing in the library sweeps them, while the rate cursor beside it does expire. (2) `seam.stitch()` pins every stitch it creates in the seam registry: measured with WeakRef after a forced GC, 200/200 root-created still reachable versus 0/200 created through `seam.as(p).stitch()`, and the only release is `seam.close()` — which also closes the store. The per-request shape is the one that does not leak. (3) Only on a store with no `reserve`: a rate-paced limiter retains one in-process map entry per key for the life of the process — 100/100 after acquire+release, versus 0/100 with `reserve` and 0/100 for a concurrency-only limiter",
     );
 }
 

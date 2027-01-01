@@ -11,12 +11,12 @@ Escalated: [`issue-drafts/void-call-drops-work.md`](issue-drafts/void-call-drops
 | Claim                               | Verdict          | Measured                                                                                                                                                              |
 | ----------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | C1 — raw bytes at an arbitrary path | **out of scope** | 404 at all 5 paths; body pre-`JSON.parse`d; **inbound headers dropped entirely**; 162 signed bytes vs 153 after a round-trip                                          |
-| C2 — inbound signature primitive    | **none**         | 89 runtime exports enumerated (one level into namespaces); 0 matches — the near-misses are the BYO conformance kit; `aws-sigv4` key has `usages: ['sign']`            |
+| C2 — inbound signature primitive    | **none**         | 87 runtime exports enumerated (one level into namespaces); 0 matches — the near-misses are the BYO conformance kit; `aws-sigv4` key has `usages: ['sign']`            |
 | C3 — a seam on the serve path       | **none**         | `serve` exports 3 things; an **unsigned forged body ran the stitch, 200**; `createServeHandler` mounts anywhere but reading the stream to verify deadlocks `readBody` |
 | C4 — fetch-on-receipt               | partly           | payload order moot (converged, 2 calls / 2 events); **write order is not** (concurrent v2/v3 landed on v2); `.deleted` → 404, indistinguishable from never-existed    |
 | C5 — `StitchStore` as dedup ledger  | PASS             | 3 deliveries → 1 side effect; `get`+`set` under concurrency → **[true,true,true]**, `increment` → **[true,false,false]**                                              |
 | C6 — fast 2xx                       | **no**           | no queue/detach stage; `serve` acked only at attempt 3 after **exactly 10 virtual seconds**; `void call(input)` → **0 HTTP calls, 0 errors**                          |
-| C7 — the boundary as a number       | PASS             | receipt **154 lines, zero `stitchapi` runtime imports**; reaction **63 lines**, mostly config                                                                         |
+| C7 — the boundary as a number       | PASS             | receipt **157 lines, zero `stitchapi` runtime imports**; reaction **63 lines**, mostly config                                                                         |
 
 **The capture's framing held, which is a first — but three things it missed matter.** It
 predicted `serve` wouldn't work and asked for the boundary to be stated precisely. Right. What

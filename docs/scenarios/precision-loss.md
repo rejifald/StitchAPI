@@ -1,7 +1,7 @@
 # Scenario: the ID that changed on the way in
 
 **Researched:** 2026-08-05 · **Re-verified:** 2026-08-15 (Zod 4, post-#661) · **Status:** ✅
-verified (8 claims, 191 checks, offline) · page shipped
+verified (8 claims, 192 checks, offline) · page shipped
 **Slug:** `precision-loss`
 
 ---
@@ -121,7 +121,7 @@ value the vendor sent.
 
 ## Verification result
 
-**All 8 claims verified**, 191 checks across 8 scripts, re-run by me before writing up.
+**All 8 claims verified**, 192 checks across 8 scripts, re-run by me before writing up.
 
 | Claim                                   | Verdict                                                                                                   |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------- |

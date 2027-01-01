@@ -138,12 +138,19 @@ async function main(): Promise<void> {
             logger.lines.length,
             2400,
         );
-        checkSeq('(c) …one call, unpacked', logger.lines.slice(0, 4), [
-            'users GET https://api.vendor.test/v1/users',
-            'users request#1',
-            'users 200 ok (1 attempt(s))',
-            'users done in 0ms',
-        ]);
+        // The elapsed time is real, so it is elided: the claim is the four lines, not the speed.
+        checkSeq(
+            '(c) …one call, unpacked (elapsed time elided)',
+            logger.lines
+                .slice(0, 4)
+                .map((line) => line.replace(/\d+ms$/, 'Nms')),
+            [
+                'users GET https://api.vendor.test/v1/users',
+                'users request#1',
+                'users 200 ok (1 attempt(s))',
+                'users done in Nms',
+            ],
+        );
         note(
             `(c) → 4 lines per call (start/progress/result/done) whether or not anything is wrong. The default sink is a run log, not a findings log — first line: "${logger.lines[0] ?? ''}"`,
         );

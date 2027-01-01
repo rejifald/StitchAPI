@@ -16,8 +16,8 @@ names it with `secrets.register`. The scripts below assert the post-#873 behavio
 they measured otherwise before it.
 
 `sensitive: true` is settled. It is a cache opt-out and only a cache opt-out: 1 of 11 destinations
-changed, and it was the cache. Across the whole of `packages/core/src` there is exactly **one**
-read of the value.
+changed, and it was the cache. Across the whole of `packages/core/src` there are **two** reads of
+the value: one keeps the response out of the cache, one only mutes the streaming-bypass notice.
 
 Two ADR claims were refuted by measurement:
 
@@ -34,11 +34,11 @@ Two ADR claims were refuted by measurement:
   finding and fails the call (C7(f)).
 
 And a third thing that is not in the claims at all: **`console.error(err)` was safe and
-`logger.error({ err })` was not.** `StitchError.body` is an own **enumerable** property while
-`message` is not, so `err.stack` and `String(err)` carry nothing and `JSON.stringify(err)` carried
-the entire customer record (C1(g)). `StitchError.toJSON` (#873) now leaves the body out, so a logger
-that serialises through `JSON.stringify` is clean; one that copies the error's enumerable fields
-itself — pino's `err` serializer — still writes it ([#893](https://github.com/rejifald/StitchAPI/issues/893)).
+`logger.error({ err })` was not.** `StitchError.body` was an own **enumerable** property while
+`message` is not, so `err.stack` and `String(err)` carried nothing and `JSON.stringify(err)` carried
+the entire customer record (C1(g)). `StitchError.toJSON` (#873) leaves the body out, and `body` is
+now non-enumerable too ([#893](https://github.com/rejifald/StitchAPI/issues/893)), so a serializer
+that copies the error's own keys, pino's `err` among them, is clean. `err.body` still reads it.
 
 Every script is standalone and offline. The transport is a fake in-memory `Adapter`; the only file
 written is a JSONL trace under a `mkdtemp` directory that each script deletes.
@@ -105,7 +105,7 @@ rather than quietly applied.
 | Script                   | Question                                   | Measured                                                                                                                                             |
 | ------------------------ | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `c1-where-does-it-go.ts` | where does the body go by default?         | **12 destinations carry all 7; 12 carry none.** No partial redaction anywhere. `JSON.stringify(err)` was 7 of 7 before #873                          |
-| `c2-sensitive.ts`        | does `sensitive: true` affect any logging? | **No. 1 of 11 destinations changed — the cache.** One read of the value in the whole of `packages/core/src`                                          |
+| `c2-sensitive.ts`        | does `sensitive: true` affect any logging? | **No. 1 of 11 destinations changed — the cache.** Two reads of the value in the whole of `packages/core/src`, both about the cache                   |
 | `c3-inspect-redact.ts`   | what does `.inspect({ redact })` redact?   | **`redact: true` removes 0 of 7.** It is the credential denylist reused. Named lists work at depth and in arrays                                     |
 | `c4-credentials.ts`      | is the credential half genuinely safe?     | **PARTIAL, mostly closed by #873.** Declarative auth 0/3 everywhere; a stem-named token in a body is scrubbed (was 3/3), `session_cookie` 1/3 is not |
 | `c5-boundary.ts`         | can PII be stripped at the boundary?       | **Yes — and only `hooks.onResponse` covers the failure path.** Order measured, not inferred                                                          |
@@ -162,7 +162,8 @@ kept a 2048-character _prefix_; the eighth sentinel is missing purely because it
 **Non-enumerability protects one field.** `.inspect().raw` is non-enumerable, exactly as ADR 0016
 says. `.inspect().data` — holding the same record — is not, so `JSON.stringify(wrapper)` leaks
 everything anyway. The same shape repeated on `StitchError` (`body` enumerable, `message` not) until
-`toJSON` (#873) left the body out of the JSON view; the live `err.body` is still 7 of 7.
+`toJSON` (#873) left the body out of the JSON view and #893 made `body` non-enumerable; the live
+`err.body` is still 7 of 7.
 
 ## The seam order (C5)
 

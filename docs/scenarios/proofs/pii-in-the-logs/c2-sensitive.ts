@@ -168,22 +168,23 @@ async function main(): Promise<void> {
             console.log(
                 `  ${isComment(f.text) ? 'comment' : 'CODE   '}  ${f.file}:${f.line}  ${f.text.slice(0, 96)}`,
             );
-        check('mentions in total', found.length, 6);
-        check('of which are CODE, not prose', code.length, 3);
+        check('mentions in total', found.length, 7);
+        check('of which are CODE, not prose', code.length, 4);
         // Anchored on file + line CONTENT, never on line numbers: unrelated core edits move the
         // coordinates without changing the fact, and a true claim should not fail on a re-grep.
         // (The grep above prints each site's current line for anyone who wants the coordinate.)
         checkSeq(
-            'the three code sites (file and line content)',
+            'the four code sites (file and line content)',
             code.map((c) => `${c.file}  ${c.text}`),
             [
                 'config-anatomy.ts  sensitive: object;',
                 'engine.ts  if (!config || cfg.sensitive) return null;',
+                'engine.ts  if (cfg.cache && !cfg.sensitive)',
                 'types.ts  sensitive?: boolean;',
             ],
         );
         note(
-            'two of the three are DECLARATIONS, not reads: the `types.ts` line is the `StitchConfig` field, and the `config-anatomy.ts` line is the slot description — `sensitive: object`, i.e. no facts at all, which is why the slot rides onto the public `__config` untouched (no `dropped`, no `stage`, no `policy`). That leaves exactly one site that consults the VALUE',
+            'two of the four are DECLARATIONS, not reads: the `types.ts` line is the `StitchConfig` field, and the `config-anatomy.ts` line is the slot description — `sensitive: object`, i.e. no facts at all, which is why the slot rides onto the public `__config` untouched (no `dropped`, no `stage`, no `policy`). That leaves two sites that consult the VALUE, both about the cache',
         );
         const engine = readFileSync(join(SRC, 'engine.ts'), 'utf8').split('\n');
         const read = engine
@@ -192,10 +193,15 @@ async function main(): Promise<void> {
         check(
             'reads of the resolved value in the entire engine',
             read.length,
-            1,
+            2,
         );
         checkStr(
-            'the one read, verbatim',
+            'the second read only mutes the streaming `cache` bypass notice',
+            read[1]?.text ?? '',
+            'if (cfg.cache && !cfg.sensitive)',
+        );
+        checkStr(
+            'the read that decides what is stored, verbatim',
             read[0]?.text ?? '',
             'if (!config || cfg.sensitive) return null;',
         );
@@ -210,7 +216,7 @@ async function main(): Promise<void> {
             .at(-1);
         checkStr('and the function it gates', enclosing ?? '', 'ensureCache');
         note(
-            '→ ONE read, in `ensureCache`. Nothing in `trace.ts`, `otlp.ts`, `stitch.ts` or any sink references the slot at all',
+            '→ TWO reads, both cache-only: `ensureCache`, and the `bypass: streaming response` notice. Nothing in `trace.ts`, `otlp.ts`, `stitch.ts` or any sink references the slot at all',
         );
     }
 
@@ -329,7 +335,7 @@ async function main(): Promise<void> {
 
     finish(
         'C2',
-        'CONFIRMED — the pre-registered suspicion holds exactly, and the measurement is unusually clean. `sensitive: true` changed the leak at 1 of 11 destinations, and that destination is the cache: store writes 1 → 0, cache-entry sentinels 7 → 0. Every other destination is byte-for-byte unaffected: the `result` event 7/7, the JSONL sink 7/7, `.inspect().raw` 7/7, `.report()` 7/7, `StitchError.body` 7/7, consoleSink/loggerSink 0/0 either way. The source agrees: across the whole of `packages/core/src` there are 6 mentions of the identifier, 3 of them code and 2 of THOSE declarations (the `StitchConfig` field in `types.ts`, the slot description in `config-anatomy.ts`) — exactly ONE site reads the value, `if (!config || cfg.sensitive) return null`, inside `ensureCache` (the grep above prints its current line). No sink, no trace module, and no event builder references it. Stated plainly: `sensitive: true` means DO NOT PERSIST THIS TO THE CACHE. It does not mean do not log, do not trace, do not put on an error, or do not write to disk — and the JSONL sink will still write the full body to a file while the slot is set. It also survives onto the public `__config`, so `.report()` prints `"sensitive":true` next to the unredacted record',
+        'CONFIRMED — the pre-registered suspicion holds exactly, and the measurement is unusually clean. `sensitive: true` changed the leak at 1 of 11 destinations, and that destination is the cache: store writes 1 → 0, cache-entry sentinels 7 → 0. Every other destination is byte-for-byte unaffected: the `result` event 7/7, the JSONL sink 7/7, `.inspect().raw` 7/7, `.report()` 7/7, `StitchError.body` 7/7, consoleSink/loggerSink 0/0 either way. The source agrees: across the whole of `packages/core/src` there are 7 mentions of the identifier, 4 of them code and 2 of THOSE declarations (the `StitchConfig` field in `types.ts`, the slot description in `config-anatomy.ts`) — TWO sites read the value, both about the cache: `if (!config || cfg.sensitive) return null`, inside `ensureCache`, and the check that announces a `cache` bypass on a streaming run (the grep above prints their current lines). No sink, no trace module, and no event builder references it. Stated plainly: `sensitive: true` means DO NOT PERSIST THIS TO THE CACHE. It does not mean do not log, do not trace, do not put on an error, or do not write to disk — and the JSONL sink will still write the full body to a file while the slot is set. It also survives onto the public `__config`, so `.report()` prints `"sensitive":true` next to the unredacted record',
     );
 }
 
