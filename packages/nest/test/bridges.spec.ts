@@ -6,6 +6,7 @@
 import { fromNestConfig, nestBorrowStore, nestLoggerSink } from '../src';
 import type { NestConfigServiceLike, NestLoggerLike } from '../src';
 
+import { memoryStore } from 'stitchapi';
 import type { StitchEvent, StitchStore, TraceContext } from 'stitchapi';
 import { describe, expect, test } from 'vitest';
 
@@ -250,6 +251,17 @@ describe('fromNestConfig', () => {
 
 // --- borrowStore -----------------------------------------------------------
 
+// Typed against the interface, so a new verb does not compile until this spec lists it.
+const EVERY_VERB: Record<keyof StitchStore, true> = {
+    get: true,
+    set: true,
+    increment: true,
+    reserve: true,
+    lease: true,
+    release: true,
+    close: true,
+};
+
 describe('nestBorrowStore', () => {
     test('delegates get/set/increment but omits close, so a seam cannot dispose the app store', async () => {
         const seen: string[] = [];
@@ -317,6 +329,15 @@ describe('nestBorrowStore', () => {
         expect(await borrowed.lease!('s', 't', 1, 1_000, 0)).toBe(true);
         await borrowed.release!('s', 't');
         expect(seen).toEqual(['reserve:r', 'lease:s:t', 'release:s:t']);
+    });
+
+    test('has every verb but close when the store has them all', () => {
+        const borrowed = nestBorrowStore(memoryStore());
+        expect(Object.keys(borrowed).sort()).toEqual(
+            Object.keys(EVERY_VERB)
+                .filter((verb) => verb !== 'close')
+                .sort(),
+        );
     });
 
     test('half a lease pair is not forwarded', () => {

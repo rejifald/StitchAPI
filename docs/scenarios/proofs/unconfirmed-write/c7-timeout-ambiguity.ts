@@ -16,9 +16,9 @@
 //       on the event but PINS the live instance, and `rebuildError` (stitch.ts:545-573) re-attaches
 //       it as `cause` on the rebuilt `StitchError`. Measured: `constructor.name === 'StitchError'`
 //       at the top, `cause.constructor.name === 'TimeoutError'` underneath. The class is still not
-//       exported (and never sets `.name` — it reads `'Error'`), so the structural check is on
-//       `cause.constructor.name`, not `instanceof`.
-//   (c) `hooks.onError` receives the same live error — `constructor.name === 'TimeoutError'` there
+//       exported, so the structural check is on `cause.name` (or `cause.constructor.name`), not
+//       `instanceof`.
+//   (c) `hooks.onError` receives the same live error — `name === 'TimeoutError'` there
 //       too, before the caller sees anything. It still cannot change the outcome.
 //   (d) A TRANSPORT failure is retried UNCONDITIONALLY: `retry.on` gates statuses only, and the
 //       throw path (engine.ts:675-703) has no status to match. Measured: `retry: { attempts: 3,
@@ -172,7 +172,7 @@ async function main(): Promise<void> {
         );
         note(
             '(b) `TimeoutError`',
-            'is declared at resilience.ts:21 and exported from NO public entry point (only `RateLimitError` is, index.ts:86) — and it never sets `.name`, so the check is on `constructor.name`, not `cause.name`',
+            'is declared at resilience.ts:21 and exported from NO public entry point (only `RateLimitError` is, index.ts:86) — so there is no `instanceof`; check `cause.name` or `cause.constructor.name`',
         );
     }
 
@@ -191,8 +191,7 @@ async function main(): Promise<void> {
         });
 
         checkSeq('(c) what hooks.onError was handed', seen, [
-            // The constructor is `TimeoutError`; `.name` is `Error` because the class never sets it.
-            'TimeoutError/Error',
+            'TimeoutError/TimeoutError',
         ]);
         note(
             '(c) the seam',
@@ -246,7 +245,7 @@ async function main(): Promise<void> {
             hooks: {
                 onRequest: ({ req }) => {
                     sentKeys.push(
-                        req?.headers['Idempotency-Key'] ?? '(absent)',
+                        req?.headers['idempotency-key'] ?? '(absent)',
                     );
                 },
             },
@@ -271,7 +270,9 @@ async function main(): Promise<void> {
             'method',
             'name',
             'spanId',
+            'surface',
             'traceId',
+            'transport',
             'type',
             'url',
         ]);

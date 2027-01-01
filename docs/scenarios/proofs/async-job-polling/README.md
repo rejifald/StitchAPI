@@ -109,8 +109,8 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   underneath.** "The job failed", "I ran out of polls" and "the deadline fired" are `job failed: …`,
   `InProgress` and `timed out after 250ms`, with `error.status` `undefined` on all three. The deadline
   is the one you can now tell apart structurally: the engine's live `TimeoutError` rides `error.cause`
-  (measured in C5(a): `cause.constructor.name === 'TimeoutError'` — the class is unexported and its
-  `.name` is plain `'Error'`, so it is a constructor-name check, not `instanceof`). The other two
+  (measured in C5(a): `cause.constructor.name === 'TimeoutError'` — the class is unexported, so it is a
+  name check (`cause.name` or the constructor's), not `instanceof`). The other two
   carry no cause; telling them apart still means matching strings. And since #674 an abort surfaces
   the **caller's own reason** — C5(d)'s flow rejected with `job budget exhausted` and C9(c)'s with
   `job budget of 3600000ms exhausted`, where both used to arrive as a minted `aborted`.

@@ -3,22 +3,22 @@
 **Researched:** 2026-08-05 · **Status:** VERIFIED — achievable with user code · page shipped
 **Slug:** `multi-tenant-blast-radius`
 
-**Verification:** 8 proof scripts, run offline (152 checks), in
+**Verification:** 8 proof scripts, run offline (155 checks), in
 [`proofs/multi-tenant-blast-radius/`](proofs/multi-tenant-blast-radius/). Published page:
 [`scenarios/multi-tenant-blast-radius.mdx`](../../apps/docs/content/docs/scenarios/multi-tenant-blast-radius.mdx).
 Escalated — **the pass's highest production-impact finding**:
 [`issue-drafts/resilience-has-no-tenancy.md`](issue-drafts/resilience-has-no-tenancy.md).
 
-| Claim                            | Verdict                             | Measured                                                                                                                                                                 |
-| -------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| C1 — shared breaker blast radius | **confirmed, worse than predicted** | **9 of 9** healthy tenants failed, `503 circuit open`, 0 requests reached the vendor — and it **never self-heals**: `503,503,503,503` across 4 cooldown windows          |
-| C2 — partition the breaker       | yes, via the key **string** only    | `circuit.key` is a static string; 10 `.as()`-bound stitches → **1** key; 10 separate **seams** → 1 key; per-tenant `key` → **0 of 9** failed                             |
-| C3 — exclude a 401               | PASS, pure config                   | `accept: [401]` alone **swallows** it (caller got the error body as data); `{ accept: [401], flag: 'ok' }` → real 401, **0** circuit failures, a genuine 500 still trips |
-| C4 — noisy neighbour             | confirmed                           | one tenant's 20-call burst pushed a quiet tenant from t=0 to **t=2000 ms**; with `concurrency: 2` it was **last**, at t=5000                                             |
-| C5 — partition the throttle      | yes, two ways                       | per-tenant seam, or per-tenant `name` + member throttle — both t=0. `pool: 'host'` collapses **both** partitions _and_ re-keys the circuit                               |
-| C6 — token isolation             | confirmed, fails closed             | 3 tenants → 3 tokens, 3 vault keys; errors without `.as()`. Default is `'app'` — 3 customers, **1** shared token                                                         |
-| C7 — cost of isolation           | cheap, leaky                        | 100 seams < 40 kb each, **0 timers, 0 pools** — but breaker keys are immortal and `seam.stitch()` pins 200/200                                                           |
-| C8 — the four resources          | 2 isolated, 2 not                   | assembled blast radius **0 of 9**                                                                                                                                        |
+| Claim                            | Verdict                             | Measured                                                                                                                                                                      |
+| -------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1 — shared breaker blast radius | **confirmed, worse than predicted** | **9 of 9** healthy tenants failed, `503 circuit open`, 0 requests reached the vendor — and it **never self-heals**: `503,503,503,503` across 4 cooldown windows               |
+| C2 — partition the breaker       | yes, via the key **string** only    | `circuit.key` is a static string; 10 `.as()`-bound stitches → **1** key; 10 separate **seams** → 1 key; per-tenant `key` → **0 of 9** failed                                  |
+| C3 — exclude a 401               | PASS, pure config                   | `accept: [401]` alone **swallows** it (caller got the error body as data); `{ accept: [401], flag: 'ok' }` → real 401, **0** circuit failures, a genuine 500 still trips      |
+| C4 — noisy neighbour             | confirmed                           | one tenant's 20-call burst pushed a quiet tenant from t=0 to **t=2000 ms**; with `concurrency: 2` it waits for a slot, and is **last** (t=5000) on a store with no lease pair |
+| C5 — partition the throttle      | yes, two ways                       | per-tenant seam, or per-tenant `name` + member throttle — both t=0. `pool: 'host'` collapses **both** partitions _and_ re-keys the circuit                                    |
+| C6 — token isolation             | confirmed, fails closed             | 3 tenants → 3 tokens, 3 vault keys; errors without `.as()`. Default is `'app'` — 3 customers, **1** shared token                                                              |
+| C7 — cost of isolation           | cheap, leaky                        | 100 seams < 40 kb each, **0 timers, 0 pools** — but breaker keys are immortal and `seam.stitch()` pins 200/200                                                                |
+| C8 — the four resources          | 2 isolated, 2 not                   | assembled blast radius **0 of 9**                                                                                                                                             |
 
 **Three wrong hypotheses, and two were wrong in the optimistic direction — a first.**
 

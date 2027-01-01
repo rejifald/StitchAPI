@@ -195,13 +195,13 @@ async function main(): Promise<void> {
 
   So the answer is not "there is no comparison primitive". There are TWO, both of them exactly the
   right shape — \`diff\` takes two arbitrary values, and \`classifyDiff\` adds the declarative
-  \`ignore\` grammar C4 needs — and NEITHER is exported from any of the 17 public subpaths. A
+  \`ignore\` grammar C4 needs — and NEITHER is exported from any of the 20 public subpaths. A
   consumer doing this today either vendors ~20 lines of comparator or reaches into \`src/\`.
 `);
 
     finish(
         'C3',
-        'PARTIAL. Nothing on the PUBLIC surface compares response vs response: the one comparison-shaped export on the root barrel is `drift()`, which takes a SCHEMA and a set of options and performs no comparison at all. But the primitive exists twice in the tree — `diff(before, after)` (diff.ts:94) and `classifyDiff(a, b, opts)` (drift.ts:113), both taking two arbitrary values — and neither is reachable from any of the 17 subpaths in the package `exports` map. The minimum hand-written replacement is a measured 23 executable lines, and it is strictly BETTER than `classifyDiff` for this use because it carries both values: `classifyDiff` renders the planted regression as the detail "number -> number", a type delta with no numbers in it',
+        'PARTIAL. Nothing on the PUBLIC surface compares response vs response: the one comparison-shaped export on the root barrel is `drift()`, which takes a SCHEMA and a set of options and performs no comparison at all. But the primitive exists twice in the tree — `diff(before, after)` (diff.ts:94) and `classifyDiff(a, b, opts)` (drift.ts:113), both taking two arbitrary values — and neither is reachable from any of the 20 subpaths in the package `exports` map. The minimum hand-written replacement is a measured 23 executable lines, and it is strictly BETTER than `classifyDiff` for this use because it carries both values: `classifyDiff` renders the planted regression as the detail "number -> number", a type delta with no numbers in it',
     );
 }
 
