@@ -14,6 +14,15 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 declare const MAX_REQUEST_BODY_BYTES: number;
 ```
 
+### `ServeAllowOptions`
+
+```ts
+interface ServeAllowOptions {
+    origins?: string | string[];
+    hosts?: string | string[];
+}
+```
+
 ### `ServeBodyOptions`
 
 ```ts
@@ -39,6 +48,7 @@ interface ServeHandle {
 interface ServeOptions {
     port?: number;
     host?: string;
+    allow?: AtLeastOne<ServeAllowOptions>;
     body?: number | string | AtLeastOne<ServeBodyOptions>;
     disclose?: boolean;
 }
@@ -47,7 +57,7 @@ interface ServeOptions {
 ### `createServeHandler`
 
 ```ts
-declare function createServeHandler(registry: StitchRegistry, { body, disclose }?: Pick<ServeOptions, 'body' | 'disclose'>): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+declare function createServeHandler(registry: StitchRegistry, options?: Pick<ServeOptions, 'body' | 'disclose' | 'allow'>): (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 ```
 
 ### `serve`

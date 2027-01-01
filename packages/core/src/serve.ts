@@ -8,6 +8,8 @@
 // stream as SSE; otherwise the final validated result is returned as JSON. Reuses the
 // engine through `stitch.stream()` — no framework, no new dependencies.
 //
+// Not every browser request is answered: see `refusal` below.
+//
 // Every failure, a refused request included, answers `{ error: { status, message } }`, the reply the
 // `@stitchapi/*` hosts send (`stitchapi/http-error`).
 import { openStream } from './abort';
@@ -32,10 +34,19 @@ import {
     type ServerResponse,
     createServer,
 } from 'node:http';
+import { isIP } from 'node:net';
 
 export interface ServeOptions {
     port?: number; // default 8787; 0 picks an ephemeral port
     host?: string; // default 127.0.0.1
+    /**
+     * Who is answered beyond the default — {@link ServeAllowOptions}. By default a browser is
+     * answered only on a page of the server's own origin, and only under a host name the server
+     * knows as its own (an IP address, `localhost`, `*.localhost`, or the name given as `host`).
+     * A caller that sends no browser headers (curl, another server) needs no entry in `origins`.
+     * Anything refused gets a 403. CLI: `--allow-origin`, `--allow-host`.
+     */
+    allow?: AtLeastOne<ServeAllowOptions>;
     /**
      * How the request body is bounded — {@link ServeBodyOptions}, or its dominant field's scalar
      * (CONTRACT.md P12): `body: '4mb'` ≡ `body: { max: '4mb' }`. `serve` is unauthenticated
@@ -64,6 +75,29 @@ export interface ServeOptions {
      * callers are trusted (local development, an internal network). CLI: `stitch serve --disclose`.
      */
     disclose?: boolean;
+}
+
+/**
+ * What to answer beyond the server's own origin and names. Neither list is authentication: a caller
+ * outside a browser can send any header.
+ */
+export interface ServeAllowOptions {
+    /**
+     * Browser origins, other than the server's own, whose pages may call it and read the reply
+     * (CORS headers are sent to these): `'http://localhost:5173'`. Scheme, host and port, each
+     * origin spelled out; there is no wildcard. An entry that is not an origin throws.
+     */
+    origins?: string | string[];
+    /**
+     * Further host names the server answers to, as a caller's `Host` header spells them: the
+     * service name in a container network (`'stitch'` for `http://stitch:8787`), or the public
+     * name a reverse proxy passes on. No scheme, no wildcard; a port is ignored. IP addresses,
+     * `localhost` and `*.localhost` need no entry.
+     *
+     * {@link serve} always checks `Host`. A mounted {@link createServeHandler} cannot know its
+     * public name, so it checks only when this is given.
+     */
+    hosts?: string | string[];
 }
 
 /**
@@ -232,6 +266,101 @@ const wantsSse = (req: IncomingMessage, url: URL): boolean =>
     (req.headers.accept ?? '').includes('text/event-stream') ||
     url.searchParams.get('stream') === '1';
 
+// The host name in a `host[:port]` value, lower-cased and without its port or trailing dot;
+// `undefined` for anything else. An IPv6 literal keeps its brackets.
+const hostName = (value: string): string | undefined =>
+    /^(\[[^\]]*\]|[^\s:/?#@[\]]+)(?::\d*)?$/
+        .exec(value)?.[1]
+        ?.toLowerCase()
+        .replace(/\.$/, '');
+
+// An origin in one canonical spelling (lower case, default port dropped), or `undefined` for a value
+// that is not one, the opaque `null` included.
+function originOf(value: string): URL | undefined {
+    try {
+        const url = new URL(value);
+        return url.host &&
+            /^\/?$/.test(url.pathname) &&
+            !url.search &&
+            !url.hash &&
+            !url.username
+            ? url
+            : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+const originKey = (url: URL): string => `${url.protocol}//${url.host}`;
+
+// Read one `allow` list. A bad entry throws at startup: left in, it would never match, and the
+// operator would learn of it only from a refused caller.
+function allowList(
+    value: string | string[] | undefined,
+    field: keyof ServeAllowOptions,
+    parse: (entry: string) => string | undefined,
+): Set<string> {
+    return new Set(
+        [value ?? []].flat().map((entry) => {
+            const parsed = entry.includes('*') ? undefined : parse(entry);
+            if (parsed === undefined)
+                throw new TypeError(
+                    `invalid allow.${field} entry ${JSON.stringify(entry)}`,
+                );
+            return parsed;
+        }),
+    );
+}
+
+// Whether a `Host` header names this server. A browser puts the name it looked up there, so a name
+// that is neither an address nor one of ours is another site's name pointed at this machine. An
+// absent header is no browser.
+function knownHost(header: string | undefined, names: Set<string>): boolean {
+    if (header === undefined) return true;
+    const name = hostName(header);
+    if (name === undefined) return false;
+    return (
+        isIP(name) === 4 ||
+        (name.startsWith('[') && isIP(name.slice(1, -1)) === 6) ||
+        name === 'localhost' ||
+        name.endsWith('.localhost') ||
+        names.has(name)
+    );
+}
+
+// Whether the request comes from a page of this server's own origin, or from no page at all. A
+// browser states where a request comes from in `Sec-Fetch-Site` and `Origin`; a client that sends
+// neither is not a browser. When both are sent they must agree. Only host and port are compared with
+// `Host`: behind a TLS proxy the scheme the server sees is not the page's.
+function ownOrigin({ headers }: IncomingMessage): boolean {
+    const site = headers['sec-fetch-site'];
+    const local =
+        site === undefined || site === 'same-origin' || site === 'none';
+    if (headers.origin === undefined) return local;
+    const origin = originOf(headers.origin);
+    if (!local || !origin || headers.host === undefined) return false;
+    return (
+        originOf(`${origin.protocol}//${headers.host}`)?.host === origin.host
+    );
+}
+
+// The CORS headers for a page of an allowed origin: without them its browser withholds the reply.
+function allowCors(
+    req: IncomingMessage,
+    res: ServerResponse,
+    origin: string,
+): void {
+    res.setHeader('access-control-allow-origin', origin);
+    res.setHeader('access-control-expose-headers', 'retry-after');
+    res.setHeader('vary', 'origin');
+    if (req.method !== 'OPTIONS') return;
+    res.setHeader('access-control-allow-methods', 'GET, POST');
+    res.setHeader(
+        'access-control-allow-headers',
+        req.headers['access-control-request-headers'] ?? 'content-type',
+    );
+}
+
 // Stream every event as SSE. This is `serve`'s own dialect, not the frames of the `@stitchapi/*` hosts:
 // one frame per engine event, `event:` its type and `data:` the event as JSON, so a remote caller sees
 // what a local `.stream()` consumer sees. It is additive-open (CONTRACT.md P27): new event types and
@@ -316,17 +445,27 @@ function readTarget(
     }
 }
 
-// A framework-free request handler. Exposed so it can be mounted in an existing
-// server or driven directly in tests. `body` caps the request body (413 past it) — the
-// scalar or the `{ max }` envelope; defaults to {@link MAX_REQUEST_BODY_BYTES}. `disclose`
-// sends a failure's raw message instead of the status's reason phrase (default off).
-//
-// The returned handler never rejects: a request it cannot serve, or a failure it did not expect, is an
-// error reply. A mounting server that forgets a `.catch` stays up.
-export function createServeHandler(
+// `Content-Type` is deliberately not checked: `curl -d` labels a JSON body as a form, and that call
+// has to keep working. The origin and host rules decide who is answered, whatever the body claims
+// to be.
+function handler(
     registry: StitchRegistry,
-    { body, disclose }: Pick<ServeOptions, 'body' | 'disclose'> = {},
+    {
+        body,
+        disclose,
+        allow,
+    }: Pick<ServeOptions, 'body' | 'disclose' | 'allow'>,
+    // The name `serve()` was bound to. Given, or with `allow.hosts`, `Host` is checked.
+    bound?: string,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+    const origins = allowList(allow?.origins, 'origins', (entry) => {
+        const url = originOf(entry);
+        return url && originKey(url);
+    });
+    const names = allowList(allow?.hosts, 'hosts', hostName);
+    const checkHost = bound !== undefined || allow?.hosts !== undefined;
+    if (bound !== undefined) names.add(bound.toLowerCase());
+
     // Fold the P12 scalar and parse the cap ONCE here, not per request. An unparseable token
     // resolves to `undefined` and lands on the default cap — a typo can never widen this to
     // "unbounded".
@@ -337,6 +476,36 @@ export function createServeHandler(
         req: IncomingMessage,
         res: ServerResponse,
     ): Promise<void> => {
+        // Who is asking comes first: nothing is listed, read or run for a refused caller.
+        if (checkHost && !knownHost(req.headers.host, names)) {
+            sendJson(
+                res,
+                genericReply(
+                    403,
+                    'host not allowed: name it in `allow.hosts` (--allow-host)',
+                ),
+            );
+            return;
+        }
+        const origin = originOf(req.headers.origin ?? '');
+        if (origin && origins.has(originKey(origin))) {
+            allowCors(req, res, originKey(origin));
+            if (req.method === 'OPTIONS') {
+                res.writeHead(204);
+                res.end();
+                return;
+            }
+        } else if (!ownOrigin(req)) {
+            sendJson(
+                res,
+                genericReply(
+                    403,
+                    'origin not allowed: name it in `allow.origins` (--allow-origin)',
+                ),
+            );
+            return;
+        }
+
         const target = readTarget(req.url ?? '/');
         if (!target) {
             sendJson(res, genericReply(400, 'malformed request path'));
@@ -427,6 +596,22 @@ export function createServeHandler(
     };
 }
 
+// A framework-free request handler. Exposed so it can be mounted in an existing
+// server or driven directly in tests. `body` caps the request body (413 past it) — the
+// scalar or the `{ max }` envelope; defaults to {@link MAX_REQUEST_BODY_BYTES}. `disclose`
+// sends a failure's raw message instead of the status's reason phrase (default off). `allow`
+// names the other browser origins and the host names to answer (403 for the rest); `Host` is
+// checked only when `allow.hosts` is given.
+//
+// The returned handler never rejects: a request it cannot serve, or a failure it did not expect, is an
+// error reply. A mounting server that forgets a `.catch` stays up.
+export function createServeHandler(
+    registry: StitchRegistry,
+    options: Pick<ServeOptions, 'body' | 'disclose' | 'allow'> = {},
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+    return handler(registry, options);
+}
+
 // Start a local server exposing the registry. `port: 0` (or the default 8787 taken)
 // resolves to whatever port the OS assigned, reported on the handle.
 export function serve(
@@ -434,20 +619,17 @@ export function serve(
     opts: ServeOptions = {},
 ): Promise<ServeHandle> {
     const host = opts.host ?? '127.0.0.1';
-    const handle = createServeHandler(
-        registry,
-        compact({ body: opts.body, disclose: opts.disclose }),
-    );
-    const server = createServer((req, res) => {
-        void handle(req, res);
-    });
-
     return new Promise((resolve) => {
+        const handle = handler(registry, opts, host);
+        const server = createServer((req, res) => {
+            void handle(req, res);
+        });
         server.listen(opts.port ?? 8787, host, () => {
             const addr = server.address();
             const port = typeof addr === 'object' && addr ? addr.port : 0;
             resolve({
-                url: `http://${host}:${port}`,
+                // An IPv6 address takes brackets in a URL.
+                url: `http://${isIP(host) === 6 ? `[${host}]` : host}:${port}`,
                 port,
                 server,
                 close: () =>
