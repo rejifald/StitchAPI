@@ -35,7 +35,7 @@ interface Entry {
     body: unknown;
 }
 
-/** The resolved `Authorization` header, or `''`. Case-insensitive: the engine never normalises. */
+/** The resolved `Authorization` header, or `''`. A custom strategy may write it in any casing. */
 const credOf = (headers: Record<string, string>): string => {
     for (const [k, v] of Object.entries(headers))
         if (k.toLowerCase() === 'authorization') return v;
