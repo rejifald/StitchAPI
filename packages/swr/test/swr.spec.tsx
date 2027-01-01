@@ -2,15 +2,18 @@
 // Library. Driven by FAKE stitches — no engine, no network. Each render wraps SWR
 // in a fresh in-memory cache so tests don't share state.
 import {
+    INSTANCE_FIXTURES,
     KEY_FIXTURES,
     fixtureStitch,
+    instanceKeys,
 } from '../../query-core/test/support/key-fixtures';
 import { swrKey, useStitchSWR } from '../src';
 import type { StitchLike } from '../src';
 
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, createElement } from 'react';
-import { secrets } from 'stitchapi';
+import { seam, secrets, stitch } from 'stitchapi';
+import type { Stitch } from 'stitchapi';
 import { SWRConfig } from 'swr';
 import { describe, expect, test } from 'vitest';
 
@@ -58,6 +61,15 @@ describe("swrKey — equals query-core's stitchKey.of on the shared fixture tabl
             expect(swrKey(fixtureStitch(f), f.input)).toEqual(f.key);
         },
     );
+
+    test.each(INSTANCE_FIXTURES)('one key per instance: %s', (_title, make) => {
+        const upload = fixtureStitch({ config: { name: 'upload' } });
+        expect(instanceKeys((input) => swrKey(upload, input), make())).toEqual({
+            same: true,
+            apart: true,
+            plain: true,
+        });
+    });
 });
 
 describe('swrKey — secrets at depth, distinct secrets (#880)', () => {
@@ -336,5 +348,105 @@ describe('useStitchSWR', () => {
             { wrapper },
         );
         expect(result.current).toBeDefined();
+    });
+});
+
+describe('useStitchSWR — one page cache, two callers', () => {
+    const adapter = async (req: { headers: Record<string, string> }) => ({
+        status: 200,
+        headers: {},
+        body: req.headers['authorization'] ?? 'none',
+    });
+    const getMe = stitch({ name: 'getMe', url: 'https://h.test/me', adapter });
+
+    test('a handle bound to another credential gets its own entry', async () => {
+        const as = (authorization: string): Stitch =>
+            getMe.with({ headers: { authorization } });
+        const { result, rerender } = renderHook(
+            ({ of }: { of: Stitch }) => useStitchSWR(of, {}),
+            { wrapper, initialProps: { of: as('tok-a') } },
+        );
+        await waitFor(() => {
+            expect(result.current.data).toBe('tok-a');
+        });
+        rerender({ of: as('tok-b') });
+        expect(result.current.data).toBeUndefined();
+        await waitFor(() => {
+            expect(result.current.data).toBe('tok-b');
+        });
+    });
+
+    test('members of two principals get different keys', () => {
+        const api = seam({ baseUrl: 'https://h.test', adapter });
+        const me = (id: string) =>
+            swrKey(api.as(id).stitch({ name: 'me', path: '/me' }), {});
+        expect(me('ada')).not.toEqual(me('bob'));
+        expect(me('ada')).toEqual(me('ada'));
+        expect(JSON.stringify(me('ada'))).not.toContain('ada');
+    });
+});
+
+describe('useStitchSWR — a file, and an address that is a function', () => {
+    test('another file is another request, whatever its own fields', async () => {
+        const file = (text: string): File =>
+            Object.assign(new File([text], 'a.png'), { path: './a.png' });
+        let requests = 0;
+        const ocr = unaryStitch(async () => (requests += 1));
+        const files = [file('one'), file('two')];
+        const { result, rerender } = renderHook(
+            ({ i }) => useStitchSWR(ocr, { body: { file: files[i] } }),
+            { wrapper, initialProps: { i: 0 } },
+        );
+        await waitFor(() => {
+            expect(result.current.data).toBe(1);
+        });
+        rerender({ i: 1 });
+        await waitFor(() => {
+            expect(result.current.data).toBe(2);
+        });
+    });
+
+    const open = (baseUrl: () => string) => {
+        const seen: string[] = [];
+        const me = stitch({
+            baseUrl,
+            path: '/me',
+            adapter: async (req) => {
+                seen.push(req.url);
+                return { status: 200, headers: {}, body: req.url };
+            },
+        });
+        const hook = renderHook(() => useStitchSWR(me, {}), { wrapper });
+        return { seen, ...hook };
+    };
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    test('an address that moved asks again', async () => {
+        let host = 'a';
+        const { result, rerender } = open(() => `https://${host}.test`);
+        await waitFor(() => {
+            expect(result.current.data).toBe('https://a.test/me');
+        });
+        host = 'b';
+        rerender();
+        await waitFor(() => {
+            expect(result.current.data).toBe('https://b.test/me');
+        });
+    });
+
+    test('an address that is new over time asks once', async () => {
+        const from = performance.now();
+        const { seen, result, rerender } = open(
+            () =>
+                `https://h.test/${String(Math.floor(performance.now() - from))}`,
+        );
+        await waitFor(() => {
+            expect(result.current.data).toBeDefined();
+        });
+        for (let i = 0; i < 5; i++) {
+            rerender();
+            await pause(10);
+        }
+        expect(seen).toHaveLength(1);
     });
 });

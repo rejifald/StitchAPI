@@ -123,6 +123,13 @@ export interface VueUseStitchOptions<T> extends Omit<
 // stays a dependency in memory: never returned, never logged, never re-exported and never
 // in a query key.
 
+/** How long an address has to read the same before it counts, in milliseconds. */
+const STEADY = 5;
+
+/** A key without the digest of the address that a function `url` / `baseUrl` returned. */
+const callOf = (key: string): string =>
+    key.replace(/ ?\baddress:[0-9a-f]{16}/, '');
+
 // `input` and `options` may be passed as plain values, refs, or getters so a
 // composable in a `<script setup>` re-runs the call when they change. `toValue`
 // unwraps all three.
@@ -177,28 +184,35 @@ function useStitchInternal<T>(
     build();
 
     // Re-create the handle (and re-fetch) when a structural key of the input or
-    // the streaming-relevant options change. A stable name for the stitch (via
-    // `stitchKey.name`, NOT the raw `name` — so two nameless stitches on different paths
-    // don't share a dep key) joins the key so two stitches with the same input
-    // still differ.
-    const name = stitchKey.name(stitch);
+    // the streaming-relevant options change. The stitch itself is fixed for the scope,
+    // but its `url` / `baseUrl` may be a function over reactive state (the tenant's
+    // host, say), which `stitchKey.name` resolves: so it is read inside the getter.
     const depKey = (): string => {
         const opts = toValue(options);
         return JSON.stringify([
-            name,
+            stitchKey.name(stitch),
             changeKey(toValue(input)),
             streaming,
             opts.mode ?? null,
             opts.enabled ?? null,
         ]);
     };
-    watch(depKey, () => {
-        build();
+    // When only the address moved, it counts once it reads the same again: a function that
+    // returns another address on every read must not start the query over each time.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    watch(depKey, (now, before) => {
+        clearTimeout(timer);
+        if (callOf(now) !== callOf(before)) build();
+        else
+            timer = setTimeout(() => {
+                if (depKey() === now) build();
+            }, STEADY);
     });
 
     // Leaving aborts the run when the owning scope (component / manual `effectScope`)
     // is disposed. That publishes nothing, so take the settled state by hand.
     onScopeDispose(() => {
+        clearTimeout(timer);
         unsubscribe?.();
         mirror();
     });

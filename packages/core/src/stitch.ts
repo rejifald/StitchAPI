@@ -809,6 +809,7 @@ export function makeStitch<T = unknown>(
     const made = makeHandle<T>({
         config: () => redactConfig(cfg),
         fullConfig: cfg,
+        principal: shared?.principal,
         // One traced run under the given identity (ADR 0007): a fresh root for a call, a CHILD run
         // for a step of a composition, whose events then tee with `parentSpanId` set.
         events: (input, run, flags) =>

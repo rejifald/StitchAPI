@@ -53,6 +53,29 @@ RTK Query's `signal` reaches the stitch, so aborting the query (`.abort()` on a 
 `initiate`) severs the request and stops its retries. A `signal` of your own in the input
 still works; either one aborts.
 
+### Secrets in the argument
+
+RTK Query keeps an endpoint's argument, which here is the stitch's input, in the Redux
+store exactly as you pass it: in the cache key, and as `originalArgs`. Redux devtools
+show it, and a persisted store keeps it. Put a credential in the stitch's
+[`auth`](/docs/guides/auth/bearer), where it never enters the store. If an argument has to
+carry a secret-named field, `stitchKey.input` from `@stitchapi/query-core` keeps it out
+of the cache key:
+
+```ts
+import { stitchKey } from '@stitchapi/query-core';
+
+// inside endpoints: (build) => ({ ... })
+getUser: build.query({
+    queryFn: stitchQueryFn(getUser),
+    serializeQueryArgs: ({ queryArgs }) => stitchKey.input(queryArgs) as object,
+}),
+```
+
+Each secret-named value becomes a digest there, by the same rules as a
+[TanStack Query key](/docs/integrations/tanstack-query#derived-keys-stitchkey).
+`originalArgs` still holds the argument as it was.
+
 ## `stitchStreamUpdater` — streaming into the cache
 
 RTK Query is the one cache library here that models streaming, via
@@ -78,6 +101,10 @@ chunk — pass the mode as a scalar shorthand:
 `stitchStreamUpdater(chat, 'replace')` ≡ `stitchStreamUpdater(chat, { mode: 'replace' })`.
 When the cache entry is removed (the last subscriber leaves), the stream is aborted and
 its request severed.
+
+In `append` mode each of the first 1,000 chunks is its own cache update. After that, the
+chunks that arrive within 16 ms go in together, so a long stream of small chunks stays
+cheap. Every chunk is kept.
 
 A cache entry has no error slot that a streaming update can fill, so pass `onError` to
 hear about a failed stream. It gets the `Error`, and the chunks that arrived stay cached:

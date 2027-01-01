@@ -26,8 +26,15 @@ import {
     createStitchQuery,
     stitchKey,
 } from '@stitchapi/query-core';
-import { useCallback, useInsertionEffect, useMemo, useRef } from 'react';
-import { useSyncExternalStore } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useInsertionEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react';
 import { compact } from 'stitchapi';
 
 export type {
@@ -85,6 +92,38 @@ export interface UseStitchResult<T> extends StitchQueryResult<T> {
 // Shared driver
 // ---------------------------------------------------------------------------
 
+/** How long an address has to read the same before it counts, in milliseconds. */
+const STEADY = 5;
+
+/** A name without the digest of the address that a function `url` / `baseUrl` returned. */
+const callOf = (name: string): string =>
+    name.replace(/ ?\baddress:[0-9a-f]{16}/, '');
+
+/**
+ * The stitch's name, for a hook that starts over when it changes. The address behind a function `url` /
+ * `baseUrl` counts once it reads the same twice, 5 ms apart: a function that returns another address
+ * on every read (a timestamp, a signature) would otherwise start over on every render, for ever.
+ */
+function useSteadyName(stitch: unknown): string {
+    const read = stitchKey.name(stitch);
+    const [steady, setSteady] = useState(read);
+    const used = useRef(read);
+    const held = read !== steady && callOf(read) === callOf(used.current);
+    const name = held ? used.current : read;
+    useEffect(() => {
+        used.current = name;
+        if (name === read) return;
+        const timer = setTimeout(() => {
+            if (stitchKey.name(stitch) === read) setSteady(read);
+        }, STEADY);
+        return () => {
+            clearTimeout(timer);
+        };
+        // The stitch is left out: an inline one is new on every render, and its name says enough.
+    }, [read, name]);
+    return name;
+}
+
 // `deps` lets the caller control when the query handle is re-created. By default
 // we derive a stable identity from the stitch + a structural key of the input, so
 // `{ id: 1 }` !== `{ id: 2 }` re-fetches but a re-render with an equal-shaped
@@ -108,18 +147,27 @@ function useStitchInternal<T>(
     // identity entering the dep key.
     const stitchRef = useRef(stitch);
     stitchRef.current = stitch;
-    const stableStitch = useRef<StitchLike<T>>((input?: unknown) =>
-        stitchRef.current(input),
+    const stableStitch = useRef<StitchLike<T>>(
+        // `__inputOf`, so the store finds a `signal` that `.with()` bound.
+        Object.defineProperty(
+            (input?: unknown) => stitchRef.current(input),
+            '__inputOf',
+            {
+                get: () =>
+                    (stitchRef.current as { __inputOf?: unknown }).__inputOf,
+            },
+        ),
     ).current;
+    const name = useSteadyName(stitch);
 
     // The dependency list that triggers a fresh handle (and re-fetch). Default: a
     // structural key of the input + a stable name for the stitch (NOT its function
-    // identity; via query-core's `stitchKey.name`, so two nameless stitches on different
-    // paths don't share a dep key) + the streaming flags. Pass `options.deps` to
-    // override.
+    // identity; `useSteadyName`, over query-core's `stitchKey.name`, so two nameless stitches on different
+    // paths, or members of two `seam.as(id)`, don't share a dep key) + the streaming
+    // flags. The input key covers what `.with()` bound. Pass `options.deps` to override.
     const depKey = deps
         ? deps
-        : [stitchKey.name(stitch), changeKey(input), streaming, mode, enabled];
+        : [name, changeKey(input, stitch), streaming, mode, enabled];
 
     const query: StitchQuery<T> = useMemo(
         () =>
@@ -178,10 +226,12 @@ function useStitchInternal<T>(
  * Run a stitch as a request/response query and re-render on its transitions.
  *
  * The query handle is re-created (and re-fetched) when a structural key of
- * `input` (or the stitch's `__config.name`) changes; pass `options.deps` to
- * control that explicitly. An inline stitch is safe — its function identity does
- * NOT trigger a re-create. The in-flight run is aborted on unmount, and
- * mounting again (StrictMode, `<Activity>`) starts a new one. The latest
+ * `input` changes, or the stitch does: its name or the request it describes, the
+ * principal of `seam.as(id)`, the input bound with `.with()`. Which credential `auth`
+ * holds is not seen; pass `options.deps` to control the trigger explicitly. An inline
+ * stitch is safe — its function identity does NOT trigger a re-create. Nor does another
+ * file with the same fields: pass it in `options.deps`. The in-flight run is aborted on
+ * unmount, and mounting again (StrictMode, `<Activity>`) starts a new one. The latest
  * `onSuccess` / `onError` are always the ones called.
  *
  * @example

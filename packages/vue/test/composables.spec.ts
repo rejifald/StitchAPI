@@ -12,6 +12,7 @@ import {
 } from '../src';
 
 import type { StitchLike } from '@stitchapi/query-core';
+import { stitch } from 'stitchapi';
 import type { StitchEvent } from 'stitchapi';
 import { describe, expect, test, vi } from 'vitest';
 import { type EffectScope, effectScope, ref } from 'vue';
@@ -415,6 +416,58 @@ describe('useStitch — the change key (#880)', () => {
         expect(
             Object.keys(vueApi).filter((k) => /change|dep|defaultKey/i.test(k)),
         ).toEqual([]);
+        scope.stop();
+    });
+});
+
+describe('useStitch — a baseUrl over reactive state', () => {
+    test('moving to another host re-fetches from it', async () => {
+        const host = ref('a');
+        const seen: string[] = [];
+        const getMe = stitch({
+            baseUrl: () => `https://${host.value}.test`,
+            path: '/me',
+            adapter: async (req) => {
+                seen.push(req.url);
+                return { status: 200, headers: {}, body: req.url };
+            },
+        });
+        const scope = effectScope();
+        const me = scope.run(() => useStitch(getMe, {}))!;
+        await vi.waitFor(() => {
+            expect(me.data.value).toBe('https://a.test/me');
+        });
+        host.value = 'b';
+        await vi.waitFor(() => {
+            expect(me.data.value).toBe('https://b.test/me');
+        });
+        expect(seen).toEqual(['https://a.test/me', 'https://b.test/me']);
+        scope.stop();
+    });
+
+    test('an address that is new over time does not', async () => {
+        const from = performance.now();
+        const input = ref({});
+        const seen: string[] = [];
+        const getMe = stitch({
+            baseUrl: () =>
+                `https://h.test/${String(Math.floor(performance.now() - from))}`,
+            path: '/me',
+            adapter: async (req) => {
+                seen.push(req.url);
+                return { status: 200, headers: {}, body: req.url };
+            },
+        });
+        const scope = effectScope();
+        const me = scope.run(() => useStitch(getMe, input))!;
+        await vi.waitFor(() => {
+            expect(me.isSuccess.value).toBe(true);
+        });
+        for (let n = 0; n < 5; n++) {
+            input.value = {};
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        expect(seen).toHaveLength(1);
         scope.stop();
     });
 });

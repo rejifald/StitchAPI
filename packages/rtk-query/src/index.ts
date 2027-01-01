@@ -156,6 +156,11 @@ function serializeError(reason: unknown): StitchQueryFnError {
  * // → api.useGetUserQuery({ params: { id } })
  * ```
  *
+ * **RTK Query keeps the endpoint's argument, the stitch input, in the store as given**: in the cache
+ * key, and as `originalArgs`. So a credential belongs in the stitch's `auth`, never in the argument.
+ * `serializeQueryArgs: ({ queryArgs }) => stitchKey.input(queryArgs)`, with `stitchKey` from
+ * `@stitchapi/query-core`, digests secret-named fields in the cache key; `originalArgs` keeps them.
+ *
  * RTK Query's own `signal` reaches the stitch, so aborting the query severs its request. A
  * `signal` of yours on the input still works: either one aborts.
  */
@@ -175,7 +180,7 @@ export function stitchQueryFn<T>(
     api?: { signal?: AbortSignal },
 ) => Promise<QueryFnResult<T>> {
     return async (input, api): Promise<QueryFnResult<T>> => {
-        const linked = api?.signal && linkSignal(input, api.signal);
+        const linked = api?.signal && linkSignal(stitch, input, api.signal);
         try {
             return { data: await stitch(linked ? linked.input : input) };
         } catch (reason) {
@@ -209,6 +214,11 @@ export interface StreamUpdaterOptions {
      * the updater, which RTK Query re-throws as an unhandled rejection. */
     readonly onError?: (error: unknown) => void;
 }
+
+// The same limits as query-core's streaming store: this many chunks each get their own update, then
+// one update per `FRAME` milliseconds.
+const EAGER_CHUNKS = 1_000;
+const FRAME = 16;
 
 /** The slice of RTK Query's cache-lifecycle API that {@link stitchStreamUpdater}
  * uses — stated structurally so no RTK generics leak into the signature. */
@@ -262,7 +272,24 @@ export function stitchStreamUpdater<Chunk>(
         // Wait for the initial (seeded) cache value before patching it.
         await api.cacheDataLoaded;
 
-        const linked = linkSignal(input);
+        const linked = linkSignal(stitch, input);
+        let removed = false;
+
+        // Each `updateCachedData` copies the whole cached array, so after `EAGER_CHUNKS` the
+        // chunks that arrive within one frame go in together.
+        let received = 0;
+        let waiting: Chunk[] = [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const flush = (): void => {
+            clearTimeout(timer);
+            timer = undefined;
+            const batch = waiting;
+            waiting = [];
+            if (batch.length === 0 || removed) return;
+            api.updateCachedData((draft) => {
+                for (const chunk of batch) draft.push(chunk);
+            });
+        };
 
         /** Folds the stream into the cache. Resolves to the failure to report, if any. */
         const consume = async (): Promise<{ error: unknown } | undefined> => {
@@ -276,14 +303,23 @@ export function stitchStreamUpdater<Chunk>(
                     if (event.type !== 'delta') continue;
                     if (linked.signal.aborted) return undefined;
                     const chunk = event.chunk as Chunk;
-                    api.updateCachedData((draft) => {
-                        if (mode === 'replace') draft.length = 0;
-                        draft.push(chunk);
-                    });
+                    if (mode === 'replace') {
+                        api.updateCachedData((draft) => {
+                            draft.length = 0;
+                            draft.push(chunk);
+                        });
+                        continue;
+                    }
+                    waiting.push(chunk);
+                    received += 1;
+                    if (received <= EAGER_CHUNKS) flush();
+                    else timer ??= setTimeout(flush, FRAME);
                 }
             } catch (error) {
                 if (!onError) throw error;
                 failed ??= { error };
+            } finally {
+                flush();
             }
             return failed;
         };
@@ -294,7 +330,10 @@ export function stitchStreamUpdater<Chunk>(
         try {
             failed = await Promise.race([
                 consume(),
-                api.cacheEntryRemoved.then(() => undefined),
+                api.cacheEntryRemoved.then(() => {
+                    removed = true;
+                    return undefined;
+                }),
             ]);
         } finally {
             // The abort is a no-op when the stream has already ended.
@@ -324,17 +363,27 @@ interface LinkedSignal {
     release: () => void;
 }
 
-/** Give a call a signal that follows the caller's own `input.signal` and `outer`. By hand rather
+/** Give a call a signal that follows the caller's own, on the input or bound with `.with()`, and
+ * `outer`. By hand rather
  * than `AbortSignal.any`, which React Native lacks; a local copy of query-core's linking, because
  * this package takes no query-core dependency (CONTRACT.md P9). */
-function linkSignal(input: unknown, outer?: AbortSignal): LinkedSignal {
+function linkSignal(
+    stitch: unknown,
+    input: unknown,
+    outer?: AbortSignal,
+): LinkedSignal {
     const controller = new AbortController();
     const { signal } = controller;
     const abort = (reason: unknown): void => {
         controller.abort(reason);
     };
     const links: (() => void)[] = [];
-    const caller = (input as { signal?: AbortSignal } | null | undefined)
+    // Core's hidden merge of a call's input over what `.with()` bound; only a bound handle has it.
+    const { __inputOf: merge } = stitch as {
+        __inputOf?: (input: unknown) => unknown;
+    };
+    const full = merge ? merge(input ?? undefined) : input;
+    const caller = (full as { signal?: AbortSignal } | null | undefined)
         ?.signal;
     for (const source of [caller, outer]) {
         if (!source) continue;

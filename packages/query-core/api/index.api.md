@@ -90,7 +90,7 @@ type StitchQueryStatus = 'idle' | 'pending' | 'streaming' | 'success' | 'error';
 ### `changeKey`
 
 ```ts
-declare function changeKey(input: unknown): string;
+declare function changeKey(input: unknown, stitch?: unknown): string;
 ```
 
 ### `createStitchQuery`
@@ -144,7 +144,7 @@ declare function deriveQueryKey(stitch: unknown, input: unknown): readonly [stri
 ### `keyInputFor`
 
 ```ts
-declare function keyInputFor(input: unknown): unknown;
+declare function keyInputFor(input: unknown, stitch?: unknown): unknown;
 ```
 
 ### `nameOf`

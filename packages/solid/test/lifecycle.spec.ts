@@ -8,6 +8,7 @@ import {
 import { type SolidStitchStore, createStitch } from '../src';
 
 import { createRoot, createSignal } from 'solid-js';
+import { stitch } from 'stitchapi';
 import { expect, test } from 'vitest';
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
@@ -55,6 +56,28 @@ test('two stores never share state', async () => {
         await flush();
         expect(first.state.data).toEqual({ name: 'a' });
         expect(second.state.status).toBe('pending');
+        dispose();
+    });
+});
+
+test('a signal bound with .with() ends the run', async () => {
+    const mine = new AbortController();
+    const waiting = stitch({
+        name: 'wait',
+        url: 'https://h.test/x',
+        adapter: (req) =>
+            new Promise((_, reject) => {
+                req.signal?.addEventListener('abort', () => {
+                    reject(req.signal?.reason as Error);
+                });
+            }),
+    }).with({ signal: mine.signal });
+    await createRoot(async (dispose) => {
+        const store = createStitch(waiting, {});
+        await flush();
+        mine.abort(new Error('mine'));
+        await flush();
+        expect(store.state.isError).toBe(true);
         dispose();
     });
 });
