@@ -7,6 +7,8 @@
 # store the private key hex as the MCP_PRIVATE_KEY repo secret; optionally mint a
 # Smithery token into SMITHERY_API_KEY).
 #
+# The publishing jobs run only from `main`, in the `mcp-publish` environment.
+#
 # To publish an update: bump "version" in server.json and merge to main — each
 # publish needs a UNIQUE version — or trigger this workflow manually.
 name: Publish MCP server
@@ -22,6 +24,16 @@ on:
 permissions:
     contents: read
 
+# The tools that the jobs download, each at one exact version.
+env:
+    # To update mcp-publisher: choose a release tag of modelcontextprotocol/registry, then
+    # set both values. The digest is the SHA-256 of its `mcp-publisher_linux_amd64.tar.gz`.
+    MCP_PUBLISHER_VERSION: v1.8.42
+    MCP_PUBLISHER_SHA256: f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694
+    # To update the Smithery CLI: pick a release from `npm view @smithery/cli versions`, and
+    # change the manual step in docs/MCP-PUBLISHING.md to match.
+    SMITHERY_CLI_VERSION: 4.11.1
+
 concurrency:
     group: publish-mcp
     cancel-in-progress: false
@@ -35,7 +47,11 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
             - name: Install mcp-publisher
               run: |
-                  curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+                  set -euo pipefail
+                  archive="$RUNNER_TEMP/mcp-publisher.tar.gz"
+                  curl -fsSL -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+                  echo "$MCP_PUBLISHER_SHA256  $archive" | sha256sum -c -
+                  tar xzf "$archive" mcp-publisher
             - name: Validate server.json
               run: ./mcp-publisher validate ./server.json
 
@@ -45,8 +61,9 @@ jobs:
     # workflow_dispatch forces a publish.
     registry:
         needs: validate
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
+        environment: mcp-publish
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
@@ -71,32 +88,57 @@ jobs:
             - name: Install mcp-publisher
               if: steps.ver.outputs.publish == 'true'
               run: |
-                  curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+                  set -euo pipefail
+                  archive="$RUNNER_TEMP/mcp-publisher.tar.gz"
+                  curl -fsSL -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+                  echo "$MCP_PUBLISHER_SHA256  $archive" | sha256sum -c -
+                  tar xzf "$archive" mcp-publisher
             - name: Authenticate (DNS domain auth for the dev.stitchapi/* namespace)
               if: steps.ver.outputs.publish == 'true'
-              run: ./mcp-publisher login dns --domain stitchapi.dev --private-key "${{ secrets.MCP_PRIVATE_KEY }}"
+              env:
+                  MCP_PRIVATE_KEY: ${{ secrets.MCP_PRIVATE_KEY }}
+              run: ./mcp-publisher login dns --domain stitchapi.dev --private-key "$MCP_PRIVATE_KEY"
             - name: Publish to the official MCP registry
               if: steps.ver.outputs.publish == 'true'
               run: ./mcp-publisher publish ./server.json
             - name: Nothing to publish
               if: steps.ver.outputs.publish != 'true'
-              run: echo "Skipped — ${{ steps.ver.outputs.reason }}"
+              env:
+                  REASON: ${{ steps.ver.outputs.reason }}
+              run: echo "Skipped — $REASON"
 
     # Publish to Smithery (idempotent upsert by name). No-ops until SMITHERY_API_KEY
     # is set, so it never breaks CI before you opt in. Smithery does NOT cascade
     # from the official registry, so this is the only way to keep it current.
     smithery:
         needs: validate
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
+        environment: mcp-publish
         steps:
-            - name: Publish to Smithery
+            - name: Check for the Smithery token
+              id: token
               env:
                   SMITHERY_API_KEY: ${{ secrets.SMITHERY_API_KEY }}
               run: |
                   if [ -z "$SMITHERY_API_KEY" ]; then
                     echo "SMITHERY_API_KEY not set — skipping Smithery publish."
-                    exit 0
+                    echo "set=false" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "set=true" >> "$GITHUB_OUTPUT"
                   fi
+            # Installed in its own step, so that the install has no token and runs no
+            # package scripts.
+            - name: Install the Smithery CLI
+              if: steps.token.outputs.set == 'true'
+              run: npm install --prefix "$RUNNER_TEMP/smithery" --ignore-scripts --no-audit --no-fund "@smithery/cli@$SMITHERY_CLI_VERSION"
+            - name: Publish to Smithery
+              if: steps.token.outputs.set == 'true'
+              env:
+                  SMITHERY_API_KEY: ${{ secrets.SMITHERY_API_KEY }}
+              run: |
+                  set -euo pipefail
+                  pkg="$RUNNER_TEMP/smithery/node_modules/@smithery/cli"
+                  bin="$(node -p "const b = require('$pkg/package.json').bin; typeof b === 'string' ? b : Object.values(b)[0]")"
                   # Adjust the -n owner/name to your Smithery namespace (see docs/MCP-PUBLISHING.md).
-                  npx -y @smithery/cli mcp publish https://stitchapi.dev/api/mcp -n rejifald/stitchapi-docs
+                  node "$pkg/$bin" mcp publish https://stitchapi.dev/api/mcp -n rejifald/stitchapi-docs

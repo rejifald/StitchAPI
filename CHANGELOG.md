@@ -68,6 +68,9 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **`@stitchapi/docs-mcp` loads its search model from a pinned revision.** The model is the same; a
+  copy that an earlier version cached is downloaded once more. Only semantic search uses it.
+
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and

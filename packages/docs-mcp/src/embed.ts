@@ -16,7 +16,7 @@
 // `npm i @stitchapi/docs-mcp` used to resolve five HIGH advisories that no dependency range in
 // this package could move. As an optional peer it is not installed unless asked for, and search
 // degrades to BM25 (see search.ts) rather than failing.
-import { EMBED_DTYPE, EMBED_MODEL } from './config';
+import { EMBED_DTYPE, EMBED_MODEL, EMBED_REVISION } from './config';
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -36,7 +36,7 @@ interface TransformersModule {
     pipeline: (
         task: 'feature-extraction',
         model: string,
-        opts: { dtype: string },
+        opts: { dtype: string; revision: string },
     ) => Promise<FeatureExtractionPipeline>;
 }
 
@@ -114,6 +114,7 @@ export function getEmbedder(): Promise<FeatureExtractionPipeline | undefined> {
                 mod.env.cacheDir = cacheRoot();
                 return mod.pipeline('feature-extraction', EMBED_MODEL, {
                     dtype: EMBED_DTYPE,
+                    revision: EMBED_REVISION,
                 });
             })
             .catch((e: unknown) => {

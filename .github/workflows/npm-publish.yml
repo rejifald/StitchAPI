@@ -2,7 +2,9 @@
 # suite and the browser e2e gate. Authentication is **OIDC trusted publishing** (no
 # long-lived npm token): the publish job mints a short-lived id-token that npm exchanges
 # for publish rights. Each package must have a Trusted Publisher configured on npmjs.com
-# (package Settings → Trusted Publisher → repo `rejifald/StitchAPI`, this workflow file).
+# (package Settings → Trusted Publisher → repo `rejifald/StitchAPI`, this workflow file,
+# environment `npm-publish`). The environment and tag rules that guard a release are set in
+# the repository settings; docs/RELEASING.md lists that one-time setup.
 #
 # NOTE: a package's FIRST version cannot be published over OIDC — npm needs the package to
 # exist before a publisher can be attached. Bootstrap a brand-new package once with a local
@@ -32,24 +34,44 @@ jobs:
     # publish step's `check-release --release-tag` after the whole gate had already run.
     # The publish job keeps that authoritative check as defense-in-depth; this just fails
     # in seconds with a fix-it message.
+    #
+    # It also rejects a tagged commit that is not on main, so that a release carries only
+    # reviewed code. A release runs the workflow file of the tagged commit, so this check
+    # catches mistakes and is not a boundary by itself: the `npm-publish` environment on the
+    # publish job is (docs/RELEASING.md).
     preflight:
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  # The ancestry check below needs the full history.
+                  fetch-depth: 0
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
             - name: Release tag must match the tagged commit's version
+              env:
+                  TAG: ${{ github.event.release.tag_name }}
               run: |
                   set -euo pipefail
-                  TAG="${{ github.event.release.tag_name }}"
                   VERSION="$(node -p "require('./packages/core/package.json').version")"
                   if [ "$TAG" != "v$VERSION" ]; then
                       echo "::error title=Release tag/version mismatch::Release tag '$TAG' points at a commit whose package version is 'v$VERSION'. The tag was almost certainly cut on a commit from before the version-bump PR merged. Re-point it to the bumped commit — \`git tag -f $TAG <bump-commit> && git push -f origin $TAG\` — or delete and re-create the release on that commit, then re-run."
                       exit 1
                   fi
                   echo "✓ release tag $TAG matches package version v$VERSION"
+            - name: Tagged commit must be on main
+              env:
+                  TAG: ${{ github.event.release.tag_name }}
+              run: |
+                  set -euo pipefail
+                  git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+                  if ! git merge-base --is-ancestor HEAD origin/main; then
+                      echo "::error title=Release commit is not on main::Release tag '$TAG' points at a commit that is not part of origin/main. Merge the change through a pull request, then delete and re-create the release on the merged commit."
+                      exit 1
+                  fi
+                  echo "✓ release tag $TAG is on main"
 
     verify:
         needs: preflight
@@ -103,11 +125,15 @@ jobs:
         needs: [verify, e2e]
         runs-on: ubuntu-latest
         # 34 packages publish in one lockstep run, and @stitchapi/docs-mcp rebuilds its
-        # bundled docs (a ~90 MB model download) at pack time — 10 min clipped the tail
+        # bundled docs (which embeds every page) at pack time — 10 min clipped the tail
         # in the rc.5 run (everything past `rtk-query` never published, and docs-mcp's own
         # slow pack pushed it over). 25 gives comfortable headroom; it's a ceiling, not a
         # target — a healthy run still finishes in ~10-13 min.
         timeout-minutes: 25
+        # npm's Trusted Publisher names this environment, so a job outside it (the `sbom` job
+        # below included) cannot publish. Its required reviewer and `v*` tag rule live in the
+        # repository settings; until they exist it protects nothing (docs/RELEASING.md).
+        environment: npm-publish
         permissions:
             contents: read
             id-token: write # mint the OIDC token npm exchanges for publish auth (+ provenance)
@@ -117,23 +143,35 @@ jobs:
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version-file: .nvmrc
-                  cache: pnpm
+                  # No `cache: pnpm`: this job holds the publishing identity, so it downloads its
+                  # dependencies itself instead of restoring a store that other jobs can write.
+                  package-manager-cache: false
             - run: pnpm install --frozen-lockfile
             # Trusted publishing needs npm >= 11.5.1 — newer than the npm bundled with Node — and
             # pnpm's own OIDC publish is unreliable (pnpm/pnpm#11513), so publish with `npm` below.
-            - run: npm install -g npm@latest
+            # An exact version, because this job holds the publishing identity. To update: pick a
+            # release from `npm view npm versions` (11.5.1 or later), change it here in a PR.
+            - run: npm install -g npm@11.21.3
+            # The search model that @stitchapi/docs-mcp's build embeds the docs with: a pinned
+            # revision, each file checked against its digest before anything reads it. The two
+            # steps that build use this copy only (VENDORED_EMBED_MODEL).
+            - run: pnpm --filter @stitchapi/docs fetch:embed-model
             # Build every publishable package up front, so a build failure aborts before anything
             # reaches npm (no partial release).
             - run: pnpm --filter "./packages/*" build
+              env:
+                  VENDORED_EMBED_MODEL: '1'
             # Derive the dist-tag from the version and refuse an unsafe release: version lockstep,
             # prerelease-aware peer ranges, scoped access, a prerelease never landing on `latest`,
             # a CHANGELOG entry, and the release tag matching the package version.
             - name: Validate release & derive dist-tag
               id: release
+              env:
+                  RELEASE_TAG: ${{ github.event.release.tag_name }}
               run: |
                   TAG="$(node scripts/check-release.mjs --print-tag)"
                   echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-                  node scripts/check-release.mjs --changelog --tag "$TAG" --release-tag "${{ github.event.release.tag_name }}"
+                  node scripts/check-release.mjs --changelog --tag "$TAG" --release-tag "$RELEASE_TAG"
             # Publish each non-private package over OIDC. `pnpm pack` produces the tarball (it
             # rewrites the `workspace:` protocol and runs each prepack/tsup build); `npm publish`
             # uploads that tarball authenticated by the workflow's id-token — no NODE_AUTH_TOKEN.
@@ -148,9 +186,11 @@ jobs:
             # exempt inside an `if` condition); successful publishes still land, and the re-run
             # skips them.
             - name: Publish (OIDC trusted publishing)
+              env:
+                  TAG: ${{ steps.release.outputs.tag }}
+                  VENDORED_EMBED_MODEL: '1'
               run: |
                   set -euo pipefail
-                  TAG="${{ steps.release.outputs.tag }}"
                   OUT="$(mktemp -d)"
                   published=() skipped=() failed=()
                   for d in packages/*/; do
@@ -185,7 +225,7 @@ jobs:
                   echo "  skipped   (${#skipped[@]}): ${skipped[*]:-—}"
                   echo "  failed    (${#failed[@]}): ${failed[*]:-—}"
                   if [ "${#failed[@]}" -gt 0 ]; then
-                      echo "::error title=Publish incomplete::${#failed[@]} package(s) failed to publish: ${failed[*]}. ENEEDAUTH/E403 here almost always means that package's npm Trusted Publisher is missing or doesn't match — it must be GitHub Actions, repo rejifald/StitchAPI, workflow npm-publish.yml, no environment. Fix those on npmjs.com, then re-run this job; already-published packages are skipped, so the re-run only retries the failures."
+                      echo "::error title=Publish incomplete::${#failed[@]} package(s) failed to publish: ${failed[*]}. ENEEDAUTH/E403 here almost always means that package's npm Trusted Publisher is missing or doesn't match — it must be GitHub Actions, repo rejifald/StitchAPI, workflow npm-publish.yml, environment npm-publish. Fix those on npmjs.com, then re-run this job; already-published packages are skipped, so the re-run only retries the failures."
                       exit 1
                   fi
                   echo "✓ all publishable packages are on the registry at $TAG"

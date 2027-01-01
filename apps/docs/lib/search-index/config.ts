@@ -10,6 +10,20 @@
 // proposal's §6 spike measured.
 export const EMBED_MODEL = 'Xenova/all-MiniLM-L6-v2';
 
+// The commit of the model repository to use, and the digest of each file that embedding reads
+// from it: `sha256` for the weights, the git blob id for the small files, as the Hub lists them at
+// https://huggingface.co/api/models/<EMBED_MODEL>/tree/<EMBED_REVISION>?recursive=true
+// To move to another revision or dtype, change all of it together, and EMBED_REVISION in
+// packages/docs-mcp/src/config.ts too.
+export const EMBED_REVISION = '751bff37182d3f1213fa05d7196b954e230abad9';
+export const EMBED_FILES = {
+    'config.json': 'blob:72147e4ff4426ebedbfa2146c4a0999def51a313',
+    'tokenizer.json': 'blob:c17ed520ed8438736732a54957a69306b8822215',
+    'tokenizer_config.json': 'blob:37fca74771bc76a8e01178ce3a6055a0995f8093',
+    'onnx/model.onnx':
+        'sha256:759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e',
+} as const;
+
 // fp32 (not a quantized variant) so the same text embeds to the same vector
 // build-to-build — the determinism the index build asserts. Quantization is a
 // P3 cold-start lever, not a P1 default.

@@ -4,6 +4,8 @@ import { ogImageResponse } from '@/lib/og-image';
 import { notFound } from 'next/navigation';
 
 export const revalidate = false;
+// Every image is built ahead (`generateStaticParams`); any other path is a 404.
+export const dynamicParams = false;
 
 // Per-post Open Graph image, mirroring the docs OG route (`/og/docs/...`). The
 // blog post metadata sets `openGraph.type: 'article'` + a `summary_large_image`

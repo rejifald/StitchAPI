@@ -14,6 +14,9 @@ publishes it automatically.
   set `SMITHERY_API_KEY` (the step no-ops until then).
 - **PRs** that touch `server.json` run `mcp-publisher validate` only — a bad
   `server.json` is caught before merge, and nothing is published.
+- **Publishing runs only from `main`**, on a manual dispatch too.
+- **Tool versions are exact.** The top of the workflow sets the `mcp-publisher`
+  version and checksum and the Smithery CLI version, and says how to update them.
 
 `mcp.so` and `cursor.directory` have no API — submit those once by hand (see the
 tracking notes).
@@ -67,11 +70,17 @@ record is tried first and breaks auth).
 > auth step to `login http --domain stitchapi.dev`. DNS also authorizes
 > sub-namespaces; HTTP authorizes only the exact domain.
 
-### 3. Add repo secrets
+### 3. Add secrets
+
+Create an environment named **`mcp-publish`** (_Settings → Environments_), limit its
+deployment branches to `main`, and store the secrets below **in that environment**, not
+as repository secrets: a repository secret is readable by a workflow on any branch.
+If they exist as repository secrets already, delete those once the environment has them.
+A required reviewer is optional.
 
 - **`MCP_PRIVATE_KEY`** — the hex private key from step 1 (the only secret the
-  registry publish needs).
-- **`SMITHERY_API_KEY`** _(optional)_ — mint with `npx -y @smithery/cli auth token`,
+  registry publish needs). Delete `key.pem` once the secret and the DNS record are set.
+- **`SMITHERY_API_KEY`** _(optional)_ — mint with `npx -y @smithery/cli@4.11.1 auth token`,
   then confirm the `-n <owner>/<name>` in the workflow matches your Smithery
   namespace.
 
@@ -84,7 +93,10 @@ The registry treats every `version` as immutable and unique, so:
 2. Merge to `main` (or run the workflow via **Actions → Publish MCP server → Run
    workflow**).
 
-Validate locally first with `mcp-publisher validate ./server.json`. Note
+Validate locally first with `mcp-publisher validate ./server.json`, using
+[`mcp-publisher` v1.8.42](https://github.com/modelcontextprotocol/registry/releases/tag/v1.8.42),
+the version CI uses (compare your download with the SHA-256 the release page shows for
+that asset). Note
 `description` is capped at **100 characters**. The registry is officially in
 preview; a staging registry (`--registry https://staging.registry.modelcontextprotocol.io`)
 is available for dry runs.

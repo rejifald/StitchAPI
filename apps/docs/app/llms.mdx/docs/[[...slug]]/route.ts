@@ -3,6 +3,8 @@ import { getLLMText, getPageMarkdownUrl, source } from '@/lib/source';
 import { notFound } from 'next/navigation';
 
 export const revalidate = false;
+// Every file is built ahead (`generateStaticParams`); any other path is a 404.
+export const dynamicParams = false;
 
 export async function GET(
     _req: Request,

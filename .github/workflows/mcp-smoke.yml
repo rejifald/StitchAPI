@@ -19,9 +19,9 @@
 # which is what surfaces the notification. Treat a red run as production being
 # down for every agent that has this server configured.
 #
-# Preview deployments are off for the docs project, so every deployment this
-# guard can ever see is a production one — see the `deployment_status` trigger
-# below for how that gets verified as it goes live.
+# It probes production deployments only, and always runs the script from `main`:
+# the job holds the protection-bypass secret, so neither the deployed commit nor
+# the URL it is given may choose what runs here or where the secret goes.
 name: MCP smoke
 
 on:
@@ -36,9 +36,8 @@ on:
                 required: false
                 default: 'https://stitchapi.dev'
     # Vercel reports one of these to GitHub per deployment, with the URL to hit
-    # in `environment_url`. Preview deployments are off for the docs project, so
-    # in practice every deployment_status event here describes a production
-    # deploy — this fires as each one goes live.
+    # in `environment_url`. The job condition below keeps the production ones, so
+    # this fires as each production deploy goes live.
     #
     # This replaces a `pull_request` trigger, which was wrong twice over. It probed
     # PRODUCTION rather than the change under review, so it went red on every PR
@@ -58,14 +57,18 @@ permissions:
 jobs:
     smoke:
         # Vercel reports several deployment_status events per deployment (pending,
-        # in_progress, then a terminal one). Only probe a deployment that is live.
+        # in_progress, then a terminal one). Only probe a production one that is live.
         if: >-
             github.event_name != 'deployment_status' ||
-            github.event.deployment_status.state == 'success'
+            (github.event.deployment_status.state == 'success' &&
+            github.event.deployment_status.environment == 'Production')
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  # Not the deployed commit, which is what `deployment_status` checks out.
+                  ref: main
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
@@ -93,7 +96,6 @@ jobs:
               env:
                   EVENT: ${{ github.event_name }}
                   ENV_URL: ${{ github.event.deployment_status.environment_url }}
-                  DEPLOY_ENV: ${{ github.event.deployment_status.environment }}
                   DISPATCH_URL: ${{ github.event.inputs.base_url }}
                   HAS_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
               run: |
@@ -104,28 +106,36 @@ jobs:
                       echo "::notice::deployment_status carried no environment_url — nothing to probe."
                       echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
                     fi
-                    # stitchapi.dev is the only unprotected URL; any other one —
-                    # including a production deployment's own generated URL — needs
-                    # the bypass secret.
-                    case "$url" in
-                      *stitchapi.dev*) ;;
-                      *) if [ "$HAS_BYPASS" != "true" ]; then
-                           echo "::warning::Skipping probe for $url — VERCEL_AUTOMATION_BYPASS_SECRET is not configured, so the deployment answers 401 Protected deployment. Add it to enable MCP smoke checks on protected deployment URLs."
-                           echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
-                         fi ;;
-                    esac
-                    echo "Probing $DEPLOY_ENV deployment: $url"
                   else
                     url="${DISPATCH_URL:-https://stitchapi.dev}"
-                    echo "Probing $url"
                   fi
-                  echo "url=$url" >> "$GITHUB_OUTPUT"
-                  echo "skip=false" >> "$GITHUB_OUTPUT"
+                  url="${url%/}"
+                  # The only hosts this job talks to: the custom domain, which is open, and
+                  # this project's own deployment URLs, which need the bypass secret.
+                  if [ "$url" = "https://stitchapi.dev" ]; then
+                    protected=false
+                  elif [[ "$url" =~ ^https://stitch-api-docs-[a-z0-9]+-olekscrane\.vercel\.app$ ]]; then
+                    protected=true
+                  else
+                    echo "::error::Not a URL of the docs project. Use https://stitchapi.dev or one of its deployment URLs."
+                    exit 1
+                  fi
+                  if [ "$protected" = "true" ] && [ "$HAS_BYPASS" != "true" ]; then
+                    echo "::warning::Skipping probe for $url — VERCEL_AUTOMATION_BYPASS_SECRET is not configured, so the deployment answers 401 Protected deployment. Add it to enable MCP smoke checks on protected deployment URLs."
+                    echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+                  fi
+                  echo "Probing $url"
+                  {
+                    echo "url=$url"
+                    echo "protected=$protected"
+                    echo "skip=false"
+                  } >> "$GITHUB_OUTPUT"
 
             # The probe is pure fetch + tsx — no docs build, no model load, no
             # Playwright. It needs nothing from the repo except the script.
             - name: Probe the deployed MCP endpoint
               if: steps.target.outputs.skip == 'false'
               env:
-                  VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-              run: pnpm --filter @stitchapi/docs smoke:mcp "${{ steps.target.outputs.url }}"
+                  VERCEL_AUTOMATION_BYPASS_SECRET: ${{ steps.target.outputs.protected == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
+                  TARGET_URL: ${{ steps.target.outputs.url }}
+              run: pnpm --filter @stitchapi/docs smoke:mcp "$TARGET_URL"

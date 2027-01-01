@@ -158,7 +158,8 @@ npm dist-tag add stitchapi@1.0.0 latest
 - `npm-publish.yml` triggers on `release: created`. A fast **`preflight`** job runs
   first and gates everything else: it rejects in seconds a release whose tag does not
   match the version in the commit it points at (the classic "tagged `main` before the
-  bump PR merged" mistake), so the long gates never run on a doomed release. Then the
+  bump PR merged" mistake), or whose tagged commit is not on `main`, so the long gates
+  never run on a doomed release. Then the
   full verify gate (`check:format` → `lint` → `types` → `test:coverage` → `exports` →
   `check:release`) + the browser e2e gate run, and finally it publishes — the publish
   job re-runs `check-release --release-tag` as the authoritative final guard. Node
@@ -172,8 +173,29 @@ npm dist-tag add stitchapi@1.0.0 latest
   companion) makes the scoped publishes public.
 - **Each package needs a Trusted Publisher** configured once on npmjs.com: the
   package's _Settings → Trusted Publisher_ → GitHub Actions, repo `rejifald/StitchAPI`,
-  workflow `npm-publish.yml`. Without it that package's publish step fails to
-  authenticate.
+  workflow `npm-publish.yml`, environment `npm-publish`. Without it that package's
+  publish step fails to authenticate.
+- **The workflow uses an exact npm version** (`npm install -g npm@<version>` in the
+  publish job). The comment above that line says how to update it.
+
+### One-time repository setup
+
+The owner does this once, in this order:
+
+1. [ ] GitHub → _Settings → Environments_: create **`npm-publish`** with a **required
+       reviewer**, and limit its deployment branches and tags to **tags matching `v*`**.
+       (With one maintainer, leave _Prevent self-review_ off.)
+2. [ ] GitHub → _Settings → Rules → Rulesets_: add a **tag ruleset** for `v*` that
+       restricts who can create, move and delete those tags.
+3. [ ] npmjs.com: set the environment name **`npm-publish`** in **each** package's
+       Trusted Publisher.
+
+The checks in the workflow are not enough alone: a release runs the workflow file of
+the tagged commit, so that commit supplies its own checks. The environment, the ruleset
+and the npm setting are outside the commit. Until step 1 is done, GitHub creates the
+environment empty on first use, and an empty environment protects nothing.
+
+After the setup, each release waits for the reviewer to approve the publish job.
 
 ## Bootstrapping a new package's first publish
 
@@ -188,7 +210,8 @@ which it rides `npm-publish.yml` for every release:
 2. [ ] Build, then publish locally — `pnpm -r publish --tag <derived>` bootstraps the
        whole set at once (enter the OTP when prompted), or per package from its dir:
        `pnpm pack` then `npm publish <tarball> --tag <derived>`.
-3. [ ] On npmjs.com, add the **Trusted Publisher** to each now-existing package.
+3. [ ] On npmjs.com, add the **Trusted Publisher** to each now-existing package, with
+       the environment name `npm-publish`.
 4. [ ] Subsequent releases publish automatically over OIDC — no further local steps.
 
 ## Rollback
