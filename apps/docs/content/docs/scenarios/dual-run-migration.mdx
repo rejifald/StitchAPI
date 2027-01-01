@@ -115,10 +115,10 @@ base URL, and they are usually on the same host.
    `unhandledRejection` — the dual-run silently compares nothing. Same root cause as
    [#660](https://github.com/rejifald/StitchAPI/issues/660); `void v2.safe(input)` is the spelling
    that works.
-4. **No response-vs-response comparator is reachable.** Of 33 root exports the only
+4. **No response-vs-response comparator is reachable.** Of 29 root exports the only
    comparison-shaped one is `drift()`, which takes a _schema_. The real primitives exist —
    `diff(before, after)` and `classifyDiff(a, b, opts)` — and neither is exported from any of the
-   17 subpaths. A hand-written replacement is 23 lines, and is **better** for this: `classifyDiff`
+   20 subpaths. A hand-written replacement is 23 lines, and is **better** for this: `classifyDiff`
    renders the planted regression as `"number -> number"`, a type delta with no numbers in it.
 5. **`DriftOptions.ignore` is suppression, not relevancy.** Four clauses take 7 diff ops to 1 —
    and measured, the clause silencing a benign tag reorder also silences a real tag change, and

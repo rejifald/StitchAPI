@@ -394,9 +394,10 @@ async function main(): Promise<void> {
         const inflight: Promise<unknown>[] = [];
         const storeSink: TraceSink = {
             handle(e: StitchEvent) {
-                if (e.type === 'start') inflight.push(store.increment('calls'));
+                if (e.type === 'start')
+                    inflight.push(store.increment!('calls'));
                 if (e.type === 'drift')
-                    inflight.push(store.increment(`drift:${e.finding.path}`));
+                    inflight.push(store.increment!(`drift:${e.finding.path}`));
             },
         };
         const counted = stitch({

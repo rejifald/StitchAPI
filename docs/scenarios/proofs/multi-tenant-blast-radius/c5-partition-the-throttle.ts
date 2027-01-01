@@ -190,8 +190,8 @@ async function main(): Promise<void> {
             [0],
         );
         checkSeq('(d) rate keys', store.keys('rl:'), [
-            `rl:items:${NOISY}:0`,
-            `rl:items:${QUIET}:0`,
+            `rl:items:${NOISY}`,
+            `rl:items:${QUIET}`,
         ]);
     }
 
@@ -226,10 +226,10 @@ async function main(): Promise<void> {
             vendor.arrivals(QUIET),
             [2000],
         );
-        checkSeq('(e) rate keys', store.keys('rl:'), ['rl:/v1/items:0']);
+        checkSeq('(e) rate keys', store.keys('rl:'), ['rl:/v1/items']);
         note(
             '(e) → each stitch got its OWN `createStoreThrottle` (seam.ts:97-103)',
-            'and they all `increment` the same `rl:<name>:<window>` counter (store.ts:203-206), so the per-process objects are decoration',
+            'and they all `reserve` on the same `rl:<name>` cursor, so the per-process objects are decoration',
         );
     }
 
@@ -327,7 +327,7 @@ async function main(): Promise<void> {
             vendor.arrivals(QUIET),
             [2000],
         );
-        checkSeq('(g) rate keys', store.keys('rl:'), ['rl:api.vendor.test:0']);
+        checkSeq('(g) rate keys', store.keys('rl:'), ['rl:api.vendor.test']);
 
         // …and the breaker moves with it.
         const ctx = context();
@@ -414,7 +414,7 @@ async function main(): Promise<void> {
 
     finish(
         'C5',
-        'YES — the capture is wrong in the optimistic direction. What is missing is the DECLARATION, not the capability: of six candidate spellings typechecked, only `pool: "stitch"` and `pool: "host"` compile — `pool: "principal"`, `throttle.key` and `throttle.tenancy` are compile errors (types.ts:1005-1049). But the budget IS partitionable, two ways, both measured with the quiet tenant leaving at t=0 instead of t=2000: a per-tenant SEAM (the bucket key carries the seam id, `rl:seam:sN`, seam.ts:51-69 — and it holds even over ONE shared store), or a per-tenant `name` plus a MEMBER-level throttle (`rl:items:<tenant>`, engine.ts:140,273,614). TWO TRAPS. Per-tenant member throttles with the SAME name are 2 limiter objects over ONE store counter (`rl:/v1/items:0`, quiet at t=2000): the objects are decoration. And `pool: "host"` collapses every partition, per-tenant seams and per-tenant names alike, back to `rl:api.vendor.test` — while ALSO silently re-keying the CIRCUIT onto `circuit:api.vendor.test` (engine.ts:265-274,860), where an unrelated endpoint for an unrelated tenant measured 503. THE ASYMMETRY IS THE HEADLINE: in one run, per-tenant seams over a shared store isolated the rate budget (quiet at t=0) and SHARED the breaker (one key, 3 of 3 healthy tenants down). The two resources are keyed by different rules and neither construction can be reasoned about as a whole. Finally, seam ids are a creation-ORDER counter (measured consecutive, with no tenant derivation), so per-tenant seams over a shared durable store collide across processes',
+        'YES — the capture is wrong in the optimistic direction. What is missing is the DECLARATION, not the capability: of six candidate spellings typechecked, only `pool: "stitch"` and `pool: "host"` compile — `pool: "principal"`, `throttle.key` and `throttle.tenancy` are compile errors (types.ts:1005-1049). But the budget IS partitionable, two ways, both measured with the quiet tenant leaving at t=0 instead of t=2000: a per-tenant SEAM (the bucket key carries the seam id, `rl:seam:sN`, seam.ts:51-69 — and it holds even over ONE shared store), or a per-tenant `name` plus a MEMBER-level throttle (`rl:items:<tenant>`, engine.ts:140,273,614). TWO TRAPS. Per-tenant member throttles with the SAME name are 2 limiter objects over ONE store cursor (`rl:/v1/items`, quiet at t=2000): the objects are decoration. And `pool: "host"` collapses every partition, per-tenant seams and per-tenant names alike, back to `rl:api.vendor.test` — while ALSO silently re-keying the CIRCUIT onto `circuit:api.vendor.test` (engine.ts:265-274,860), where an unrelated endpoint for an unrelated tenant measured 503. THE ASYMMETRY IS THE HEADLINE: in one run, per-tenant seams over a shared store isolated the rate budget (quiet at t=0) and SHARED the breaker (one key, 3 of 3 healthy tenants down). The two resources are keyed by different rules and neither construction can be reasoned about as a whole. Finally, seam ids are a creation-ORDER counter (measured consecutive, with no tenant derivation), so per-tenant seams over a shared durable store collide across processes',
     );
 }
 

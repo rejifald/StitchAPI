@@ -18,6 +18,7 @@ import type {
     DenoKvLike,
 } from '../src';
 
+import type { StitchStore } from 'stitchapi';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 interface Recording {
@@ -452,53 +453,6 @@ describe('denoKvStore — increment without a window', () => {
     });
 });
 
-describe('denoKvStore — increment without a window', () => {
-    afterEach(() => {
-        vi.useRealTimers();
-    });
-
-    test('absent ttl = no window: the counter accumulates and never expires', async () => {
-        vi.useFakeTimers();
-        vi.setSystemTime(0);
-        const store = denoKvStore(expiryKv());
-
-        expect(await store.increment!('count')).toBe(1);
-        // Arbitrarily far in the future — a windowless counter never resets.
-        vi.setSystemTime(1_000_000_000);
-        expect(await store.increment!('count')).toBe(2);
-        expect(await store.increment!('count')).toBe(3);
-        // `get` unwraps the envelope to the plain count, windowed or not.
-        expect(await store.get('count')).toBe(3);
-    });
-
-    test('ttl <= 0 unifies with absent: no window, and no commit carries an expireIn', async () => {
-        const rec = recordingKv();
-        const store = denoKvStore(rec.kv);
-
-        expect(await store.increment!('count')).toBe(1);
-        expect(await store.increment!('count', 0)).toBe(2);
-        expect(await store.increment!('count', -5)).toBe(3);
-
-        // A windowless counter is written WITHOUT an expiry, matching `set`'s
-        // no-TTL path — the key must never silently gain a window.
-        expect(rec.atomicSets).toHaveLength(3);
-        for (const s of rec.atomicSets) expect(s.expireIn).toBeUndefined();
-    });
-
-    test('a live windowless counter keeps counting even when a later increment passes a ttl', async () => {
-        // Mirrors memoryStore: a LIVE counter keeps its original (absent) window;
-        // a later ttl neither expires it nor resets the count.
-        vi.useFakeTimers();
-        vi.setSystemTime(0);
-        const store = denoKvStore(expiryKv());
-
-        expect(await store.increment!('count')).toBe(1); // windowless
-        expect(await store.increment!('count', 200)).toBe(2); // ttl ignored — still live
-        vi.setSystemTime(500); // past the ttl that was ignored
-        expect(await store.increment!('count')).toBe(3);
-    });
-});
-
 describe('denoKvStore — the semaphore entry outlives its holders, and no longer', () => {
     // Deno KV's `set` replaces an entry's expiry with its value, so each `lease` and `release`
     // decides when the whole semaphore goes. Sized by the last writer, that frees live slots;
@@ -609,5 +563,142 @@ describe('denoKvStore — keys & lifecycle', () => {
         expect(typeof store.close).toBe('function');
         await store.close?.();
         expect(rec.closed()).toBe(true);
+    });
+});
+
+// A KV whose first commit loses a real race: a winner writes `value` under `key` just before it, so
+// the versionstamp the loser read no longer holds.
+function losingOnce(
+    kv: DenoKvLike,
+    key: DenoKvKey,
+    value: unknown,
+): DenoKvLike {
+    let raced = false;
+    return {
+        ...kv,
+        atomic(): DenoAtomicOperation {
+            const op = kv.atomic();
+            const commit = op.commit.bind(op);
+            op.commit = async (): Promise<DenoAtomicCommitResult> => {
+                if (!raced) {
+                    raced = true;
+                    await kv.set(key, value);
+                }
+                return commit();
+            };
+            return op;
+        },
+    };
+}
+
+describe('denoKvStore — the compare-and-set loop, verb by verb', () => {
+    const AT = 1_000;
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const verbs: [string, (store: StitchStore) => Promise<unknown>][] = [
+        ['increment', (s) => s.increment!('x', 1000)],
+        ['reserve', (s) => s.reserve!('x', 100, AT)],
+        ['lease', (s) => s.lease!('x', 'mine', 2, 1000, AT)],
+        ['release', (s) => s.release!('x', 'held')],
+    ];
+
+    test.each(verbs)(
+        '%s gives up after exactly retry.attempts reads, sleeping between them only',
+        async (verb, run) => {
+            const delays: number[] = [];
+            vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+                (fn: () => void, ms?: number) => {
+                    delays.push(ms ?? 0);
+                    fn();
+                    return 0 as unknown as ReturnType<typeof setTimeout>;
+                },
+            );
+            const rec = recordingKv({ failAtomic: true });
+            // `release` only commits for a token that is held.
+            await rec.kv.set(['x'], { held: AT });
+            const reads = vi.spyOn(rec.kv, 'get');
+            const store = denoKvStore(rec.kv, {
+                retry: {
+                    attempts: 4,
+                    backoff: { curve: 'expo', base: 10, max: 1000 },
+                },
+            });
+
+            await expect(run(store)).rejects.toThrow(
+                `@stitchapi/deno-kv: ${verb}(x) lost 4 compare-and-set races`,
+            );
+            expect(reads).toHaveBeenCalledTimes(4);
+            expect(delays).toEqual([10, 20, 40]);
+        },
+    );
+
+    test('increment counts on top of the winner', async () => {
+        const { kv } = recordingKv();
+        const store = denoKvStore(losingOnce(kv, ['x'], { n: 5, deadline: 0 }));
+
+        expect(await store.increment!('x')).toBe(6);
+        expect((await kv.get(['x'])).value).toEqual({ n: 6, deadline: 0 });
+    });
+
+    test('reserve takes the slot after the winner', async () => {
+        const { kv } = recordingKv();
+        const store = denoKvStore(losingOnce(kv, ['x'], 5_000));
+
+        expect(await store.reserve!('x', 100, AT)).toBe(5_000);
+        expect((await kv.get(['x'])).value).toBe(5_100);
+    });
+
+    test('reserve writes its ttl as the expiry on every call, and none without one', async () => {
+        const rec = recordingKv();
+        const store = denoKvStore(rec.kv);
+
+        // Unlike `increment`, whose window must not slide, the pacing cursor must not lapse while
+        // it is still in use, so the second call renews the full ttl.
+        await store.reserve!('paced', 100, AT, 1_100);
+        await store.reserve!('paced', 100, AT, 1_100);
+        await store.reserve!('forever', 100, AT);
+
+        expect(rec.atomicSets).toEqual([
+            { key: ['paced'], expireIn: 1_100 },
+            { key: ['paced'], expireIn: 1_100 },
+            { key: ['forever'], expireIn: undefined },
+        ]);
+    });
+
+    test('lease joins the holder that won, and does not overwrite it', async () => {
+        const { kv } = recordingKv();
+        const store = denoKvStore(losingOnce(kv, ['x'], { winner: 9_000 }));
+
+        expect(await store.lease!('x', 'mine', 2, 1000, AT)).toBe(true);
+        expect((await kv.get(['x'])).value).toEqual({
+            winner: 9_000,
+            mine: 2_000,
+        });
+    });
+
+    test('release keeps the holder that won', async () => {
+        const { kv } = recordingKv();
+        await kv.set(['x'], { mine: 9_000 });
+        const store = denoKvStore(
+            losingOnce(kv, ['x'], { mine: 9_000, winner: 9_000 }),
+        );
+
+        await store.release!('x', 'mine');
+
+        expect((await kv.get(['x'])).value).toEqual({ winner: 9_000 });
+    });
+
+    test('release of a token that is not held commits nothing', async () => {
+        const rec = recordingKv();
+        await rec.kv.set(['x'], { other: 9_000 });
+        const store = denoKvStore(rec.kv);
+
+        await store.release!('x', 'mine');
+        await store.release!('absent', 'mine');
+
+        expect(rec.atomicSets).toEqual([]);
     });
 });
