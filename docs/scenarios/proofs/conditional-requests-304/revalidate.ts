@@ -59,14 +59,17 @@ export interface RevalidateStats {
     size: number;
 }
 
-/** The resolved `Authorization` header, or `''`. The engine never case-folds header names. */
+/**
+ * The resolved `Authorization` header, or `''`. The engine lower-cases header names before auth runs,
+ * so a custom strategy's own spelling reaches the surface as written (C7).
+ */
 const credentialOf = (headers: Record<string, string>): string => {
     for (const [k, v] of Object.entries(headers))
         if (k.toLowerCase() === 'authorization') return v;
     return '';
 };
 
-/** Remove any casing of `If-None-Match` — the engine keeps whatever spelling was written (C7). */
+/** Remove any casing of `If-None-Match` — a name written by a hook is not lower-cased (C7). */
 const clearValidator = (headers: Record<string, string>): void => {
     for (const k of Object.keys(headers))
         if (k.toLowerCase() === 'if-none-match') delete headers[k];
@@ -128,8 +131,10 @@ export function revalidating(
         execute: async (req) => {
             const key = keyOf(req);
             const entry = store.get(key);
+            // Always clear first: a validator the stitch configured itself is already here in
+            // lower case, and the two names would go out joined as one list of tags.
+            clearValidator(req.headers);
             if (entry) req.headers['If-None-Match'] = entry.etag;
-            else clearValidator(req.headers);
 
             const res = await transport(req);
 

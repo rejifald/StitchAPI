@@ -234,7 +234,7 @@ async function main(): Promise<void> {
         });
 
         // There is no `sample`, `ratio`, `percent`, or `probability` slot anywhere on the config
-        // surface — C3 enumerated the whole public barrel and the 17 subpaths. The closest thing in
+        // surface — C3 enumerated the whole public barrel and the 20 subpaths. The closest thing in
         // the tree is `trace`'s sink wiring, which samples nothing. So: user code.
         const rand = seededRandom(20260805);
         const SAMPLE = 0.05;
@@ -307,7 +307,7 @@ async function main(): Promise<void> {
 
     finish(
         'C7',
-        "MEASURED. The shadow doubles consumption exactly — 20 logical calls became 40 vendor requests, a 2.000x multiplier, with no deduplication anywhere. A per-stitch `throttle` does NOT account for both: two standalone stitches each configured `20/s` put 4 requests through in ~1 gap, so the vendor saw 40/s. Two constructions fix it, and they are not equivalent: a SEAM-level throttle is one bucket by default (seamBucket re-keys every acquire onto one seam id) and leaves the breaker keyed per path, while `pool: 'host'` also pools correctly but drags the CIRCUIT onto the host key with it — the same setting C1 (d4) measured fast-failing the primary on the shadow's breaker. Sampling is not expressible in config: no sample/ratio/percent slot exists on any of the 17 subpaths, and 5 lines of user code took the multiplier from 2.000x to 1.05x",
+        "MEASURED. The shadow doubles consumption exactly — 20 logical calls became 40 vendor requests, a 2.000x multiplier, with no deduplication anywhere. A per-stitch `throttle` does NOT account for both: two standalone stitches each configured `20/s` put 4 requests through in ~1 gap, so the vendor saw 40/s. Two constructions fix it, and they are not equivalent: a SEAM-level throttle is one bucket by default (seamBucket re-keys every acquire onto one seam id) and leaves the breaker keyed per path, while `pool: 'host'` also pools correctly but drags the CIRCUIT onto the host key with it — the same setting C1 (d4) measured fast-failing the primary on the shadow's breaker. Sampling is not expressible in config: no sample/ratio/percent slot exists on any of the 20 subpaths, and 5 lines of user code took the multiplier from 2.000x to 1.05x",
     );
 }
 

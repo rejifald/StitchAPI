@@ -150,7 +150,7 @@ construction has.
    throttle stacks tighten-only on the seam bucket, so declaring "1000/m to the vendor" puts the
    noisy neighbour straight back (quiet tenant returns to t=2000).
 5. **Breaker records have no TTL.** A churned tenant's key was still resident after a virtual
-   _year_, and nothing sweeps them — while the rate counter beside it does expire.
+   _year_, and nothing sweeps them — while the rate cursor beside it does expire.
 6. **`seam.stitch()` pins every stitch it creates.** Measured with `WeakRef` after a forced GC:
    200/200 root-created still reachable, versus **0/200** created through `seam.as(p).stitch()`.
    The per-request shape is the one that doesn't leak; the only release for the other is
