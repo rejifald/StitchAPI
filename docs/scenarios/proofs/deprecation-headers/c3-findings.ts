@@ -269,10 +269,10 @@ async function main(): Promise<void> {
             'contract violation (drift)',
         );
         checkSeq('(f) the finding it produced', found, [
-            'error|invalid|_deprecation.sunsetAt|endpoint is deprecated',
+            'error|invalid|_deprecation.sunsetAt|received number',
         ]);
         note(
-            '(f) → the only finding user code can author directly is an `error|invalid`, and it kills the call. `ValidationResult` is `{ ok, value } | { ok, issues }` (validator.ts:11-12) — there is no third arm for a warning',
+            '(f) → the only finding user code can author directly is an `error|invalid`, and it kills the call. Its `detail` names the rule and the types, never the `message` of the issue. `ValidationResult` is `{ ok, value } | { ok, issues }` (validator.ts:11-12) — there is no third arm for a warning',
         );
     }
 
@@ -326,7 +326,7 @@ async function main(): Promise<void> {
 
     finish(
         'C3',
-        'YES, THROUGH ONE NARROW DOOR, AND IT COSTS SOMETHING. A surface folds the notice into the value and an `output` contract that does not declare it reports `info|undeclared|_deprecation|undeclared field (object)` — a genuine drift finding on the ordinary channel, non-fatal (`ok: true`, `error: null`, value delivered), visible on `.stream()`, `.inspect().findings`, `.report().findings` and a `TraceSink`, invisible on `.safe()`. `level: { undeclared: "warn" }` re-levels it. Three limits, all measured: the finding does NOT carry the header value (`detail` is `undeclared field (object)`, so it says a notice exists and never says the sunset is 1 Jan) — unless you smuggle the date into the PATH, which works (`_sunset_2026-01-01`) and makes every date its own finding path; the finding does NOT name the endpoint (`DriftFinding` is `{ level, path, change, detail }`; only `ctx.name` at a sink knows); and re-levelling is per-KIND, so raising the notice to `warn` also raised an unrelated new vendor field to `warn` in the same run. There is no API for minting a finding: a `Validator` returns a value or ISSUES, and an issue is an `error|invalid` that FAILS the call with `contract violation (drift)`',
+        'YES, THROUGH ONE NARROW DOOR, AND IT COSTS SOMETHING. A surface folds the notice into the value and an `output` contract that does not declare it reports `info|undeclared|_deprecation|undeclared field (object)` — a genuine drift finding on the ordinary channel, non-fatal (`ok: true`, `error: null`, value delivered), visible on `.stream()`, `.inspect().findings`, `.report().findings` and a `TraceSink`, invisible on `.safe()`. `level: { undeclared: "warn" }` re-levels it. Three limits, all measured: the finding does NOT carry the header value (`detail` is `undeclared field (object)`, so it says a notice exists and never says the sunset is 1 Jan) — unless you smuggle the date into the PATH, which works (`_sunset_2026-01-01`) and makes every date its own finding path; the finding does NOT name the endpoint (`DriftFinding` is `{ level, path, change, detail }`; only `ctx.name` at a sink knows); and re-levelling is per-KIND, so raising the notice to `warn` also raised an unrelated new vendor field to `warn` in the same run. There is no API for minting a finding: a `Validator` returns a value or ISSUES, and an issue is an `error|invalid` that FAILS the call with `contract violation (drift)` and leaves its `message` out of the finding',
     );
 }
 

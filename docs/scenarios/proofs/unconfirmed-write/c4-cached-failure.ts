@@ -158,7 +158,7 @@ async function main(): Promise<void> {
         checkSeq(
             '(c) fields on the StitchError the caller got',
             Object.keys(result.error ?? {}).sort(),
-            ['attempts', 'name', 'status', 'url'],
+            ['attempts', 'name', 'status'],
         );
         check(
             '(c) can the caller read the replay header off the error?',

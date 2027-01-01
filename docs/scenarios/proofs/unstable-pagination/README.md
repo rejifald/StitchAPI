@@ -118,10 +118,10 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   the aggregated array (engine.ts:993) and its return value REPLACES the result (engine.ts:1005), so
   a hand-rolled `Validator` is a genuine post-processing hook: deduping returned 10 rows with the
   page count unchanged, and rejecting produced a failed call. Nothing it does can shorten the run.
-- **A rejecting `output` loses the detail on `.safe()` and keeps it on `.report()`.** The issue text
-  (`pagination drift: duplicate ids r04`) does not reach `error.message`, which is the generic
-  `contract violation (drift)`; `.report().findings` carries it, and `.report().raw` still holds the
-  11 aggregated rows that `.safe()` discards.
+- **A rejecting `output` keeps its issue text to itself.** The text (`pagination drift: duplicate ids
+r04`) reaches neither `error.message`, which is the generic `contract violation (drift)`, nor a
+  finding, which names the rule and the types only. `.report().raw` still holds the 11 aggregated rows
+  that `.safe()` discards, and `validate(schema, report.raw)` returns the issue with its text.
 - **`drift()` fires on the right event and describes the wrong thing.** Wrapping the deduping
   validator produced **four** findings — `warn|coerced|[].id`, `[].created_at`, `[].name` and
   `info|undeclared|[]` — because removing one element RE-INDEXES the array and the positional diff
@@ -210,8 +210,8 @@ countMismatch, trustworthy }` as one value — there is no way to read the rows 
 - **`.report()` / `.inspect()` cannot tell you about the run you made.** They are fresh probes: the
   probe re-paginated the collection (3 more requests) and, the write having settled, did not
   reproduce the duplicate at all.
-- **A rejecting `output` gives `.safe()` a generic message.** The issue text naming the duplicate ids
-  is only in `.report().findings`; `error.message` is `contract violation (drift)`, and `data` is
+- **A rejecting `output` gives `.safe()` a generic message.** For the issue text naming the
+  duplicate ids, run `validate(schema, report.raw)`; `error.message` is `contract violation (drift)`, and `data` is
   `null` — every row already collected is dropped unless you read `.report().raw`.
 - **A failed paginated run emits no `result` event.** Anything that fails the run — an `output`
   rejection, a surface rejection — discards the pages already aggregated as far as `.safe()` is

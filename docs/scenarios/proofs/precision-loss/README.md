@@ -146,8 +146,9 @@ The capture made four structural predictions that measurement contradicted.
    any integer a double cannot represent is above 2^53 and so is its parse. The cost is false
    positives on large-but-representable integers — 0.535% over 20 000 real-shaped snowflakes.
    (Since the workspace moved to Zod 4, the capture's own example fell too: `.int()` now enforces
-   the safe-integer range, so `z.number().int()` rejects the corrupted id with
-   `Too big: expected int to be <=9007199254740991` instead of accepting it silently.)
+   the safe-integer range, so `z.number().int()` rejects the corrupted id instead of accepting it
+   silently. The finding's `detail` is `too_big: received number`: the rule and the type, never the
+   validator's message.)
 2. **"That makes the `Adapter` the only candidate seam."** `wire: { response: 'text' }` is published
    `StitchConfig`, honoured by the stock `fetchAdapter` at line 123 — _before_ the JSON branch at
    133–135. The body handed to the engine is the unparsed string, and `transform` then runs on it.

@@ -337,7 +337,7 @@ async function main(): Promise<void> {
         checkSeq(
             '(k) `StitchError` own keys',
             Object.keys(r.error ?? {}).sort(),
-            ['attempts', 'name', 'status', 'url'],
+            ['attempts', 'name', 'status'],
         );
         check(
             '(k) `body` is readable, but not an enumerable key',

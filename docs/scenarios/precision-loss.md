@@ -147,7 +147,7 @@ happening.
 intact, and the boundary walk shows `lossless=false` never co-occurs with `flagged=false` — false
 negatives are **impossible**, not merely unobserved. Zod 4 later retired the capture's example
 outright: `.int()` now enforces the safe-integer range, so `z.number().int()` rejects the
-corrupted id (`Too big: expected int to be <=9007199254740991`) instead of passing it.
+corrupted id (the finding reads `too_big: received number`) instead of passing it.
 
 **"Trace sinks break under BigInt."** `trace.ts` ships a `bigintSafe` replacer deliberately, so a
 `fileSink` is the one diagnostic surface that ends up holding the vendor's real digits.

@@ -198,7 +198,7 @@ async function main(): Promise<void> {
             );
         }
         checkSeq('(c) one null, four declarations', rows, [
-            'required         ok=false finding=error|invalid|formatted_address|Invalid input: expected string, received null value=<call failed>',
+            'required         ok=false finding=error|invalid|formatted_address|invalid_type: expected string, received null value=<call failed>',
             '.nullable()      ok=true finding=<none> value=null',
             '.catch("")       ok=true finding=warn|coerced|formatted_address|null -> string value=""',
             '.nullish()       ok=true finding=<none> value=null',
@@ -278,7 +278,7 @@ async function main(): Promise<void> {
             '(e) the finding',
             [...new Set(findings)],
             [
-                'error|invalid|formatted_address|Invalid input: expected string, received null',
+                'error|invalid|formatted_address|invalid_type: expected string, received null',
             ],
         );
         note(
