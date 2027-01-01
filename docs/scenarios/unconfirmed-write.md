@@ -3,7 +3,7 @@
 **Researched:** 2026-08-05 · **Status:** VERIFIED — achievable with user code · page shipped
 **Slug:** `unconfirmed-write`
 
-**Verification:** 8 proof scripts (121 checks), run offline against a fake vendor that owns a
+**Verification:** 8 proof scripts (122 checks), run offline against a fake vendor that owns a
 charge ledger, so every number below is counted rather than inferred. In
 [`proofs/unconfirmed-write/`](proofs/unconfirmed-write/). Published page:
 [`scenarios/unconfirmed-write.mdx`](../../apps/docs/content/docs/scenarios/unconfirmed-write.mdx).

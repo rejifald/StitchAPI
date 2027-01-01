@@ -146,8 +146,8 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   (resilience.ts:21,228); `errEvt` (engine.ts:378-396) reduces it to a message on the event **and pins
   the live instance**, which `rebuildError` (handle.ts) re-attaches as `cause` on the rebuilt
   `StitchError`. Measured: `error.cause.constructor.name === 'TimeoutError'` at the caller, and
-  `hooks.onError` is handed the same instance (`TimeoutError/Error` — note `.name` is `'Error'`, the
-  class never sets it). `TimeoutError` is still not exported from any public entry point (only
+  `hooks.onError` is handed the same instance (`TimeoutError/TimeoutError` — `.name` is set since
+  #899). `TimeoutError` is still not exported from any public entry point (only
   `RateLimitError` is, index.ts:86), so "was this a timeout?" is the structural check
   `err.cause?.constructor.name === 'TimeoutError'` — no longer a string test on the message. What
   `cause` cannot say is which side of the wire the request died on: both C7 cases carry the same one.
@@ -206,10 +206,11 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
   Stripe does) is invisible to the caller; one that signals it in the body rides `error.body` for free.
   Capturing a header takes `hooks.onResponse` or a custom `Surface.interpret`.
 - **No event carries the idempotency key.** The `start` event is
-  `{type, name, method, url, input, at, spanId, traceId}` (types.ts:1306-1320) — no headers. So a
-  caller using the default random key **cannot learn which key their lost request carried**, which
-  makes the standard "ask the vendor about key X" recovery impossible by construction. `hooks.onRequest`
-  is the only seam that sees it; a `keyOf` key can simply be recomputed.
+  `{type, name, method, url, input, surface, transport, at, spanId, traceId}` (types.ts:1624-1657),
+  with no headers. So a caller using the default random key **cannot learn which key their lost
+  request carried**, which makes the standard "ask the vendor about key X" recovery impossible by
+  construction. `hooks.onRequest` is the only seam that sees it; a `keyOf` key can simply be
+  recomputed.
 - **Pagination mints a NEW key per page.** `buildRequest` is called per page (engine.ts:936,940), so
   `applyIdempotency` runs again each time: measured in C1 (e) — 3 pages, **3 distinct keys**. Harmless
   for a read; a paginated write surface with `idempotency: true` would be dedupe-free after page 1.

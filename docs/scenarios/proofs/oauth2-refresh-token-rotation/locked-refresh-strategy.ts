@@ -1,7 +1,10 @@
 // USER CODE, part 2 — everything in rotating-refresh-strategy.ts PLUS cross-process mutual
-// exclusion, built on the only two `StitchStore` primitives that can express a lock:
+// exclusion, built on two `StitchStore` verbs that can express a lock:
 // `increment(key, ttl)` (atomic; the winner is whoever gets `1`) and `set(key, undefined)`
 // (a delete, part of the documented store contract — see `conformance.store`, testing.ts:236).
+//
+// Where the store has the optional `lease`/`release` pair, `lease(key, token, 1, ttl, at)` is the
+// stronger building block: only its token can release it. This file measures the older recipe.
 //
 // Losers do NOT redeem. They poll the vault until the winner publishes a new access token, which
 // is what keeps a single-use refresh token from being presented twice.

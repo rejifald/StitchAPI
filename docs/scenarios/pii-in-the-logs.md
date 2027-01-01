@@ -1,7 +1,7 @@
 # Scenario: the customer data you didn't mean to log
 
 **Researched:** 2026-08-05 · **Re-measured:** 2026-08-15 (post-rebase: Zod 4 #589, input-shaping
-#663) · **Status:** ✅ verified (8 claims, 206 checks, offline) · page shipped
+#663) · **Status:** ✅ verified (8 claims, 211 checks, offline) · page shipped
 **Slug:** `pii-in-the-logs`
 
 ---
@@ -117,13 +117,13 @@ key does anything about it.
 
 ## Verification result
 
-**All 8 claims verified**, 206 checks across 8 scripts, re-run by me before writing up and again
+**All 8 claims verified**, 211 checks across 8 scripts, re-run by me before writing up and again
 on the 2026-08-15 re-measure.
 
 | Claim                             | Verdict                                                                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | C1 — where does the body go?      | **CONFIRMED, and binary** — 12 destinations carry all 7 sentinels, 12 carry 0, nothing between (13 / 11 until #873) |
-| C2 — does `sensitive: true` help? | **CONFIRMED** — 1 of 11 destinations (the cache); exactly **one** read in all of `packages/core/src`                |
+| C2 — does `sensitive: true` help? | **CONFIRMED** — 1 of 11 destinations (the cache); **two** reads in all of `packages/core/src`, both cache-only      |
 | C3 — `.inspect({ redact })`       | Opt-in, name-based denylist over `raw` only; `redact: true` removes **0 of 7**                                      |
 | C4 — credentials safe?            | **PARTIALLY REFUTED, mostly closed by #873** — see below                                                            |
 | C5 — boundary                     | `hooks.onResponse` is the earliest seam, and the **only** one covering the failure path                             |
@@ -156,8 +156,9 @@ the verbatim-copy path still carries the value for a validator whose message ech
 ### What I got right, for once
 
 The pre-registered suspicion carried from [scenario 18](agent-holds-the-tool.md) held exactly:
-`sensitive: true` is a cache opt-out and nothing else, and the source agrees — one read, inside
-`ensureCache` (`engine.ts:1051` as of the 2026-08-15 re-measure).
+`sensitive: true` is a cache opt-out and nothing else, and the source agrees — two reads, both
+about the cache: one inside `ensureCache`, one that mutes the `cache` bypass notice on a streaming
+run (re-measured 2026-12-26).
 
 ### Outputs
 

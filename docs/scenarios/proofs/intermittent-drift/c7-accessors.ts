@@ -82,7 +82,7 @@ async function main(): Promise<void> {
     }
 
     // ── (b) await / `.safe()` on a HARD finding: a generic message ───────────────────────────
-    // `StitchError` has `{ status, attempts, body, url }` and no `findings` (types.ts:1857-1891).
+    // `StitchError` has `{ status, attempts, body, url }` (`body` non-enumerable) and no `findings`.
     // The field name is emitted on the event stream and then dropped on the way out.
     {
         const findings: string[] = [];
@@ -107,7 +107,7 @@ async function main(): Promise<void> {
         checkSeq(
             '(b) `StitchError` own keys',
             Object.keys(r.error ?? {}).sort(),
-            ['attempts', 'body', 'name', 'status', 'url'],
+            ['attempts', 'name', 'status', 'url'],
         );
         check(
             '(b) is `findings` on the error?',
