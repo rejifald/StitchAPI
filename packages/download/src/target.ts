@@ -17,7 +17,7 @@ import type { StitchConfig } from 'stitchapi';
 //   • the query is SORTED, which the engine has no reason to do. That is the point: `?a=1&b=2` and
 //     `?b=2&a=1` are one request, so they have to be one key.
 
-const resolveStr = (v: string | (() => string) | undefined): string =>
+export const resolveStr = (v: string | (() => string) | undefined): string =>
     typeof v === 'function' ? v() : (v ?? '');
 
 /**
@@ -38,7 +38,8 @@ export function resolveTarget(cfg: Partial<StitchConfig>): string {
     const endpoint =
         base && !tail.startsWith('/') ? `${base}/${tail}` : base + tail;
 
-    const q = endpoint.indexOf('?');
+    // A template is compared verbatim: the `?` of a `{?q}` operator does not start a query.
+    const q = endpoint.includes('{') ? -1 : endpoint.indexOf('?');
     if (q < 0) return endpoint;
     const query = new URLSearchParams(endpoint.slice(q + 1));
     query.sort();

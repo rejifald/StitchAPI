@@ -9,7 +9,12 @@ const src = (p: string): string =>
 export default defineConfig({
     resolve: {
         alias: [
+            { find: /^stitchapi\/auth$/, replacement: src('auth.ts') },
             { find: /^stitchapi\/testing$/, replacement: src('testing.ts') },
+            {
+                find: /^stitchapi\/trace$/,
+                replacement: src('trace-view.ts'),
+            },
             { find: /^stitchapi\/download$/, replacement: src('download.ts') },
             { find: /^stitchapi$/, replacement: src('index.ts') },
         ],

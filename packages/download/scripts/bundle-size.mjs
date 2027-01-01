@@ -44,7 +44,12 @@ const KB = 1024;
 // for it — the EWMA fits inside the #455 raise rather than on top of it — but the
 // headroom is now genuinely thin, so the next increment needs a raise, not a trim.
 //
-// Note both numbers are measured AFTER `pnpm --filter @stitchapi/download build`: this
+// RAISED to 3.95 KB on 2026-12-25 for the rules each item is held to: shared credentials
+// that stay on their origin (with `trusted`), a dedupe key that compares what the items ask
+// for, the `body` limit, `forget()`, and a queue that keeps going when a callback throws.
+// Measured ~3.85 KB gzip, which leaves ~0.1 KB.
+//
+// Note all these numbers are measured AFTER `pnpm --filter @stitchapi/download build`: this
 // gate reads `lib/`, which is gitignored, so it happily measures a stale artifact from
 // another branch if you skip the build.
 //
@@ -53,7 +58,7 @@ const SCENARIOS = [
     {
         name: '@stitchapi/download — whole entry',
         code: `export * from './index.mjs';`,
-        budget: 3.05 * KB,
+        budget: 3.95 * KB,
     },
 ];
 

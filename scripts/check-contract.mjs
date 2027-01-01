@@ -1355,7 +1355,7 @@ const PREFIX_GROUP_ALLOW = new Map([
 // VERIFIED magnitude. That verification is what this allow-list records — keyed
 // `Interface.member`, one rationale per entry, the same idiom as R5's de-listed UNIQUE_WATCH names
 // and R8's PREFIX_GROUP_ALLOW. A new `max` cap therefore forces a written judgement (magnitude or
-// count?) instead of passing by resemblance to the three below.
+// count?) instead of passing by resemblance to the ones below.
 //
 // Keyed on the DECLARING interface, which is where the rename would go — not on the exported
 // envelope a member may be reached through by `extends`.
@@ -1371,6 +1371,10 @@ const MAX_CAP_ALLOW = new Map([
     [
         'ShellBufferOptions.max',
         "ceiling on the buffered subprocess stdout/stderr in BYTES — the size analogue of BackoffOptions.max, one thing to measure (P1) and a magnitude; the dimension execFile's own `maxBuffer` bounds",
+    ],
+    [
+        'DownloadBodyOptions.max',
+        "ceiling on one item's buffered response body in BYTES — the same dimension, envelope name and `body: '50mb'` shorthand as ServeBodyOptions.max, on the receiving side (P16/P25)",
     ],
     [
         'McpResultOptions.max',
@@ -1456,7 +1460,7 @@ const WIDENED_MEMBER = new Set([
     // so an authored duration the list has never heard of is not "passing", it is unwatched.
     'idle',
     'lease', // ThrottleOptions — how long a fleet-wide concurrency slot is held
-    'max', // BackoffOptions (delay ceiling) | ServeBodyOptions/ShellBufferOptions (byte cap)
+    'max', // BackoffOptions (delay ceiling) | ServeBodyOptions/ShellBufferOptions/DownloadBodyOptions (byte cap)
     'resumeRetry', // Surface — the server-suggested reconnect backoff (returned by the seam)
     'skew', // OAuth2RefreshOptions — refresh lead time
     'timeout',

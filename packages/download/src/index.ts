@@ -4,12 +4,17 @@
 // can express. Zero runtime deps; browser-first (the Blob surface never touches disk).
 export { downloadAll } from './download-all';
 export { DownloadManager } from './manager';
-export { DownloadCancelledError, DownloadIdleTimeoutError } from './errors';
+export {
+    DownloadCancelledError,
+    DownloadIdleTimeoutError,
+    DownloadTooLargeError,
+} from './errors';
 export type {
     BatchOptions,
     BatchProgress,
     BatchSnapshot,
     DownloadBatch,
+    DownloadBodyOptions,
     DownloadHandle,
     DownloadId,
     DownloadRequest,

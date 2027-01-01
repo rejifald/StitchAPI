@@ -1,85 +1,81 @@
 import { classifyFailure, toStitchError } from './classify';
-import { DownloadCancelledError, DownloadIdleTimeoutError } from './errors';
+import type { Classification } from './classify';
+import {
+    DownloadCancelledError,
+    DownloadIdleTimeoutError,
+    DownloadTooLargeError,
+} from './errors';
+import { checkShared, flatConfig, guardShared, shareKey } from './merge';
 import { ProgressAggregator } from './progress';
-import { resolveTarget } from './target';
 import type {
     BatchOptions,
     BatchSnapshot,
     DownloadHandle,
     DownloadId,
     DownloadRequest,
-    ItemPhase,
     ItemProgress,
     ItemResult,
 } from './types';
 
-import { duration, systemClock } from 'stitchapi';
+import { duration, size, systemClock } from 'stitchapi';
 import type {
     AdapterProgress,
     Clock,
     HookContext,
+    Hooks,
     StitchConfig,
-    StitchInput,
+    StitchError,
 } from 'stitchapi';
 import { download } from 'stitchapi/download';
-import type { DownloadResult } from 'stitchapi/download';
+import { scrubUrl } from 'stitchapi/trace';
 
-interface QueueItem {
-    id: DownloadId;
-    /**
-     * The `id` the CALLER wrote, when they wrote one — `undefined` when {@link DownloadManager.add}
-     * derived one from the URL or the enqueue index. Dedupe keys off it in preference to the URL:
-     * an explicit id is a deliberate identity claim, and it outranks what the endpoint spells.
-     */
-    explicitId: DownloadId | undefined;
-    config: Partial<StitchConfig>;
-}
+/** `idle` when the caller sets none: the same window Node's `fetch` gives a silent response. */
+const DEFAULT_IDLE_MS = 5 * 60_000;
+/** `body.max` when the caller sets none: 1 GiB. */
+const DEFAULT_MAX_BYTES = 1024 ** 3;
+/** The longest delay a timer can hold. A longer `idle` (`Infinity` included) sets no timer. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
-interface Active {
-    /**
-     * The controller behind this item's request. Under dedupe every sharer of one in-flight fetch
-     * holds the SAME controller — there is one request on the wire, so there is one thing to abort,
-     * and it is aborted only by {@link Shared} losing its last sharer.
-     */
-    ctrl: AbortController;
-    /** The live forward-progress timer handle, re-armed on every chunk; `undefined` when unarmed. */
-    timer: unknown;
-    /** The latest RAW transport error captured via `hooks.onError` — for classification. */
-    raw: unknown;
-    /**
-     * The dedupe group this item is one sharer of, while it still is one — `undefined` outside
-     * dedupe, and cleared the moment it leaves the ref count. It lives here rather than in a second
-     * id-keyed map because that is all this record is: the state an item holds while it is active.
-     */
-    group: Shared | undefined;
+/**
+ * One enqueued item, and everything the batch knows about it. The record itself is the identity:
+ * the public `id` is only the label it is looked up by, so a late event of one item can never land
+ * on another item that carries the same label.
+ */
+interface Item {
+    readonly id: DownloadId;
+    /** The `id` the CALLER wrote, if any: dedupe reads it as a claim that two items are one. */
+    readonly explicitId: DownloadId | undefined;
+    readonly config: Partial<StitchConfig>;
+    /** Resolves {@link DownloadHandle.done}. */
+    readonly resolve: (result: ItemResult) => void;
+    /** The request this item waits on, while it is active. */
+    flight?: Flight | undefined;
+    /** Cancelled while its request was dying: whatever that request settles with, this item is cancelled. */
+    cancelled?: boolean;
+    result?: ItemResult;
 }
 
 /**
- * One in-flight fetch shared by every item that resolved to the same dedupe key, plus the live set
- * of those items — the REF COUNT. A sharer that cancels leaves the set and settles on its own; the
- * request on the wire is aborted only when the set empties, so no one item's cancel can pull the
- * bytes out from under the others.
+ * One request in flight and the active items that wait on it: a single item, or several under
+ * `dedupe`. `items` is the ref count, in admission order. An item that cancels leaves it, and the
+ * request is aborted only when nobody is left. Its first member owns the byte progress.
  */
-interface Shared {
-    /** The dedupe key this group is registered under, for unregistering it again. */
-    key: string;
-    /** The single request every sharer awaits. */
-    promise: Promise<DownloadResult>;
-    /** The one controller behind that request — aborted only when the LAST sharer leaves. */
-    ctrl: AbortController;
-    /** Live sharers, in admission order; `size` is the ref count. */
-    sharers: Set<DownloadId>;
+interface Flight {
+    readonly key: string | undefined;
+    readonly ctrl: AbortController;
+    readonly items: Set<Item>;
+    /** The live forward-progress timer handle, re-armed on every chunk. */
+    timer?: unknown;
+    /** The latest RAW transport error captured via `hooks.onError`, for classification. */
+    raw?: unknown;
+    /** The declared size of the body, once a chunk reported one. */
+    total?: number;
     /**
-     * The sharer that currently owns the group's byte progress and its idle timer. It starts as the
-     * item that opened the request and is handed to a survivor if that item cancels out — the fetch
-     * outlives it, so its watchdog and its progress must too.
+     * Why the batch itself cut this request. Kept because the engine flattens an abort reason into a
+     * base `StitchError`: settling with THIS instance is what keeps `ItemResult.error` branchable by
+     * `instanceof`, with its fields intact (CONTRACT.md P10).
      */
-    leader: DownloadId;
-}
-
-interface InternalHandle {
-    external: DownloadHandle;
-    resolve: (result: ItemResult) => void;
+    failure?: Classification & { error: StitchError };
 }
 
 /**
@@ -90,76 +86,81 @@ interface InternalHandle {
  * can express (its queue is opaque). {@link downloadAll} is a thin one-shot wrapper over this.
  */
 export class DownloadManager {
-    readonly #concurrency: number;
-    readonly #defaults: Partial<StitchConfig>;
-    readonly #idle: number | undefined;
-    readonly #dedupe: boolean;
-    readonly #clock: Clock;
     readonly #opts: BatchOptions;
+    readonly #concurrency: number;
+    readonly #idle: number;
+    readonly #max: number;
+    readonly #clock: Clock;
     readonly #progress: ProgressAggregator;
+    /** `defaults`, with any `extends` fragments folded in. */
+    readonly #shared: Partial<StitchConfig>;
 
-    readonly #queue: QueueItem[] = [];
-    readonly #active = new Map<DownloadId, Active>();
-    readonly #order: DownloadId[] = [];
-    readonly #phase = new Map<DownloadId, ItemPhase>();
-    readonly #results = new Map<DownloadId, ItemResult>();
-    readonly #handles = new Map<DownloadId, InternalHandle>();
-    readonly #lastTotal = new Map<DownloadId, number>();
-    /** Dedupe key → the group sharing one in-flight fetch. Only ever populated when `dedupe` is on. */
-    readonly #shared = new Map<string, Shared>();
-    readonly #cancelled = new Set<DownloadId>();
-    /**
-     * Items the forward-progress watchdog cut, keyed to the {@link DownloadIdleTimeoutError} it
-     * RAISED — not just a bit saying that it did. The instance is kept because the engine does not
-     * hand it back: an abort reason reaches the rejection flattened into a base `StitchError`, which
-     * would leave `idle` reachable only through `.cause` (or not at all). Settling with the instance
-     * this map holds is what makes `ItemResult.error` an `instanceof DownloadIdleTimeoutError` with
-     * its window intact (CONTRACT.md P10).
-     */
-    readonly #stalled = new Map<DownloadId, DownloadIdleTimeoutError>();
+    /** Every item not yet forgotten, in enqueue order. */
+    readonly #items = new Map<DownloadId, Item>();
+    /** Items ever added: the aggregate's `count`, and the default id of an item without a URL. */
+    #count = 0;
+    #queue: Item[] = [];
+    #active = 0;
+    /** Dedupe key → the request items with that key share. Only populated when `dedupe` is on. */
+    readonly #flights = new Map<string, Flight>();
     #drainWaiters: (() => void)[] = [];
-    #signalAborted = false;
+    readonly #onAbort = (): void => {
+        this.cancel();
+    };
 
     constructor(opts: BatchOptions = {}) {
-        this.#concurrency = Math.max(1, opts.concurrency ?? 4);
-        this.#defaults = opts.defaults ?? {};
-        this.#idle = duration.parse(opts.idle);
-        this.#dedupe = opts.dedupe ?? false;
-        this.#clock = opts.clock ?? systemClock;
         this.#opts = opts;
+        this.#concurrency = Math.max(1, opts.concurrency ?? 4);
+        this.#idle = duration.parse(opts.idle) ?? DEFAULT_IDLE_MS;
+        this.#max =
+            size.parse(
+                typeof opts.body === 'object' ? opts.body.max : opts.body,
+            ) ?? DEFAULT_MAX_BYTES;
+        this.#clock = opts.clock ?? systemClock;
         this.#progress = new ProgressAggregator(this.#clock);
-
-        const signal = opts.signal;
-        if (signal !== undefined) {
-            if (signal.aborted) this.#signalAborted = true;
-            else
-                signal.addEventListener(
-                    'abort',
-                    () => {
-                        this.#signalAborted = true;
-                        this.#cancelAll();
-                    },
-                    { once: true },
-                );
-        }
+        this.#shared = flatConfig(opts.defaults ?? {});
+        checkShared(this.#shared, opts.trusted);
     }
 
     /** Enqueue an item. Returns a handle whose `.done` resolves to that item's {@link ItemResult}. */
-    add(item: DownloadRequest): DownloadHandle {
-        const norm = this.#normalize(item);
-        this.#order.push(norm.id);
-        this.#phase.set(norm.id, 'queued');
-        const handle = this.#makeHandle(norm.id);
-        this.#handles.set(norm.id, handle);
+    add(request: DownloadRequest): DownloadHandle {
+        const { id: explicitId, ...config } =
+            typeof request === 'string'
+                ? { id: undefined, url: request }
+                : request;
+        let next = this.#count++;
+        // The default id is shown, logged and passed to every callback, so it is the URL without
+        // its credentials. A taken id gives way to the first free number from the enqueue index.
+        let id: DownloadId =
+            explicitId ??
+            (typeof config.url === 'string' ? scrubUrl(config.url) : next);
+        while (this.#items.has(id)) id = next++;
 
-        if (this.#signalAborted) {
+        let resolve!: (result: ItemResult) => void;
+        const done = new Promise<ItemResult>((res) => {
+            resolve = res;
+        });
+        const item: Item = { id, explicitId, config, resolve };
+        this.#items.set(id, item);
+
+        const { signal } = this.#opts;
+        if (signal?.aborted) {
             // The batch's external signal already fired — never start; settle straight to cancelled.
-            this.#settle(norm.id, { id: norm.id, status: 'cancelled' });
+            this.#settle(item, { id, status: 'cancelled' });
         } else {
-            this.#queue.push(norm);
+            // Listening only while there is work: #maybeDrained removes the listener, so a signal
+            // that outlives the batch does not keep it in memory. Adding it twice is a no-op.
+            signal?.addEventListener('abort', this.#onAbort);
+            this.#queue.push(item);
             this.#pump();
         }
-        return handle.external;
+        return {
+            id,
+            done,
+            cancel: () => {
+                this.#cancelItem(item);
+            },
+        };
     }
 
     /**
@@ -168,101 +169,35 @@ export class DownloadManager {
      * {@link DownloadBatch.cancel}; see its doc for why the scope is an argument (P24/R8).
      */
     cancel(id?: DownloadId): void {
-        if (id === undefined) {
-            this.#cancelAll();
+        if (id !== undefined) {
+            const item = this.#items.get(id);
+            if (item) this.#cancelItem(item);
             return;
         }
-        if (this.#results.has(id)) return;
-        const phase = this.#phase.get(id);
-        if (phase === undefined) return; // unknown id
-        this.#cancelled.add(id);
-        if (phase === 'active') {
-            this.#cancelActive(id);
-        } else if (phase === 'queued') {
-            // Drop from the queue and settle now. It held no slot, so the next queued item's turn is
-            // unaffected — no freed slot, no skip.
-            const idx = this.#queue.findIndex((q) => q.id === id);
-            if (idx >= 0) this.#queue.splice(idx, 1);
-            this.#settle(id, { id, status: 'cancelled' });
-        }
-    }
-
-    // The whole-batch arm of `cancel()`, kept as a private method rather than inlined: the abort
-    // listener in the constructor reaches it too, and `cancel()`'s own early-outs (`#results`,
-    // unknown id) are per-item guards that would be wrong to run over the batch.
-    // Pooled (`pool:'host'`) budget returns clean.
-    #cancelAll(): void {
-        // Queued items hold no slot — settle them straight away.
-        const queued = this.#queue.splice(0, this.#queue.length);
-        for (const item of queued) {
-            if (this.#results.has(item.id)) continue;
-            this.#cancelled.add(item.id);
-            this.#settle(item.id, { id: item.id, status: 'cancelled' });
-        }
-        // Cancel each in-flight item. Aborts reject on a microtask and a deduped item settles inline,
-        // so snapshot the ids first rather than mutate #active mid-iteration. Each aborted download
-        // releases its engine throttle slot, so a later batch to the same host isn't starved by
-        // leaked in-flight state. Under dedupe the ref count still governs: the group's request is
-        // aborted once, by whichever of its sharers this loop reaches last.
-        for (const id of [...this.#active.keys()]) {
-            this.#cancelled.add(id);
-            this.#cancelActive(id);
-        }
+        // Queued items first, all at once: they hold no slot, and none may start because an active
+        // one just gave its slot up.
+        const queued = this.#queue;
+        this.#queue = [];
+        const thrown: unknown[] = [];
+        for (const item of [...queued, ...this.#items.values()])
+            try {
+                this.#cancelItem(item);
+            } catch (err) {
+                thrown.push(err); // from a callback: the other items are cancelled all the same
+            }
+        if (thrown.length > 0) throw thrown[0];
     }
 
     /**
-     * Cancel one item that is already in flight.
-     *
-     * Outside dedupe the item owns its request outright: abort it and let the rejection settle it
-     * (#onReject), freeing its slot for the next queued item. Under dedupe the item is one SHARER of
-     * a group's request, so it leaves the ref count and settles right here — the shared promise no
-     * longer speaks for it — and the request is aborted only if it was the last sharer.
+     * Release one settled item, or — with `id` omitted — every settled item. The manager drops its
+     * result (the `Blob` included), and the item leaves {@link results} and {@link snapshot}; the
+     * aggregate progress still counts it. An item that has not settled is left alone.
      */
-    #cancelActive(id: DownloadId): void {
-        const group = this.#detach(id);
-        if (group === undefined) {
-            this.#active.get(id)?.ctrl.abort(new DownloadCancelledError());
-            return;
-        }
-        if (group.sharers.size === 0) {
-            // The last sharer left. Unregister the key BEFORE aborting, so a duplicate admitted
-            // later opens a fresh request rather than joining a dying one — and only then kill the
-            // request on the wire, which no one is waiting on any more.
-            this.#unregister(group);
-            group.ctrl.abort(new DownloadCancelledError());
-        } else if (group.leader === id) this.#promoteLeader(group);
-        this.#settle(id, { id, status: 'cancelled' });
-    }
-
-    /** Remove `id` from its shared group, if it is in one, and hand that group back to the caller. */
-    #detach(id: DownloadId): Shared | undefined {
-        const active = this.#active.get(id);
-        const group = active?.group;
-        if (active === undefined || group === undefined) return undefined;
-        active.group = undefined;
-        group.sharers.delete(id);
-        return group;
-    }
-
-    // Drop a group from the key index — but only while it still holds the key. A group abandoned by
-    // its last sharer may already have been replaced there by a fresh duplicate, and that newcomer's
-    // request must survive the old group's promise finally settling.
-    #unregister(group: Shared): void {
-        if (this.#shared.get(group.key) === group)
-            this.#shared.delete(group.key);
-    }
-
-    // Hand the group's progress + idle timer to a surviving sharer after its leader cancelled out.
-    // The request on the wire is unchanged, so its forward-progress watchdog must not lapse with the
-    // item that happened to open it; the window restarts here, since the outgoing timer dies in
-    // #settle along with its owner.
-    #promoteLeader(group: Shared): void {
-        const next: DownloadId | undefined = group.sharers
-            .values()
-            .next().value;
-        if (next === undefined) return;
-        group.leader = next;
-        this.#resetIdle(next);
+    forget(id?: DownloadId): void {
+        for (const item of id === undefined
+            ? this.#items.values()
+            : [this.#items.get(id)])
+            if (item?.result) this.#items.delete(item.id);
     }
 
     /**
@@ -273,324 +208,267 @@ export class DownloadManager {
      * carry both concepts (CONTRACT.md P2).
      */
     drained(): Promise<void> {
-        if (this.#queue.length === 0 && this.#active.size === 0)
-            return Promise.resolve();
         return new Promise<void>((resolve) => {
             this.#drainWaiters.push(resolve);
+            this.#maybeDrained();
         });
     }
 
-    /** The per-item results so far, in enqueue order. Awaits {@link drained} first. */
+    /**
+     * The per-item results so far, in enqueue order. Awaits {@link drained} first. Every result is
+     * kept until {@link forget} releases it.
+     */
     async results(): Promise<ItemResult[]> {
         await this.drained();
-        return this.#order.map(
-            (id) => this.#results.get(id) ?? { id, status: 'cancelled' },
-        );
+        return [...this.#items.values()].flatMap((item) => item.result ?? []);
     }
 
     /** A live snapshot of per-item phase + aggregate progress. */
     snapshot(): BatchSnapshot {
-        const items = this.#order.map((id) => {
-            const phase = this.#phase.get(id) ?? 'queued';
-            const status = this.#results.get(id)?.status;
-            return status !== undefined ? { id, phase, status } : { id, phase };
-        });
         return {
-            progress: this.#progress.snapshot(this.#order.length),
-            items,
+            progress: this.#progress.snapshot(this.#count),
+            items: [...this.#items.values()].map(({ id, result, flight }) =>
+                result
+                    ? { id, phase: 'settled', status: result.status }
+                    : { id, phase: flight ? 'active' : 'queued' },
+            ),
         };
     }
 
     // ---- internals --------------------------------------------------------
 
-    #normalize(item: DownloadRequest): QueueItem {
-        const isStr = typeof item === 'string';
-        const url = isStr
-            ? item
-            : typeof item.url === 'string'
-              ? item.url
-              : undefined;
-        const explicitId = isStr ? undefined : item.id;
-        let id: DownloadId = explicitId ?? url ?? this.#order.length;
-        // A duplicate URL/id would collide in the per-item maps — disambiguate by enqueue index.
-        if (this.#phase.has(id)) id = this.#order.length;
-        const config: Partial<StitchConfig> = isStr
-            ? { url: item }
-            : this.#stripId(item);
-        return { id, explicitId, config };
+    #cancelItem(item: Item): void {
+        const { id, flight } = item;
+        if (item.result) return;
+        if (flight?.items.size === 1) {
+            // The last one waiting on this request. Without `dedupe` the rejection settles the
+            // item, so its slot is freed when the request has ended.
+            item.cancelled = !this.#opts.dedupe;
+            this.#abort(flight, new DownloadCancelledError());
+            if (item.cancelled) return;
+        }
+        // Still queued, or a sharer, which never waits for the shared request to end.
+        this.#queue = this.#queue.filter((queued) => queued !== item);
+        this.#settle(item, { id, status: 'cancelled' });
     }
 
-    /**
-     * The dedupe key for an item: the caller's own `id` when they gave one, else the RESOLVED
-     * request target — `defaults` merged under the item, then `baseUrl` + `path` (or a whole `url`)
-     * with the query sorted. Keying off the resolution rather than the spelling is what makes
-     * `{ path: '/x' }` twice under one `baseUrl` a single fetch; keying off an explicit `id` first
-     * keeps the older, deliberate arm, where the caller declares two items to BE the same download.
-     *
-     * One flat namespace, as before — an explicit id and a resolved URL are compared as equals.
-     *
-     * Computed at admission, not at `add()`: a thunked `baseUrl`/`url` is read here, so it is read as
-     * close to the request as the batch can manage (and never at all when `dedupe` is off).
-     */
-    #dedupeKey(item: QueueItem): string {
-        return item.explicitId !== undefined
-            ? String(item.explicitId)
-            : resolveTarget({ ...this.#defaults, ...item.config });
+    // Let go of the key FIRST, so that no later duplicate joins a dying request.
+    #abort(flight: Flight, reason: StitchError): void {
+        this.#unregister(flight);
+        this.#clearIdle(flight);
+        flight.ctrl.abort(reason);
     }
 
-    #stripId(
-        item: Partial<StitchConfig> & { id?: DownloadId },
-    ): Partial<StitchConfig> {
-        const copy: Partial<StitchConfig> & { id?: DownloadId } = { ...item };
-        delete copy.id;
-        return copy;
-    }
-
-    #makeHandle(id: DownloadId): InternalHandle {
-        let resolve!: (result: ItemResult) => void;
-        const done = new Promise<ItemResult>((res) => {
-            resolve = res;
-        });
-        const external: DownloadHandle = {
-            id,
-            done,
-            cancel: () => {
-                this.cancel(id);
-            },
-        };
-        return { external, resolve };
+    // Drop a flight from the key index, but only while it still holds the key: a duplicate may have
+    // opened a fresh request under it already.
+    #unregister(flight: Flight): void {
+        const { key } = flight;
+        if (key !== undefined && this.#flights.get(key) === flight)
+            this.#flights.delete(key);
     }
 
     #pump(): void {
-        while (
-            !this.#signalAborted &&
-            this.#active.size < this.#concurrency &&
-            this.#queue.length > 0
-        ) {
+        while (this.#active < this.#concurrency) {
             const item = this.#queue.shift();
             if (item === undefined) break;
-            if (this.#phase.get(item.id) !== 'queued') continue; // cancelled while queued
             this.#start(item);
         }
         this.#maybeDrained();
     }
 
-    #start(item: QueueItem): void {
-        this.#phase.set(item.id, 'active');
-        this.#opts.onItemStart?.(item.id);
-
-        const key = this.#dedupe ? this.#dedupeKey(item) : undefined;
-        const joined = key === undefined ? undefined : this.#shared.get(key);
-        // A follower shares the LEADER's controller rather than owning a dead one of its own: the
-        // group has a single request on the wire, so it has a single thing to abort — and if this
-        // follower is later promoted, its idle timer has to be able to reach it.
-        const ctrl = joined?.ctrl ?? new AbortController();
-        const active: Active = {
-            ctrl,
-            timer: undefined,
-            raw: undefined,
-            group: joined,
+    #start(item: Item): void {
+        const key = this.#opts.dedupe
+            ? shareKey(this.#sharedFor(item), item.config, item.explicitId)
+            : undefined;
+        const joined = key === undefined ? undefined : this.#flights.get(key);
+        const flight: Flight = joined ?? {
+            key,
+            ctrl: new AbortController(),
+            items: new Set(),
         };
-        this.#active.set(item.id, active);
-
-        let result: Promise<DownloadResult>;
-        if (joined !== undefined) {
-            // Follower: reuse the leader's in-flight fetch — no second request on the wire. It joins
-            // the ref count, so that fetch now outlives any ONE of its sharers cancelling.
-            joined.sharers.add(item.id);
-            result = joined.promise;
-        } else {
-            // The group this item OPENS, if it opens one. Held here rather than read back off
-            // `active.group`: that slot is cleared the moment THIS item leaves the ref count, and
-            // the group outlives it — a cancelled leader's request keeps streaming for whoever is
-            // left, so its bytes have to keep reaching them.
-            let opened: Shared | undefined;
-            const input: StitchInput = {
-                signal: ctrl.signal,
-                onProgress: (p: AdapterProgress) => {
-                    // Attributed to the group's CURRENT leader, read per chunk rather than
-                    // captured: a leader that cancels hands the group's progress — and the `idle`
-                    // window those chunks reset — to a survivor.
-                    if (p.direction === 'download')
-                        this.#onItemProgress(opened?.leader ?? item.id, p);
-                },
-            };
-            // Promise.resolve() subscribes to the COLD StitchResult (nothing runs until a handler
-            // attaches) and yields a real Promise to share for dedupe.
-            const promise = Promise.resolve(
-                download(this.#configFor(item, active))(input),
-            );
-            result = promise;
-            if (key !== undefined) {
-                const group: Shared = {
-                    key,
-                    promise,
-                    ctrl,
-                    sharers: new Set<DownloadId>([item.id]),
-                    leader: item.id,
-                };
-                opened = group;
-                active.group = group;
-                this.#shared.set(key, group);
-                // Unregister the KEY the instant the request settles, and ahead of any per-item
-                // handler — reactions run in registration order and this one is registered first,
-                // before the `result.then` below. A settled group must not still be joinable:
-                // #settle pumps the queue, so an item admitted by the very settlement that ended
-                // this fetch would otherwise inherit its finished blob — or its finished FAILURE —
-                // without ever reaching the wire. Dedupe coalesces requests IN FLIGHT; it is not a
-                // cache, and the boundary has to be crisp rather than a microtask wide.
-                const forget = (): void => {
-                    this.#unregister(group);
-                };
-                void promise.then(forget, forget);
-            }
-            this.#armIdle(item.id, active);
+        if (key !== undefined) this.#flights.set(key, flight);
+        flight.items.add(item);
+        item.flight = flight;
+        this.#active++;
+        try {
+            this.#opts.onItemStart?.(item.id);
+        } finally {
+            // Also when the callback throws: the item holds a slot, and others may have joined it.
+            // A follower reuses the request in flight, and one that nobody waits on any more
+            // (cancelled in the callback) is not sent.
+            if (!joined && flight.items.size > 0)
+                void this.#launch(flight, item);
         }
-
-        void result.then(
-            (data) => {
-                this.#settle(item.id, {
-                    id: item.id,
-                    status: 'fulfilled',
-                    data,
-                });
-            },
-            (err: unknown) => {
-                this.#onReject(item.id, err, active);
-            },
-        );
     }
 
-    #configFor(item: QueueItem, active: Active): Partial<StitchConfig> {
-        const userOnError =
-            item.config.hooks?.onError ?? this.#defaults.hooks?.onError;
+    /** Send a flight's one request, and settle every item that still waits on it when it ends. */
+    async #launch(flight: Flight, opener: Item): Promise<void> {
+        this.#armIdle(flight);
+        let resultOf: (id: DownloadId) => ItemResult;
+        try {
+            // Built inside the chain, so a config that throws rejects this item like any failure.
+            const data = await Promise.resolve().then(() =>
+                download(this.#configFor(opener, flight))({
+                    signal: flight.ctrl.signal,
+                    onProgress: (p: AdapterProgress) => {
+                        if (p.direction === 'download')
+                            this.#onProgress(flight, p);
+                    },
+                }),
+            );
+            // An adapter that reports no progress is only held to the size limit here.
+            this.#tooLarge(flight, data.blob.size);
+            if (flight.failure) throw flight.failure.error;
+            resultOf = (id) => ({ id, status: 'fulfilled', data });
+        } catch (err) {
+            const error = toStitchError(err);
+            const failure = flight.failure ?? {
+                error,
+                ...classifyFailure(error, flight.raw),
+            };
+            resultOf = (id) => ({ id, status: 'rejected', ...failure });
+        }
+        this.#clearIdle(flight);
+        // Ahead of any settlement: #settle pumps the queue, and an item it admits must not join a
+        // finished request. Dedupe coalesces requests IN FLIGHT; it is not a cache.
+        this.#unregister(flight);
+        for (const item of [...flight.items])
+            // A promise each, so that a callback that throws is reported as an unhandled rejection
+            // and the next item still settles.
+            void new Promise<void>((resolve) => {
+                this.#settle(
+                    item,
+                    item.cancelled
+                        ? { id: item.id, status: 'cancelled' }
+                        : resultOf(item.id),
+                );
+                resolve();
+            });
+    }
+
+    #configFor(item: Item, flight: Flight): Partial<StitchConfig> {
+        const own = flatConfig(item.config);
+        const shared = this.#sharedFor(item);
+        const inherited: Hooks = { ...shared.hooks, ...own.hooks };
         // Deliberately UNANNOTATED. The `hooks` config slot is `AtLeastOne<Hooks>` (P20, #507):
         // an all-optional `Hooks` annotation no longer satisfies it, because nothing in that type
         // proves a key is present. The inferred type does — `onError` is assigned right here, so it
         // comes back REQUIRED and the slot is met by construction rather than by assertion. The cost
         // is the inline callback losing its contextual parameter type, hence the explicit `ctx`.
         const hooks = {
-            ...this.#defaults.hooks,
-            ...item.config.hooks,
+            ...inherited,
             onError: (ctx: HookContext) => {
-                active.raw = ctx.error;
-                return userOnError?.(ctx);
+                flight.raw = ctx.error;
+                return inherited.onError?.(ctx);
             },
         };
-        return { ...this.#defaults, ...item.config, hooks };
+        return {
+            // The outer bound for an item whose config sets no `timeout` of its own.
+            timeout: { total: '1h' },
+            ...shared,
+            ...own,
+            ...guardShared(shared, own, this.#opts.trusted),
+            hooks,
+        };
     }
 
-    #onItemProgress(id: DownloadId, p: AdapterProgress): void {
+    /** The `defaults` under an item: without their fragments when the item sets `extends: undefined`. */
+    #sharedFor({ config }: Item): Partial<StitchConfig> {
+        const { defaults } = this.#opts;
+        return defaults?.extends !== undefined &&
+            config.extends === undefined &&
+            'extends' in config
+            ? Object.assign({}, defaults, { extends: undefined })
+            : this.#shared;
+    }
+
+    #onProgress(flight: Flight, p: AdapterProgress): void {
+        // The first member, read per chunk rather than captured: when it cancels out, the next one
+        // takes over the bytes of the request that outlives it.
+        const [leader] = flight.items;
+        if (leader === undefined || flight.failure) return;
+        const { loaded, total } = p;
+        if (total !== undefined) flight.total = total;
+        if (this.#tooLarge(flight, Math.max(loaded, total ?? 0))) return;
         const item: ItemProgress =
-            p.total !== undefined
-                ? { loaded: p.loaded, total: p.total }
-                : { loaded: p.loaded };
-        if (p.total !== undefined) this.#lastTotal.set(id, p.total);
-        this.#progress.item(id, item);
-        this.#resetIdle(id);
-        this.#opts.onItemProgress?.(id, item);
+            total !== undefined ? { loaded, total } : { loaded };
+        this.#progress.item(leader, item);
+        this.#armIdle(flight);
+        this.#opts.onItemProgress?.(leader.id, item);
         this.#emitProgress();
     }
 
-    #armIdle(id: DownloadId, active: Active): void {
-        if (this.#idle === undefined) return;
-        active.timer = this.#clock.setTimer(() => {
-            this.#onIdle(id);
-        }, this.#idle);
-    }
-
-    #resetIdle(id: DownloadId): void {
-        if (this.#idle === undefined) return;
-        const active = this.#active.get(id);
-        if (active === undefined) return;
-        this.#clearIdle(active);
-        active.timer = this.#clock.setTimer(() => {
-            this.#onIdle(id);
-        }, this.#idle);
-    }
-
-    #clearIdle(active: Active): void {
-        if (active.timer !== undefined) {
-            this.#clock.clearTimer(active.timer);
-            active.timer = undefined;
-        }
-    }
-
-    #onIdle(id: DownloadId): void {
-        const active = this.#active.get(id);
-        if (active === undefined) return;
-        // Raise it ONCE and keep the instance: it is both the abort reason (so a caller's own
-        // `hooks.onError` sees it) and the error the item settles with. Re-deriving a second one at
-        // settle time would be a copy, and P10's "same instance, no field only via `.cause`" is about
-        // the one the caller receives.
-        const stall = new DownloadIdleTimeoutError(this.#idle ?? 0);
-        this.#stalled.set(id, stall);
-        active.ctrl.abort(stall);
-    }
-
-    #onReject(id: DownloadId, err: unknown, active: Active): void {
-        if (this.#cancelled.has(id)) {
-            this.#settle(id, { id, status: 'cancelled' });
-            return;
-        }
-        // A stall settles with the DownloadIdleTimeoutError this batch raised, in person. The
-        // rejection `err` is the engine's flattening of that abort — a base StitchError that has
-        // already lost the class (and, with it, `idle`) — so reading the instance back off #stalled
-        // is what keeps `ItemResult.error` branchable by `instanceof` (P10).
-        const stall = this.#stalled.get(id);
-        if (stall !== undefined) {
-            this.#settle(id, {
-                id,
-                status: 'rejected',
-                error: stall,
+    #armIdle(flight: Flight): void {
+        this.#clearIdle(flight);
+        if (this.#idle > MAX_TIMER_MS) return;
+        flight.timer = this.#clock.setTimer(() => {
+            this.#cut(flight, {
+                error: new DownloadIdleTimeoutError(this.#idle),
                 retryable: true,
                 code: 'IDLE_TIMEOUT',
             });
-            return;
-        }
-        const error = toStitchError(err);
-        const { retryable, code } = classifyFailure(error, active.raw);
-        this.#settle(
-            id,
-            code !== undefined
-                ? { id, status: 'rejected', error, retryable, code }
-                : { id, status: 'rejected', error, retryable },
-        );
+        }, this.#idle);
     }
 
-    #settle(id: DownloadId, result: ItemResult): void {
-        if (this.#results.has(id)) return; // guard double-settle (dedupe / abort races)
-        this.#results.set(id, result);
-        this.#phase.set(id, 'settled');
-        // Leave the ref count without aborting anything. Reaching here still holding a group means
-        // the shared request itself finished (resolved, or rejected for everyone) — the cancel path
-        // detaches first, precisely so that it can decide whether the wire should die with the item.
-        this.#detach(id);
-        const active = this.#active.get(id);
-        if (active !== undefined) {
-            this.#clearIdle(active);
-            this.#active.delete(id);
+    #clearIdle(flight: Flight): void {
+        if (flight.timer !== undefined) this.#clock.clearTimer(flight.timer);
+    }
+
+    /** Whether `bytes` is over the limit; if so, the request is cut. */
+    #tooLarge(flight: Flight, bytes: number): boolean {
+        if (bytes <= this.#max) return false;
+        this.#cut(flight, {
+            error: new DownloadTooLargeError(this.#max),
+            retryable: false,
+            code: 'TOO_LARGE',
+        });
+        return true;
+    }
+
+    // End a request for a reason of the batch's own. One instance is both the abort reason (so a
+    // caller's own `hooks.onError` sees it) and the error every waiting item settles with.
+    #cut(flight: Flight, failure: NonNullable<Flight['failure']>): void {
+        flight.failure ??= failure;
+        this.#abort(flight, flight.failure.error);
+    }
+
+    #settle(item: Item, result: ItemResult): void {
+        if (item.result) return; // guard double-settle (cancel / abort races)
+        item.result = result;
+        const { flight } = item;
+        if (flight) {
+            flight.items.delete(item);
+            item.flight = undefined;
+            this.#active--;
         }
         if (result.status === 'fulfilled')
             this.#progress.fulfilled(
-                id,
+                item,
                 result.data.blob.size,
-                this.#lastTotal.get(id),
+                flight?.total,
             );
-        else this.#progress.dropped(id);
+        else this.#progress.dropped(item);
 
-        this.#handles.get(id)?.resolve(result);
-        this.#opts.onItemSettled?.(result);
-        this.#emitProgress();
-        this.#pump();
+        item.resolve(result);
+        // A callback that throws must not stop the queue.
+        try {
+            this.#opts.onItemSettled?.(result);
+        } finally {
+            try {
+                this.#emitProgress();
+            } finally {
+                this.#pump();
+            }
+        }
     }
 
     #emitProgress(): void {
-        this.#opts.onProgress?.(this.#progress.snapshot(this.#order.length));
+        this.#opts.onProgress?.(this.#progress.snapshot(this.#count));
     }
 
     #maybeDrained(): void {
-        if (this.#queue.length > 0 || this.#active.size > 0) return;
+        if (this.#queue.length > 0 || this.#active > 0) return;
+        this.#opts.signal?.removeEventListener('abort', this.#onAbort);
         const waiters = this.#drainWaiters;
         this.#drainWaiters = [];
         for (const resolve of waiters) resolve();

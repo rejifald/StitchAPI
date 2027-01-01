@@ -1,4 +1,4 @@
-import type { BatchProgress, DownloadId, ItemProgress } from './types';
+import type { BatchProgress, ItemProgress } from './types';
 
 import type { Clock } from 'stitchapi';
 
@@ -34,8 +34,8 @@ const RATE_HALF_LIFE_MS = 2_000;
  */
 export class ProgressAggregator {
     readonly #clock: Clock;
-    /** Live per-item progress for the currently-active items. */
-    readonly #live = new Map<DownloadId, ItemProgress>();
+    /** Live per-item progress for the currently-active items, by whatever the caller tells them apart by. */
+    readonly #live = new Map<unknown, ItemProgress>();
     /** Sum of fulfilled items' final byte counts. */
     #doneBytes = 0;
     /** Sum of fulfilled items' known totals. */
@@ -56,18 +56,18 @@ export class ProgressAggregator {
     }
 
     /** An active item reported a chunk. */
-    item(id: DownloadId, p: ItemProgress): void {
+    item(key: unknown, p: ItemProgress): void {
         // The batch's first byte anchors the first reading at (now, 0 bytes), so a single-snapshot
         // batch still reports the plain since-first-byte average — there is nothing else to say yet.
         if (this.#readAt === undefined && p.loaded > 0)
             this.#readAt = this.#clock.now();
-        this.#live.set(id, p);
+        this.#live.set(key, p);
         if (p.total === undefined) this.#anyIndeterminate = true;
     }
 
     /** An item fulfilled with `bytes` (and, when the server declared one, its `total`). */
-    fulfilled(id: DownloadId, bytes: number, total: number | undefined): void {
-        this.#live.delete(id);
+    fulfilled(key: unknown, bytes: number, total: number | undefined): void {
+        this.#live.delete(key);
         this.#doneBytes += bytes;
         if (total !== undefined) this.#doneTotal += total;
         else this.#anyIndeterminate = true;
@@ -75,15 +75,15 @@ export class ProgressAggregator {
     }
 
     /** An item failed or was cancelled — its partial bytes are discarded from the aggregate. */
-    dropped(id: DownloadId): void {
+    dropped(key: unknown): void {
         // Those bytes leave `loaded`, so the rate baseline has to leave with them. Without this the
         // cliff would be charged against the interval as if the healthy siblings had gone backwards,
         // and their real progress in that interval would be swallowed. Discounting the baseline by
         // exactly what the drop removed makes a dropped item cost the rate precisely what a stalled
         // one does: nothing.
-        const partial = this.#live.get(id)?.loaded ?? 0;
+        const partial = this.#live.get(key)?.loaded ?? 0;
         this.#readLoaded = Math.max(0, this.#readLoaded - partial);
-        this.#live.delete(id);
+        this.#live.delete(key);
         this.#completed += 1;
     }
 

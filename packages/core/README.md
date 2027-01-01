@@ -730,6 +730,8 @@ const { blob, filename } = await getReport({
 });
 ```
 
+`filename` is one bare name, never a path, but the server chooses it: check the extension before you write it to disk.
+
 ### LLM and shell
 
 > **Experimental.** `stitchapi/llm` and `@stitchapi/shell` ship in the 1.x line but may change shape or behaviour in a minor release, with each change and its migration listed in the changelog. [Stability](https://stitchapi.dev/docs/reference/stability) says what that means and how a surface graduates.

@@ -189,9 +189,10 @@ blessed `*Config` types — R6's filter), so the blessed resolved internals sit 
 name** rather than on a hand-kept skip list. `*Threshold` is flagged outright, having no
 carve-out to check against. A `max` cap — bare or prefixed, since the sweep record above fixed
 both — is flagged unless it is on the rule's allow-list of **verified magnitude ceilings**,
-which is three entries today: `BackoffOptions.max` (a delay), `ServeBodyOptions.max` and
-`ShellBufferOptions.max` (byte caps). Each carries its one-line reason, so a new `max` forces a
-written magnitude-or-count judgement rather than passing by resemblance to those three.
+which is six entries today: `BackoffOptions.max` (a delay), and `ServeBodyOptions.max`,
+`ShellBufferOptions.max`, `DownloadBodyOptions.max`, `McpResultOptions.max` and
+`StitchToolResultOptions.max` (byte caps). Each carries its one-line reason, so a new `max` forces
+a written magnitude-or-count judgement rather than passing by resemblance to those six.
 
 Note what the allow-list does **not** contain: the `chars` caps. A count of UTF-16 code units
 is a **count**, so `trace.body.chars` and `stream.buffer.chars` are bare nouns and never a

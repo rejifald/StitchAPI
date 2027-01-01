@@ -13,6 +13,11 @@ npm release are grouped under the in-development version that introduced them.
 
 ### Added
 
+- **`@stitchapi/download`: `body`, `trusted`, `DownloadManager.forget()` and `DownloadTooLargeError`.**
+  `body` limits the size of one item's response (`'50mb'` ≡ `{ max: '50mb' }`); an item over it
+  rejects with a `DownloadTooLargeError`, code `TOO_LARGE`. `trusted` lists the origins, besides
+  that of `defaults.baseUrl`, that receive the shared `auth` and `headers`. `forget(id)` releases a
+  settled item and its `Blob` from a long-lived manager, and `forget()` releases every settled item.
 - **The MCP server and `@stitchapi/vercel-ai` can refuse a result too large for the model.**
   ([#990](https://github.com/rejifald/StitchAPI/issues/990)) Set `result: '64kb'` (or
   `{ max: '64kb' }`) on `createMcpServer` / `serveStdio`'s `server` options or on `stitchTool`, or
@@ -68,6 +73,23 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): `@stitchapi/download` sends the `auth` and `headers` of `defaults` only to the
+  origin of `defaults.baseUrl`.** An item on another origin is requested without them, apart from
+  `accept`, `accept-language`, `content-language` and `content-type`. Migration: list further
+  origins in `trusted`, or set the credential on the item. With no absolute `baseUrl` in `defaults`,
+  `trusted` is required, and the batch warns when it is missing.
+- **BREAKING (pre-GA): every `@stitchapi/download` item is limited by default.** `idle` is `'5m'`,
+  `body` is `'1gb'`, and an item with no `timeout` gets `{ total: '1h' }`. Migration: set your own
+  value. For no limits at all, set `idle: Infinity` and `body: Infinity` on the batch and
+  `timeout: { total: Infinity }` (or `timeout: undefined`) in `defaults`.
+- **BREAKING (pre-GA): `@stitchapi/download` item ids and dedupe keys.** The default `id` is the
+  URL without its userinfo and secret query values, so read it off the handle or the result, or set
+  your own. `dedupe` shares a request only when the items' own `headers` are equal and their `auth`,
+  `adapter` and other objects are the same instance, whatever their `id`. An `id` never matches
+  a URL, nor `1` the id `'1'`.
+- **`stitchapi/download`: `filename` is always one bare name.** Directories, a drive prefix and
+  control characters are removed, and `.` or `..` counts as no name, so the URL's last segment is
+  used instead. Migration: choose the directory yourself.
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and
@@ -289,6 +311,14 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Fixed
 
+- **`stitchapi/download` reads the file name only from the `filename` parameters of
+  `Content-Disposition`.** A parameter whose name only ends in `filename`, or whose quoted value
+  contains `filename=`, doesn't count, and `\"` inside a quoted name is unescaped.
+- **`@stitchapi/download`: two items never share an id, and a finished batch leaves no trace on its
+  signal.** A generated id skips the ones in use, and the `signal` listener is removed when the queue
+  drains. An item whose config throws rejects on its own and frees its slot, and a callback that throws
+  stops neither the queue nor another item. Every item that shares a stalled request settles with the
+  `DownloadIdleTimeoutError`. An item's `extends` fragments win over `defaults`, as its other fields do.
 - **`cache` on a streaming stitch is announced.** A `sse` or `stream` stitch with `cache` set, its
   own or a seam's, now emits one `progress` event per run with phase `cache` and detail
   `bypass: streaming response`. It emitted nothing. The stream is still not cached.
