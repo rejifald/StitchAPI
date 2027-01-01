@@ -81,6 +81,11 @@ run recovers on a retry. A run that fails after a good response (a contract
 violation, a GraphQL `errors` payload) is `ERROR` while its attempt stays
 `UNSET`.
 
+A run whose consumer stops reading, such as a `break` out of `.stream()`, exports
+at that moment with status `UNSET`. A sink holds at most 10,000 unfinished runs:
+one more exports the oldest as `ERROR`, with the description
+`over 10000 open runs`.
+
 The description is left off when the span already says it: a 4xx/5xx is on
 `error.type` (and, on an attempt, `http.response.status_code`), so the engine's
 `HTTP 503` / `status 503` / `refresh` messages are not repeated. A timeout's

@@ -215,13 +215,37 @@ field: `buffer: 4_000_000` ≡ `buffer: { chars: 4_000_000 }`.
 The cap counts characters of the **decoded text**, not bytes off the socket, so it is not
 meaningful for `decode: 'bytes'` (raw and unbuffered).
 
+### stream.retain
+
+A streaming run keeps every chunk it delivers, because its final result is the array of
+all of them. That holds for `.stream()` too, whose `result` event carries the same array,
+so memory grows for as long as the server sends. An awaited stream has no default cap
+on how much it collects. For a feed with no end, or one too large
+to hold, set `retain: false` and read the deltas:
+
+```ts
+import { sse } from 'stitchapi/sse';
+
+const ticks = sse({
+    url: 'https://api.example.com/ticks',
+    stream: { retain: false }, // each event is a delta, and none is kept
+});
+
+for await (const ev of ticks.stream()) {
+    if (ev.type === 'delta') console.log(ev.chunk);
+}
+```
+
+The final result is then `[]`, so `await` tells you only that the stream finished.
+
 Opening a stream works like any other request: [auth](/docs/guides/auth/oauth2) (including
 a token refresh on `401`), [`retry`](/docs/guides/resilience/retry),
 [`timeout`](/docs/guides/resilience/timeout),
 [`circuit`](/docs/guides/resilience/circuit-breaker) and
 [`throttle`](/docs/guides/resilience/throttle) all apply until the response headers
 arrive. None of them applies to the live body, which only the caller's `signal`
-ends. One difference: opening a stream **charges the rate limiter** but **never
+ends: there is no idle timeout, so a server that goes quiet keeps the stream open. One
+difference: opening a stream **charges the rate limiter** but **never
 holds a concurrency slot**, so a long-lived connection can't pin a
 [seam](/docs/concepts/the-seam)'s concurrency budget.
 
@@ -235,7 +259,8 @@ emits no such event.
 
 A streaming surface has no single response body, so an `output` contract
 validates **each `delta` before it is emitted** — never the collected array. A
-value that fails the schema fails the stream and is never delivered; soft
+value that fails the schema, or that the schema throws on, fails the stream: it is
+never delivered, and [`sse.reconnect`](#resumable-sse--ssereconnect) does not ask for it again. Soft
 drift (a coerced or undeclared field) surfaces as a leveled `drift` finding
 and the value still flows, so a `.stream()` consumer only ever sees values
 that passed the contract.

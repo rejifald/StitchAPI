@@ -37,9 +37,17 @@ fragment are flattened first, so a base can itself extend another base.
 
 Layers are deep-merged left to right, and **later layers win** — the stitch's own
 inline fields are the last layer, so they override everything they extend.
-Two exceptions: hooks **chain** instead of overwriting (every layer's
-`onRequest`/`onResponse`/`onError`/`onRetry` runs), and `store` is taken from the
-last layer that sets one.
+Two exceptions:
+
+- **Hooks chain** instead of overwriting: every layer's
+  `onRequest`/`onResponse`/`onError`/`onRetry` runs.
+- **A slot that holds one object is taken whole** from the last layer that sets it:
+  `output`, each slot of `input` (`body`, `query`, …), `auth`, `store`, `vault`, `kind`,
+  `clock` and a custom `trace` sink. A child's `output` schema replaces the inherited one
+  and shares nothing with it. That includes [`drift()`](/docs/guides/validation/drift):
+  its options come with its schema, so repeat them where you replace it.
+
+A slot left out, or set to `undefined`, is inherited.
 
 <Callout type="info">
     A fragment is just a plain object you drop into `extends`. For a whole

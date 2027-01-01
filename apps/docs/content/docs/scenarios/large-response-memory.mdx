@@ -1,6 +1,6 @@
 ---
 title: 'The export that eats the heap'
-description: 'The NDJSON decoder is genuinely O(1) — and the engine retains every chunk one line later, so neither await nor .stream() is memory-bounded.'
+description: 'The NDJSON decoder is genuinely O(1), and the engine keeps every chunk for the final result unless you set stream.retain to false.'
 prerequisites: ['/docs/reference/surfaces', '/docs/concepts/event-stream']
 ---
 
@@ -33,21 +33,35 @@ just dies, usually after a dataset crossed a threshold nobody was watching.
 of retained heap for 1,000,000 rows and 214 MB of wire**, moving less than 15% across a 1000×
 change in workload. That is the real thing.
 
-**And the engine retains every chunk one line later.** Through `runStreaming` the same decoder
-is linear — 3.5 MB → 30.2 MB from 10k to 100k rows — because every delta is pushed onto an
+**By default the engine keeps every chunk.** Through `runStreaming` the same decoder is
+linear — 3.5 MB → 30.2 MB from 10k to 100k rows — because every delta is pushed onto an
 accumulator so the terminal `result` can mirror the whole spine.
 
 <Callout type="error">
-    **`.stream()` is not a memory fix.** Measured: **30.2 MB iterating vs 33.5
-    MB awaiting** — the same number twice. The accumulator is *inside* the
-    generator both accessors drain, and no option disables it. The engine's own
-    code comment recommends reading incrementally via `.stream()` for exactly
-    this reason; the measurement says that mitigation doesn't work.
+    **`.stream()` alone is not a memory fix.** Measured: **30.2 MB iterating vs
+    33.5 MB awaiting** — the same number twice. The accumulator is *inside* the
+    generator both accessors drain.
 </Callout>
 
-So the seam that does work is `Surface.stream` — not to replace the decoding, which is already
-O(1), but because the engine retains whatever that hook _yields_. Yield one small receipt per
-batch instead of one row per row:
+**`retain: false` turns the accumulator off.** Each row is delivered and let go, and the final
+result is `[]`:
+
+```ts
+const rows = stream({
+    url: 'https://api.vendor.com/export.ndjson',
+    stream: { decode: 'ndjson', retain: false },
+});
+
+for await (const ev of rows.stream()) {
+    if (ev.type === 'delta') await writeToDb(ev.chunk);
+}
+```
+
+**Measured:** **0.3 MB retained at 1,000 rows and at 100,000**, where the same run with the
+default kept 35.3 MB. (Node v24.14.1, arm64 macOS.)
+
+To write in batches, put the batching in `Surface.stream`. The engine keeps whatever that hook
+_yields_, so yield one small receipt per batch instead of one row per row:
 
 ```ts
 const rows = stitch({
@@ -89,24 +103,24 @@ compaction floor of its own, so emitted elements are released as they close.
     elsewhere; the shapes don't.)
 </Callout>
 
-What the fix does not change: through the engine, `decode: 'json'` now costs exactly what
-`ndjson` costs — 30.2 MB at 100,000 rows either way — because the accumulator above it still
-retains every element. The decoder stopped buffering; the engine hasn't. What it does change:
+Through the engine, `decode: 'json'` costs exactly what `ndjson` costs: 30.2 MB at 100,000
+rows with the default, because the accumulator above it keeps every element, and flat with
+`retain: false`. What the fix also changes:
 the batched seam above no longer depends on being offered NDJSON — over one 100,000-row array
 the same surface runs at **1.4 MB**, where it used to pay 19 MB for the decoder's buffer
 sitting upstream of the seam.
 
 ## What StitchAPI does not solve here
 
-1. **No memory-bounded path is reachable from config alone.** Every decoder × every accessor is
-   O(N) through the engine.
+1. **Bounded memory is opt-in.** Every decoder × every accessor is O(N) through the engine until
+   you set `retain: false`.
 2. **No size guard, threshold, warning or event on the buffered path.** A 21 MB response emits
    the same four events a 40-byte one does. When the wall arrives it is V8's: 400,000 rows under
    a 96 MB ceiling gave `FATAL ERROR: … JavaScript heap out of memory`, **exit 134** — no
    catchable error, no `error` event, no `finally`.
 3. **`stream.buffer.chars` is a malformed-input guard, not a budget.** It bounds one line or one
    un-closed value — 20,000 well-formed rows streamed cleanly through a **1,000-character** cap
-   while the engine accumulated all 20,000. On a buffered stitch it typechecks and is **inert**.
+   while the engine, on its default, accumulated all 20,000. On a buffered stitch it typechecks and is **inert**.
 4. **`pick` and `transform` are silently inert on a stream** — `transform` called **zero** times
    over 200 deltas. No `info`, no drift finding, no throw. A stitch that carries them and is
    later switched to `kind: stream` keeps compiling and quietly stops reshaping.

@@ -6,6 +6,8 @@
 import { stitch } from '../src';
 import type { StitchEvent, TraceContext, TraceSink } from '../src';
 import { all, any, race } from '../src/pipe';
+import type { Composable, Member } from '../src/pipe';
+import { stream } from '../src/stream';
 
 interface Res {
     status: number;
@@ -197,4 +199,171 @@ test('all: members run as sibling child runs of one parent (trace fan)', async (
     expect(a.ctx.parentSpanId).toBeDefined();
     expect(a.ctx.parentSpanId).toBe(b.ctx.parentSpanId); // same parent — the group run
     expect(a.ctx.traceId).toBe(b.ctx.traceId); // one trace tree
+});
+
+// A caller's signal that knows how many listeners it holds.
+const counted = (signal = new AbortController().signal) => {
+    const listening = new Set<EventListener>();
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    // A listener bound to a `signal` option is dropped when that one aborts.
+    signal.addEventListener = ((
+        type: string,
+        fn: EventListener,
+        opts?: AddEventListenerOptions,
+    ) => {
+        listening.add(fn);
+        opts?.signal?.addEventListener('abort', () => listening.delete(fn));
+        add(type, fn, opts);
+    }) as typeof signal.addEventListener;
+    signal.removeEventListener = ((type: string, fn: EventListener) => {
+        listening.delete(fn);
+        remove(type, fn);
+    }) as typeof signal.removeEventListener;
+    return { signal, listening: () => listening.size };
+};
+
+// A long-lived signal shared by many calls (a page's, a server's shutdown) must not collect a
+// listener per call, however the group ends.
+describe('the caller signal keeps no listener once the group has settled', () => {
+    test.each([
+        ['all', () => all({ a: ok(1), b: ok(2) })],
+        ['all (array form)', () => all([ok(1), ok(2)])],
+        ['any', () => any([ok(1), ok(2)])],
+        ['race', () => race([ok(1), ok(2)])],
+    ])('%s: when it succeeds', async (_name, make) => {
+        const c = counted();
+        await make()({ signal: c.signal });
+        expect(c.listening()).toBe(0);
+    });
+
+    test('all: when a member fails', async () => {
+        const c = counted();
+        await expect(
+            all([boom(), ok(1)])({ signal: c.signal }),
+        ).rejects.toThrow();
+        expect(c.listening()).toBe(0);
+    });
+});
+
+// A group settles once, and its members may still fail after that. None of those failures is the
+// caller's to handle, whatever the member is.
+describe('no member leaves an unhandled rejection', () => {
+    const late = () =>
+        new Promise<never>((_resolve, reject) => {
+            setTimeout(() => {
+                reject(new Error('late'));
+            }, 5);
+        });
+    const pause = (ms: number) =>
+        new Promise<void>((resolve) => {
+            setTimeout(resolve, ms);
+        });
+    // Sends one line, stays open for a while, then breaks off.
+    const brokenBody = () => {
+        let sent = false;
+        return new ReadableStream<Uint8Array>({
+            async pull(controller) {
+                if (sent) await late();
+                sent = true;
+                controller.enqueue(new TextEncoder().encode('a\n'));
+            },
+        });
+    };
+    // A member typed by its brand alone, as a hand-written one is.
+    const branded = (run?: () => Promise<unknown>) =>
+        Object.assign(async () => undefined, {
+            __composable: true as const,
+            ...(run && { __runWith: run }),
+        });
+    const members: Record<string, () => Member> = {
+        'a stitch': () => blocker().s,
+        'a stitch that ignores the signal': () =>
+            stitch({ url: 'http://x/late', adapter: late }),
+        'a stream': () =>
+            stream({
+                url: 'http://x/stream',
+                stream: 'lines',
+                adapter: async () => ({
+                    status: 200,
+                    headers: {},
+                    body: brokenBody(),
+                }),
+            }),
+        'a nested group': () => all([blocker().s, boomAfter(2)]),
+        'a plain function': () => branded(),
+        'a function that throws at once': () =>
+            branded(() => {
+                throw new Error('at once');
+            }),
+        'a function that rejects late': () => branded(late),
+    };
+    type Group = (m: Member[]) => Composable<unknown>;
+    const groups: Record<string, Group> = {
+        all: (m) => all(m),
+        any: (m) => any(m),
+        race: (m) => race(m),
+    };
+    // What happens around the group's own decision.
+    const deciders: (() => Member)[] = [
+        () => ok(1),
+        boom,
+        () => okAfter(2, 1),
+        () => blocker().s,
+    ];
+    const aborts = ['before', 'at once', 'during', 'after'] as const;
+
+    test.each(
+        Object.keys(groups).flatMap((group) =>
+            Object.keys(members).map((member) => [group, member] as const),
+        ),
+    )('%s with %s', async (group, member) => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => unhandled.push(reason);
+        process.on('unhandledRejection', onUnhandled);
+        try {
+            const cases = aborts.flatMap((when) =>
+                deciders.flatMap((decider) =>
+                    [false, true].map((memberFirst) => ({
+                        when,
+                        decider,
+                        memberFirst,
+                    })),
+                ),
+            );
+            const held = await Promise.all(
+                cases.map(async ({ when, decider, memberFirst }) => {
+                    const ctrl = new AbortController();
+                    const c = counted(ctrl.signal);
+                    const odd = members[member]!();
+                    const pair = memberFirst
+                        ? [odd, decider()]
+                        : [decider(), odd];
+                    if (when === 'before') ctrl.abort();
+                    const run = groups[group]!(pair)({
+                        signal: c.signal,
+                    }).catch(() => undefined);
+                    if (when === 'at once') ctrl.abort();
+                    if (when === 'during') {
+                        await pause(1);
+                        ctrl.abort();
+                    }
+                    // Nothing else ends a group in which every member waits.
+                    const stop = setTimeout(() => {
+                        ctrl.abort();
+                    }, 20);
+                    await run;
+                    clearTimeout(stop);
+                    const left = c.listening();
+                    ctrl.abort();
+                    return left;
+                }),
+            );
+            await pause(20);
+            expect(unhandled).toEqual([]);
+            expect(held.every((n) => n === 0)).toBe(true);
+        } finally {
+            process.off('unhandledRejection', onUnhandled);
+        }
+    });
 });

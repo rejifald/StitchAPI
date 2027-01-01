@@ -33,6 +33,7 @@ import type {
     DriftFinding,
     DriftSpec,
     PaginateOptions,
+    ReconnectOptions,
     ResolvedStitchConfig,
     RunContext,
     StitchEvent,
@@ -48,6 +49,7 @@ import {
     expandPath,
     getPath,
     hex,
+    isObj,
     isSafeMethod,
     joinUrl,
     newRunContext,
@@ -604,6 +606,13 @@ async function validateInput(
     return out;
 }
 
+// The `output` contract's drift() spec, when it is one. The probe cast keeps `__kind` `unknown`, so
+// this is a real comparison — not an always-true check against the `'drift'` literal.
+const driftOf = ({ output }: ResolvedStitchConfig): DriftSpec | undefined =>
+    (output as { __kind?: unknown } | undefined)?.__kind === 'drift'
+        ? (output as DriftSpec)
+        : undefined;
+
 // Validate ONE value against the output schema (ADR 0015). On success returns the PARSED value —
 // coerced, defaulted, stripped — so the result matches the declared contract; on failure returns the
 // hard `error`/`invalid` findings that fail the call. Natural variance an honest schema permits
@@ -612,17 +621,15 @@ async function validateValue(
     cfg: ResolvedStitchConfig,
     value: unknown,
 ): Promise<{ value: unknown; errors: DriftFinding[] }> {
-    const out = cfg.output;
-    if (!out) return { value, errors: [] };
-    // Probe cast keeps `__kind` `unknown`, so this is a real comparison — not an always-true
-    // check against the `'drift'` literal (the idiom used by `outputSchemaSource`).
-    const isDrift = (out as { __kind?: unknown }).__kind === 'drift';
-    const validator: Validator = isDrift
-        ? (out as DriftSpec).schema
-        : (out as Validator);
+    if (!cfg.output) return { value, errors: [] };
+    const validator = driftOf(cfg)?.schema ?? (cfg.output as Validator);
     const r = await validator.validate(value);
     if (r.ok) return { value: r.value, errors: [] };
-    return { value, errors: validationErrors(r.issues) };
+    // The verdict is `ok`. A validator that rejects without saying why still rejects.
+    const why = r.issues.length
+        ? r.issues
+        : [{ path: [], message: 'validation failed' }];
+    return { value, errors: validationErrors(why) };
 }
 
 // Buffered output check: validate `raw` (→ the parsed value), then — when wrapped in `drift()` — diff
@@ -633,16 +640,15 @@ async function validateOutput(
     cfg: ResolvedStitchConfig,
     raw: unknown,
 ): Promise<{ value: unknown; findings: DriftFinding[] }> {
-    const out = cfg.output;
-    if (!out) return { value: raw, findings: [] };
-    const { value: validated, errors } = await validateValue(cfg, raw);
-    if (errors.length) return { value: raw, findings: errors };
-    if ((out as { __kind?: unknown }).__kind === 'drift')
-        return {
-            value: validated,
-            findings: classifyDiff(raw, validated, (out as DriftSpec).options),
-        };
-    return { value: validated, findings: [] };
+    const { value, errors } = await validateValue(cfg, raw);
+    const spec = driftOf(cfg);
+    return {
+        value,
+        findings:
+            spec && !errors.length
+                ? classifyDiff(raw, value, spec.options)
+                : errors,
+    };
 }
 
 // `timeout.total` is a WALL-CLOCK budget for the whole logical call: every attempt,
@@ -1173,14 +1179,28 @@ export function mergeInput(a: StitchInput, b: StitchInput): StitchInput {
     return merged;
 }
 
-// Surface each finding, and say whether one of them fails the run.
+// How many findings one response is reported with. The response decides how many there are, and each
+// one is an event: a line in a trace file, a span event, an entry in `.inspect()`.
+const MAX_FINDINGS = 100;
+
+// Surface each finding, and say whether one of them fails the run. Past the cap one more finding
+// stands for the rest: their number, at the level of the most serious one.
 function* report(findings: DriftFinding[]): Generator<StitchEvent, boolean> {
-    let fatal = false;
-    for (const finding of findings) {
-        yield { type: 'drift', finding, at: now() };
-        if (finding.level === 'error') fatal = true;
-    }
-    return fatal;
+    const shown = findings.slice(0, MAX_FINDINGS);
+    const rest = findings.slice(MAX_FINDINGS);
+    const top =
+        rest.find((f) => f.level === 'warn') ??
+        rest.find((f) => f.level === 'info') ??
+        rest[0];
+    if (top)
+        shown.push({
+            level: top.level,
+            path: '',
+            change: top.change,
+            detail: `${rest.length} more findings`,
+        });
+    for (const finding of shown) yield { type: 'drift', finding, at: now() };
+    return findings.some((f) => f.level === 'error');
 }
 
 /** One buffered response, reshaped by `transform` and `pick` but not yet held to the contract. */
@@ -1370,13 +1390,8 @@ async function ensureCache(rt: Runtime): Promise<CacheController | null> {
 // Falls back to the wrapper itself when no source was recorded — that is simply un-fingerprintable
 // (a custom Validator/predicate), which the resolver handles by refusing or re-validating.
 function outputSchemaSource(cfg: ResolvedStitchConfig): unknown {
-    const out = cfg.output;
-    if (!out) return undefined;
-    // Cast to a probe shape (not `DriftSpec`) so `__kind` stays `unknown` — a real comparison, not
-    // an always-true one against the `'drift'` literal.
-    const isDrift = (out as { __kind?: unknown }).__kind === 'drift';
-    const validator = isDrift ? (out as DriftSpec).schema : out;
-    return (validator as { schema?: unknown }).schema ?? validator;
+    const validator = driftOf(cfg)?.schema ?? cfg.output;
+    return (validator as { schema?: unknown } | undefined)?.schema ?? validator;
 }
 
 // The resolved request the cache key is derived from. The principal it scopes by is sourced from
@@ -1486,9 +1501,9 @@ function surfaceErrEvt(
 // backoff through the surface's generic hooks and the reconnect policy through one config accessor.
 // It charges the rate gate at every open (each reconnect is a fresh request) but takes NO concurrency
 // slot (a rate-only acquire, never released), so a long-lived connection can never pin a seam's
-// concurrency budget (Decision 12). The await/`consume` path resolves to the COLLECTED array of
-// every emitted chunk ACROSS reconnects — the terminal `result` mirrors the whole delta spine (Stage
-// 5 sub-decision); `.stream()` yields the chunks incrementally and buffers nothing. transform/pick
+// concurrency budget (Decision 12). The terminal `result` carries the COLLECTED array of every
+// emitted chunk ACROSS reconnects (Stage 5 sub-decision), which is what an `await` resolves to, unless
+// `stream.retain` is `false`: then no chunk is kept once its `delta` is out. transform/pick
 // reshape a whole buffered body and are NOT applied here; the `output` contract, by contrast,
 // validates each chunk before its `delta` is emitted (per-`delta`, via the surface's `contractValue`
 // hook — ADR 0005 Addendum) and keeps firing across reconnects, snapshot-drift omitted.
@@ -1517,7 +1532,7 @@ async function* runStreaming(
     // known once a token has actually been read off a delta, which is why the reconnect decision
     // below tests `lastToken` and not this flag alone.
     const policy = resolveReconnect(cfg);
-    const canResume = policy.enabled && !!resumeToken && !!applyResume;
+    const canResume = !!resumeToken && !!applyResume;
 
     // State carried ACROSS reconnects: the await/`.stream()` result is the whole delta spine, and a
     // reconnect inherits the prior connection's last resume token (sse → the `Last-Event-ID` to
@@ -1525,6 +1540,7 @@ async function* runStreaming(
     // it persists too, so a server `retry:` seen on an earlier connection still paces a later
     // reconnect until the server sends a new one.
     const chunks: unknown[] = [];
+    let delivered = false as boolean; // set in `openAndDecode`, where narrowing does not look
     let lastToken: string | undefined;
     let lastRetryMs: number | undefined;
     let lastStatus = 200; // status of the most recent successful open (for the terminal `result`)
@@ -1572,71 +1588,62 @@ async function* runStreaming(
         // delivered or collected) while a `watch` finding warns and the delta still flows.
         // `contractValue` picks the part to validate (sse → the event `data`), default the whole
         // chunk; matches the buffered path's drift→error handling in `settle`.
+        let drop = true; // what a throw below means: the body broke off mid-stream
         try {
             for await (const chunk of streamHook(res, cfg)) {
                 // A caller that aborted after the PREVIOUS delta must not have this one delivered,
                 // even though it already arrived off the transport — under load, the next chunk is
                 // often decoded before the abort reaches the transport's own read, so relying on
                 // that read to throw is a race, not a contract. Checked first, above every other
-                // effect below (token bookkeeping, drift, `chunks.push`, the `delta` yield), so an
-                // aborted chunk leaves no trace in either the awaited result or `.stream()`, and
-                // `lastToken` never advances past data nobody received.
+                // effect below (drift, token bookkeeping, `chunks.push`, the `delta` yield), so an
+                // aborted chunk leaves no trace in either the awaited result or `.stream()`.
                 //
                 // THROW, not break: a plain loop exit falls through to the clean finish, which ends
                 // in `done.ok === true`. An abort must end in error+done, so it throws the same error
                 // the transport would have (just earlier and deterministically); the `catch` below
                 // turns it into a drop exactly as it does a genuine transport-level AbortError.
                 if (baseReq.signal?.aborted) throw abortReason(baseReq.signal);
-                // Track the resume token / server backoff off each delta (sse → `id` / `retry`) so a
-                // later drop resumes from here. Unchanged when the surface isn't resumable (no hook).
-                const tok = resumeToken?.(chunk);
-                if (tok !== undefined) lastToken = tok;
-                // Parsed, not read raw: the hook takes the canonical duration form (P17), so a
-                // surface may return `'1.5s'`. An unparseable token parses to `undefined` and
-                // leaves the previous value standing — the same fall-through `after` gets (#609).
+                // The server backoff off each delta (sse → `retry`). Parsed, not read raw: the hook
+                // takes the canonical duration form (P17), so a surface may return `'1.5s'`. An
+                // unparseable token parses to `undefined` and leaves the previous value standing —
+                // the same fall-through `after` gets (#609).
                 const ret = parseDuration(resumeRetry?.(chunk));
                 if (ret !== undefined) lastRetryMs = ret;
 
                 if (cfg.output) {
+                    // A value the contract refuses, by a violation or by a throw, ends the stream:
+                    // the connection is fine, and reopening it could not help.
+                    drop = false;
                     const target = cfg.kind.contractValue
                         ? cfg.kind.contractValue(chunk)
                         : chunk;
-                    let checked: Awaited<ReturnType<typeof validateValue>>;
-                    try {
-                        checked = await validateValue(cfg, target);
-                    } catch (e) {
-                        // Still a drop, like anything else that throws mid-stream.
-                        return { ...callbackFailed(run, e), drop: true };
-                    }
-                    if (yield* report(checked.errors))
+                    const { errors } = await validateValue(cfg, target);
+                    if (yield* report(errors))
                         return {
                             ok: false,
                             error: contractViolationEvt(run, res.status),
-                            drop: false,
+                            drop,
                         };
+                    drop = true;
                 }
-                // MEMORY NOTE: every chunk is accumulated so the awaited/`.stream()` result can
-                // mirror the whole delta spine across reconnects (Stage 5 sub-decision). This means
-                // `chunks` grows for the life of the connection — an UNBOUNDED/infinite stream grows
-                // memory without limit. A consumer of an unbounded stream should read the `delta`
-                // events incrementally (via `.stream()`) and MUST NOT rely on the accumulated final
-                // result; awaiting such a stitch to completion is intentionally not memory-bounded.
                 // Re-checked here, not only at loop entry: with an `output` contract set, the
                 // validation above is an AWAIT, so an abort can land AFTER the entry guard and
                 // before this point — and the chunk would still be collected and delivered, the
                 // same defect displaced by one await. Found by review with a validator that
                 // aborted as a side effect; the regression test pins exactly that shape.
-                //
-                // `lastToken` may already have advanced for a chunk dropped here. That is
-                // unobservable: it is read only by the reconnect path (`applyResume` on a reopen,
-                // and `recoverable` below), and an aborted stream never reopens — the reconnect
-                // predicate disqualifies it outright.
                 if (baseReq.signal?.aborted) throw abortReason(baseReq.signal);
-                chunks.push(chunk);
+                // The resume point (sse → `id`) moves only here, with a chunk that is delivered: a
+                // reopen must not skip one the consumer never got.
+                const tok = resumeToken?.(chunk);
+                if (tok !== undefined) lastToken = tok;
+                delivered = true;
+                // MEMORY NOTE: kept for the final result, so `chunks` grows for as long as the server
+                // sends, for a `.stream()` consumer too. `stream.retain: false` is the way out.
+                if (cfg.stream?.retain !== false) chunks.push(chunk);
                 yield { type: 'delta', chunk, at: now() };
             }
         } catch (e) {
-            return { ok: false, error: errEvt(run, e), drop: true }; // the body threw mid-stream
+            return { ...callbackFailed(run, e), drop };
         }
         // The body ran out. A clean close is the stream saying it is DONE, not a failure to paper
         // over: the loop finalizes with what we collected rather than asking for it again (#640).
@@ -1675,7 +1682,7 @@ async function* runStreaming(
                 !failed.drop ||
                 relay.signal.aborted ||
                 !canResume ||
-                (lastToken === undefined && chunks.length) ||
+                (delivered && lastToken === undefined) ||
                 reconnects >= policy.maxAttempts
             )
                 return failed;
@@ -1708,18 +1715,12 @@ async function* runStreaming(
 // default; `true` enables it with sane defaults; the object form tunes the cap / fallback delay.
 // `delay` stays `undefined` when unset so the caller can fall back to the `retry` policy.
 function resolveReconnect(cfg: ResolvedStitchConfig): {
-    enabled: boolean;
     maxAttempts: number;
     delay: number | undefined;
 } {
     const r = cfg.sse?.reconnect;
-    if (!r) return { enabled: false, maxAttempts: 0, delay: undefined };
-    if (r === true) return { enabled: true, maxAttempts: 3, delay: undefined };
-    return {
-        enabled: true,
-        maxAttempts: r.attempts ?? 3,
-        delay: parseDuration(r.delay),
-    };
+    const { attempts = 3, delay }: ReconnectOptions = isObj(r) ? r : {};
+    return { maxAttempts: r ? attempts : 0, delay: parseDuration(delay) };
 }
 
 // The cached path: lookup is OUTERMOST over the expensive chain; a hit short-circuits

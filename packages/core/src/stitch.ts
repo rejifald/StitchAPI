@@ -73,6 +73,7 @@ import {
     envelope,
     isSafeMethod,
     newRunContext,
+    now,
     readEnv,
     redactKeys,
     scrubUrl,
@@ -325,39 +326,40 @@ function expandShorthand(cfg: Partial<StitchConfig>): void {
     else if (cfg.idempotency === false) delete cfg.idempotency;
 }
 
+// The slots where the last layer that sets one wins whole (see `compose`).
+const ATOMIC_SLOTS = [
+    'store',
+    'vault',
+    'kind',
+    'auth',
+    'output',
+    'trace',
+    'clock',
+] as const;
+
 export function compose(config: ComposeInput): ResolvedStitchConfig {
     const layers = flatten([config]);
     let merged: Partial<StitchConfig> = {};
     const hookLayers: Hooks[] = [];
-    let store: StitchStore | undefined;
-    let vault: StitchStore | undefined;
-    let kind: StitchConfig['kind'];
     for (const layer of layers) {
         if (layer.hooks) hookLayers.push(layer.hooks);
-        if (layer.store) store = layer.store;
-        // The vault backend is a store too, and takes the same atomic treatment for the same
-        // reason `auth` does below: a `StitchStore`'s capability methods (`increment`, `reserve`,
-        // the `lease`/`release` pair, `close`) are OPTIONAL, so deep-merging two backends would
-        // splice one's onto the other and advertise a capability the winner does not have.
-        if (layer.vault) vault = layer.vault;
-        // The surface is an atomic value (last-writer-wins), never deep-merged — merging two
-        // Surface objects would corrupt their hooks/identity (ADR 0005 Decision 2).
-        if (layer.kind) kind = layer.kind;
-        // hooks/store/vault/kind are accumulated above; strip them so deepMerge only folds the rest
-        // (exactOptionalPropertyTypes forbids spreading them back in as `undefined`). `auth` is
-        // stripped too and re-applied per layer below — it is the third atomic slot.
-        const rest = { ...layer };
-        delete rest.hooks;
-        delete rest.store;
-        delete rest.vault;
-        delete rest.kind;
-        delete rest.auth;
+        // `hooks` is accumulated above, and the live handles are set whole below: strip them, so
+        // that deepMerge only folds the rest.
+        const rest: Partial<StitchConfig> = omit(
+            layer,
+            'hooks',
+            'store',
+            'vault',
+            'kind',
+            'auth',
+        );
         // Capture the raw `idempotency` toggle BEFORE `expandShorthand` normalizes it away — a
         // child `idempotency: false` must clear an inherited object (see the reconcile below), but
         // `expandShorthand` deletes `false` from this layer, so `deepMerge` would never see it and
         // the inherited value would silently survive (P20 violation).
         const idempotencyToggle = layer.idempotency;
         expandShorthand(rest);
+        const inherited = merged.input;
         merged = deepMerge(merged, rest);
         // Endpoint slot: `url` and `baseUrl`/`path` are two spellings of the same target, and
         // deepMerge keeps them as separate keys. Reconcile so the last fragment to write either
@@ -375,34 +377,36 @@ export function compose(config: ComposeInput): ResolvedStitchConfig {
         // through the merge alone — reconcile it here, clearing the slot when this layer is the
         // last to set it and set it off.
         if (idempotencyToggle === false) delete merged.idempotency;
-        // Auth slot: atomic last-writer-wins, like the endpoint slot above — a strategy is a live
-        // object whose methods are OPTIONAL, so deep-merging two of them splices this layer's
-        // `apply` onto whichever of `shouldRefresh`/`refresh`/`scheme` only an earlier layer
-        // declares. A child `bearer` over an inherited `oauth2` answered a 401 by running oauth2's
-        // refresh — a real client_credentials token request to an endpoint the child never named —
-        // and published a blended `scheme` (`type: 'http'` carrying oauth2 `flows`), which is not a
-        // valid OpenAPI security scheme and reaches consumers through `__config.authScheme` and
-        // `stitch export --openapi`. One layer's strategy wins whole, or not at all.
-        if (layer.auth) merged.auth = layer.auth;
+        // Live objects: atomic last-writer-wins, like the endpoint slot above. Their methods are
+        // OPTIONAL or ALTERNATIVE, so deep-merging two of them builds a third that neither layer
+        // declared: a child `bearer` with an inherited `oauth2`'s `refresh` and `scheme`, a store
+        // that advertises the other one's capabilities, a surface with two identities (ADR 0005
+        // Decision 2), a schema checked by the validator of the schema it replaces.
+        for (const slot of ATOMIC_SLOTS)
+            if (layer[slot])
+                (merged as Record<string, unknown>)[slot] = layer[slot];
+        // `input` is an envelope of schemas, so each of its slots is atomic. A slot left out, or
+        // `undefined`, keeps the inherited schema.
+        if (layer.input)
+            merged.input = { ...inherited, ...compact(layer.input) };
     }
     // The chained hooks / normalized input are the RESOLVED shapes (plain `Hooks`/`InputSchemas`),
     // past the authoring-side `AtLeastOne` gate (P20) — write them through the resolved view.
     const resolved = merged as ResolvedStitchConfig;
-    const hooks = chainHooks(hookLayers);
-    if (hooks) resolved.hooks = hooks;
-    if (store) merged.store = store;
-    if (vault) merged.vault = vault;
     // An omitted `kind` resolves to `httpSurface` (ADR 0022 Decision 2). Before this, `http` was the
     // only surface with no interpretation of its own — the default lived as an unnamed branch in the
     // engine, which is why `acceptStatus` had nowhere to live and became a flat root slot. Selecting
     // the surface here means the engine never has to know what "no surface" means.
-    merged.kind = kind ?? httpSurface;
-    const output = normalizeOutput(merged.output);
-    if (output !== undefined) merged.output = output;
-    const input = normalizeInput(merged.input);
-    if (input !== undefined) resolved.input = input;
+    merged.kind ??= httpSurface;
     // `expandShorthand` ran on every layer, so every scalar shorthand is now its envelope form.
-    return resolved;
+    return Object.assign(
+        resolved,
+        compact({
+            hooks: chainHooks(hookLayers),
+            output: normalizeOutput(merged.output),
+            input: normalizeInput(merged.input),
+        }),
+    );
 }
 
 // Construction-time nudges for `idempotency` misuse — hints with an out, never errors. Two cases,
@@ -604,7 +608,7 @@ export function resolveTrace(trace: StitchConfig['trace']): TraceSink {
 }
 
 // ---- the runtime behind a stitch ------------------------------------------
-function tee<T>(
+async function* tee<T>(
     gen: AsyncGenerator<StitchEvent<T>, void>,
     trace: TraceSink,
     name: string,
@@ -619,13 +623,32 @@ function tee<T>(
         traceId: run.traceId,
         parentSpanId: run.parentSpanId,
     });
-    async function* wrapped() {
+    const t0 = now();
+    let last: StitchEvent | undefined;
+    let attempts = 0;
+    try {
         for await (const ev of gen) {
+            last = ev;
+            attempts = (ev as { attempt?: number }).attempt ?? attempts;
             observe(trace, ev, ctx);
             yield ev;
         }
+    } finally {
+        // A consumer that stops reading ends the run where it stands. The sink is still owed its
+        // `done`: that is what closes a span and lets a sink forget the run.
+        if (last && last.type !== 'done')
+            observe(
+                trace,
+                {
+                    type: 'done',
+                    ok: last.type === 'result',
+                    elapsed: now() - t0,
+                    attempts,
+                    at: now(),
+                },
+                ctx,
+            );
     }
-    return wrapped();
 }
 
 /**

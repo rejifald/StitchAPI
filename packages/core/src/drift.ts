@@ -17,7 +17,7 @@
 // One word for the concept, everywhere (CONTRACT.md P1): it is `level` on the option, on the
 // finding, and in every helper below. `severity` used to name the authoring half and `level` the
 // read-back half, which made one knob read as two.
-import { type Diff, diff } from './diff';
+import { type Diff, diff, kindOf } from './diff';
 import type {
     DriftFinding,
     DriftLevel,
@@ -27,21 +27,15 @@ import type {
 import { matchAny } from './util';
 import type { Issue } from './validator';
 
-/** Render a diff/issue path into the drift grammar: object keys join with `.`, an array index → `[]`. */
-function renderPath(path: (string | number)[]): string {
+/**
+ * Render a diff/issue path into the drift grammar: object keys join with `.`, an array index → `[]`.
+ * With `concrete` the index stays (`items[3].x`). Used for `sample`: array summaries (ADR 0017) and
+ * hard findings.
+ */
+function renderPath(path: (string | number)[], concrete?: boolean): string {
     let out = '';
     for (const seg of path) {
-        if (typeof seg === 'number') out += '[]';
-        else out += out ? `.${seg}` : seg;
-    }
-    return out;
-}
-
-/** Render a diff path keeping concrete numeric indices (e.g. `items[3].x`). Used for `sample`: array summaries (ADR 0017) and hard findings. */
-function renderConcretePath(path: (string | number)[]): string {
-    let out = '';
-    for (const seg of path) {
-        if (typeof seg === 'number') out += `[${seg}]`;
+        if (typeof seg === 'number') out += `[${concrete ? seg : ''}]`;
         else out += out ? `.${seg}` : seg;
     }
     return out;
@@ -54,7 +48,7 @@ function renderConcretePath(path: (string | number)[]): string {
 export function validationErrors(issues: Issue[]): DriftFinding[] {
     return issues.map((iss) => {
         const path = renderPath(iss.path);
-        const sample = renderConcretePath(iss.path);
+        const sample = renderPath(iss.path, true);
         return {
             level: 'error',
             path,
@@ -81,36 +75,11 @@ const DEFAULT_LEVEL: Record<SoftDriftChange, SoftDriftLevel> = {
     defaulted: 'verbose',
 };
 
-function kindOf(v: unknown): string {
-    if (v === null) return 'null';
-    if (Array.isArray(v)) return 'array';
-    return typeof v;
-}
-
-function detailFor(change: SoftDriftChange, d: Diff): string {
-    if (change === 'coerced')
-        return `${kindOf(d.oldValue)} -> ${kindOf(d.value)}`;
-    if (change === 'undeclared')
-        return `undeclared field (${kindOf(d.oldValue)})`;
+function detailFor(d: Diff): string {
+    if (d.unlisted) return `differences not listed: ${d.unlisted}`;
+    if (d.op === 'change') return `${kindOf(d.oldValue)} -> ${kindOf(d.value)}`;
+    if (d.op === 'remove') return `undeclared field (${kindOf(d.oldValue)})`;
     return 'default applied';
-}
-
-/**
- * Resolve {@link DriftOptions.level} into the level each soft kind gets, plus an optional allowlist
- * of levels to surface. A single value / bare list is an allowlist over the per-kind defaults; a map
- * re-levels each kind (and surfaces all).
- */
-function resolveLevel(level: DriftOptions['level']): {
-    levelOf: (c: SoftDriftChange) => SoftDriftLevel;
-    allow: Set<SoftDriftLevel> | null;
-} {
-    const byDefault = (c: SoftDriftChange): SoftDriftLevel => DEFAULT_LEVEL[c];
-    if (level === undefined) return { levelOf: byDefault, allow: null };
-    if (typeof level === 'string')
-        return { levelOf: byDefault, allow: new Set([level]) };
-    if (Array.isArray(level))
-        return { levelOf: byDefault, allow: new Set(level) };
-    return { levelOf: (c) => level[c] ?? DEFAULT_LEVEL[c], allow: null };
 }
 
 /**
@@ -128,11 +97,14 @@ export function classifyDiff(
     validated: unknown,
     opts: DriftOptions = {},
 ): DriftFinding[] {
-    const { levelOf, allow } = resolveLevel(opts.level);
-    // P7: a bare `ignore` string is shorthand for a one-element list — normalize to the array the
-    // `matchAny` matcher wants (mirrors how `level` already widens `'warn' ≡ ['warn']`).
-    const ignore =
-        typeof opts.ignore === 'string' ? [opts.ignore] : opts.ignore;
+    // P7: a bare string is shorthand for a one-element list, for `ignore` and for `level`.
+    const ignore = [opts.ignore ?? []].flat();
+    // A `level` map re-levels each kind and surfaces all of them; a string or a list has no such
+    // keys, and allows only the levels it `includes`.
+    const byKind = (opts.level ?? {}) as Partial<
+        Record<SoftDriftChange, SoftDriftLevel>
+    >;
+    const allow = byKind as { includes?: (level: string) => boolean };
 
     // Group diffs by `change|path` (the collapse key).
     const groups = new Map<
@@ -144,70 +116,41 @@ export function classifyDiff(
         const path = renderPath(d.path);
         const key = `${change}|${path}`;
         let group = groups.get(key);
-        if (!group) {
-            group = { change, path, diffs: [] };
-            groups.set(key, group);
-        }
+        if (!group) groups.set(key, (group = { change, path, diffs: [] }));
         group.diffs.push(d);
     }
 
     const findings: DriftFinding[] = [];
-
     for (const { change, path, diffs } of groups.values()) {
         // Apply ignore (path-based) after grouping — all elements share the same [] path.
-        if (matchAny(ignore, path)) continue;
-        const level = levelOf(change);
-        if (allow && !allow.has(level)) continue;
-
-        const isArrayPath = path.includes('[]');
-
-        if (!isArrayPath || diffs.length === 1) {
-            // Scalar path, or a single diff (no collapse needed): emit one finding.
-            // For scalar paths there is no `sample`; for a lone array diff, we still emit `sample`
-            // so a consumer gets the concrete coordinate.
-            const [d] = diffs;
-            if (!d) continue; // a group always has ≥1 diff — this satisfies the type guard
-            const detail = detailFor(change, d);
-            if (isArrayPath) {
-                findings.push({
-                    level,
-                    path,
-                    change,
-                    detail: `1 element: ${detail}`,
-                    sample: renderConcretePath(d.path),
-                });
-            } else {
-                findings.push({ level, path, change, detail });
-            }
+        const level = byKind[change] ?? DEFAULT_LEVEL[change];
+        if (matchAny(ignore, path) || allow.includes?.(level) === false)
             continue;
-        }
 
-        // Array path with multiple diffs: group by detail string (the homogeneity test).
+        // Group by detail string (the homogeneity test).
         const byDetail = new Map<string, Diff[]>();
         for (const d of diffs) {
-            const detail = detailFor(change, d);
-            const slot = byDetail.get(detail);
-            if (slot) slot.push(d);
-            else byDetail.set(detail, [d]);
+            const detail = detailFor(d);
+            let slot = byDetail.get(detail);
+            if (!slot) byDetail.set(detail, (slot = []));
+            slot.push(d);
         }
 
-        // Homogeneous (one distinct detail) → one summary `all N elements: …`; heterogeneous → one
-        // finding per distinct detail variant (`N element(s): …`). Either way `sample` is the concrete
-        // index of the first occurrence, so the per-element value stays recoverable from `raw`.
-        const homogeneous = byDetail.size === 1;
+        // A scalar path holds one diff: one finding, and no `sample`. On an array path: homogeneous
+        // (one distinct detail) → one summary `all N elements: …`; heterogeneous → one finding per
+        // distinct detail variant (`N element(s): …`). Either way `sample` is the concrete index of
+        // the first occurrence, so the per-element value stays recoverable from `raw`. It is not
+        // `all` when some differences of this kind were only counted: those have an empty path.
         for (const [detail, grp] of byDetail) {
+            const finding: DriftFinding = { level, path, change, detail };
+            findings.push(finding);
             const [head] = grp;
-            if (!head) continue; // a detail slot always has ≥1 diff — satisfies the type guard
-            const label = homogeneous
-                ? `all ${grp.length} elements`
-                : `${grp.length} element${grp.length === 1 ? '' : 's'}`;
-            findings.push({
-                level,
-                path,
-                change,
-                detail: `${label}: ${detail}`,
-                sample: renderConcretePath(head.path),
-            });
+            if (!head || !path.includes('[]')) continue;
+            const n = grp.length;
+            const all =
+                n > 1 && byDetail.size === 1 && !groups.has(`${change}|`);
+            finding.detail = `${all ? 'all ' : ''}${n} element${n > 1 ? 's' : ''}: ${detail}`;
+            finding.sample = renderPath(head.path, true);
         }
     }
 

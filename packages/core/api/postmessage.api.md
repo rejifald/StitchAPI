@@ -26,12 +26,22 @@ type EmitOptions = PostMessageVerbConfig & {
 };
 ```
 
+### `EventsBufferOptions`
+
+```ts
+/** @experimental */
+interface EventsBufferOptions {
+    messages?: number;
+}
+```
+
 ### `EventsOptions`
 
 ```ts
 /** @experimental */
 type EventsOptions = PostMessageVerbConfig & {
     output?: StitchConfig['output'];
+    buffer?: number | AtLeastOne<EventsBufferOptions>;
 };
 ```
 
@@ -69,7 +79,7 @@ interface OriginOptions {
 interface PostMessageChannel {
     request<const C extends RequestOptions = RequestOptions>(type: string, opts?: C & NoUnknownKeys<C, RequestOptions, 'RequestOptions'> & NoUnknownNestedKeys<C>): Stitch<OutputOf<C>, InputOf<C>>;
     emit<const C extends EmitOptions = EmitOptions>(type: string, opts?: C & NoUnknownKeys<C, EmitOptions, 'EmitOptions'> & NoUnknownNestedKeys<C>): Stitch<void, InputOf<C>>;
-    events<const C extends EventsOptions = EventsOptions>(type: string, opts?: C & NoUnknownKeys<C, EventsOptions, 'EventsOptions'> & NoUnknownNestedKeys<C>): Stitch<OutputOf<C>[], InputOf<C>>;
+    events<const C extends EventsOptions = EventsOptions>(type: string, opts?: C & NoUnknownKeys<C, EventsOptions, 'EventsOptions'> & NoUnknownNestedKeys<C> & NoUnknownBufferKeys<C>): Stitch<OutputOf<C>[], InputOf<C>>;
     respond<TIn = unknown, TOut = unknown>(type: string, handler: (payload: TIn) => TOut | Promise<TOut>, opts?: RespondOptions): () => void;
     close(): Promise<void>;
 }
@@ -290,6 +300,16 @@ type MergedInput<C> = [C] extends [
 } ? I : Record<never, never>;
 ```
 
+### `NoUnknownBufferKeys`
+
+```ts
+interface NoUnknownBufferKeys<C> {
+    buffer?: C extends {
+        buffer: infer B extends object;
+    } ? NoUnknownKeys<B, EventsBufferOptions, 'EventsBufferOptions'> : unknown;
+}
+```
+
 ### `OutputOf`
 
 ```ts
@@ -418,6 +438,7 @@ declare function windowChannel(opts: WindowChannelOptions): PostMessageChannel;
 
 Declarations the exports above reach that another entry point of this package exports. Their shape is in that report.
 
+- `AtLeastOne` — `stitchapi`
 - `InferInput` — `stitchapi`
 - `InferOutput` — `stitchapi`
 - `InputSchemas` — `stitchapi`

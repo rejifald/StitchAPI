@@ -323,7 +323,7 @@ const getOneUser = stitch({
 });
 ```
 
-Merge semantics: scalars (`path`, `method`, `baseUrl`, `pick`) replace; objects (`retry`, `throttle`, `timeout`, `input`) deep-merge; `hooks` chain across layers (`onRequest` runs base→child, the rest unwind child→base).
+Merge semantics: scalars (`path`, `method`, `baseUrl`, `pick`) replace; objects (`retry`, `throttle`, `timeout`) deep-merge; `output` and each `input` slot are taken whole from the last layer that sets them; `hooks` chain across layers (`onRequest` runs base→child, the rest unwind child→base).
 
 `.with()` pre-binds part of the input and returns a new stitch that reuses the same runtime — so cookies, tokens, and throttle state persist across the bound and unbound forms:
 
@@ -765,7 +765,7 @@ const status = await git({ body: ['status', '--porcelain'] }); // stdout string
 
 > **Experimental.** `stitchapi/postmessage` ships in the 1.x line but may change shape or behaviour in a minor release, with each change and its migration listed in the changelog. [Stability](https://stitchapi.dev/docs/reference/stability) says what that means and how a surface graduates.
 
-`postmessage` is a typed iframe ↔ parent RPC + event surface (ADR 0009). Build a channel over a `Window` (or `MessagePort`) — `origins` is the security gate, and a wildcard is forbidden by the type _and_ at construction — then `request()` returns a stitch whose `auth` / `retry` / `timeout` / `output` validation compose like any other surface:
+`postmessage` is a typed iframe ↔ parent RPC + event surface (ADR 0009). Build a channel over a `Window` (or `MessagePort`) — `origins` is the security gate, and a wildcard is forbidden by the type _and_ at construction — then `request()` returns a stitch whose `auth` / `retry` / `timeout` / `output` validation compose like any other surface. A `request` has no default timeout, so set `timeout` or pass a `signal` when the peer may never answer:
 
 ```ts
 import { channel } from 'stitchapi/postmessage';
@@ -796,6 +796,10 @@ The namespace is not itself callable: the role belongs at the call site.
 When the one window you talk to may answer from more origins than you address it at — a popup that finishes a sign-in hop on another origin — widen the inbound half with the envelope form: `origins: { to: 'https://app.example.com', from: ['https://app.example.com', 'https://auth.example.com'] }`. That widens the origins accepted from `target`, never the set of windows.
 
 **A window channel accepts only from its own peer.** The origin gate is not the whole check there. `channel.window` also drops any event the user agent did not deliver (`isTrusted === false` — a script in the page can spell any `origin` it likes on a `new MessageEvent`), and any event whose `source` is not the `target` this channel posts to. The second check is the one that matters for a **same-origin** frame, where a third-party script — analytics, a tag manager, an extension content script — can call the real `window.postMessage` and arrive with an origin that is allow-listed by definition. The consequence is worth knowing: one channel per frame, which is what `target` always meant, and a channel will not receive from other frames that happen to share an allow-listed origin. That is also what keeps a page of same-origin frames apart — a gallery of `blob:` or single-CDN previews, one host channel per tile, where every tile's `ready` used to reach every channel. The binding survives the frame navigating or reloading, which keeps the same `WindowProxy`; a remounted `<iframe>` is a new window, so pass a thunk (`target: () => frame.contentWindow`) when the element can be replaced. A thunk is resolved per message and may return `null` or `undefined`, so a frame that is not mounted yet needs no cast. While it resolves to nothing the channel accepts nothing, and `request` and `emit` fail with an error that says so.
+
+**What a schema returns is what crosses.** `respond(type, handler, { input, output })` runs the handler on the parsed `input` and posts the parsed `output`, so coercions and defaults apply and a key the schema strips never reaches the other side. A payload or a result that fails its schema is dropped. Once you unregister a responder, register another for its `type`, or close the channel, it answers nothing more: a request still being validated never reaches the handler, and a handler still running finishes without a reply.
+
+**An `events` subscription lasts as long as its consumer.** A `break` out of the loop, an abort, a payload off the contract, or `close()` ends it. Messages that arrive faster than you read them wait, up to 10,000; one more ends the subscription with an error naming `buffer.messages`. Set `buffer: 500` (or `buffer: { messages: 500 }`) for another cap, and `stream: { retain: false }` for a subscription you read with `.stream()` and never finish.
 
 **Writing your own transport?** `subscribe(handler)` calls `handler(data, origin)`. Pass the peer's real origin as a string, or **`null`** to mean _this transport has no origin dimension_ — never `''`, which is an ordinary untrusted origin (it is `MessageEvent.origin`'s default, so it can arise by accident and must never be a trust signal). `null` is honoured only by `channel.private` / `channel.port`, which take no origin policy at all; on a channel built with `from`, a `null` origin **fails closed**, so a transport can never quietly widen a gate its caller set. And if the transport listens on a shared bus, such as a `Window`'s global `'message'` event, deliver only what its peer posts: check that `event.source` is the window you post to, as `channel.window` does. The origin gate cannot tell two same-origin frames apart.
 

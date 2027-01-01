@@ -72,93 +72,41 @@ function runMember(
     );
 }
 
-// Pre-handle each member so a cancelled member's late rejection is never an unhandled rejection (the
-// combinator's own `await` is the single place a failure is observed).
-function swallowLateRejections(settling: readonly Promise<unknown>[]): void {
-    for (const p of settling) void p.catch(() => undefined);
+// Run every member concurrently as siblings under `groupRun`, and let `settle` decide the group's
+// result. The group's signal is aborted once that is known, whichever way it went: it cancels the
+// members that can no longer matter, and takes the group's listener off the caller's signal.
+async function runGroup<T>(
+    members: readonly Node[],
+    input: StitchInput | undefined,
+    groupRun: RunContext,
+    settle: (settling: Promise<unknown>[]) => Promise<T>,
+): Promise<T> {
+    const ctrl = linkedController(input?.signal);
+    try {
+        const settling = members.map((m) => {
+            const p = runMember(m, input, ctrl.signal, groupRun);
+            // Pre-handled before the next member starts: that one may throw, which ends the group
+            // here, and a cancelled member's late rejection is never an unhandled rejection
+            // (`settle` is the single place a failure is observed).
+            void p.catch(() => undefined);
+            return p;
+        });
+        return await settle(settling);
+    } finally {
+        ctrl.abort();
+    }
 }
 
-// `all`: every member concurrently; resolve to a named object when ALL succeed; the FIRST failure
-// aborts the rest and rejects. Members run as siblings under `groupRun`.
-async function runAll(
-    members: Record<string, Node>,
+// `all` over a named bag: the values keyed by the bag's own names.
+async function runBag(
+    bag: Record<string, Node>,
     input: StitchInput | undefined,
     groupRun: RunContext,
 ): Promise<Record<string, unknown>> {
-    const ctrl = linkedController(input?.signal);
-    const entries = Object.entries(members);
-    const settling = entries.map(([, node]) =>
-        runMember(node, input, ctrl.signal, groupRun),
+    const values = await runGroup(Object.values(bag), input, groupRun, (s) =>
+        Promise.all(s),
     );
-    swallowLateRejections(settling);
-    try {
-        const values = await Promise.all(settling);
-        const out: Record<string, unknown> = {};
-        entries.forEach(([k], i) => {
-            out[k] = values[i];
-        });
-        return out;
-    } catch (err) {
-        ctrl.abort();
-        throw err;
-    }
-}
-
-// `all` over a positional array; resolve to a tuple when ALL succeed; the FIRST failure aborts the
-// rest and rejects (the `Promise.all` shape, with auto-cancel + child runs).
-async function runAllArray(
-    members: readonly Node[],
-    input: StitchInput | undefined,
-    groupRun: RunContext,
-): Promise<unknown[]> {
-    const ctrl = linkedController(input?.signal);
-    const settling = members.map((m) =>
-        runMember(m, input, ctrl.signal, groupRun),
-    );
-    swallowLateRejections(settling);
-    try {
-        return await Promise.all(settling);
-    } catch (err) {
-        ctrl.abort();
-        throw err;
-    }
-}
-
-// `any`: every member concurrently; resolve on the FIRST success; if all fail, reject with the
-// `AggregateError` of their errors. Abort the losers once a winner (or total failure) is known.
-async function runAny(
-    members: readonly Node[],
-    input: StitchInput | undefined,
-    groupRun: RunContext,
-): Promise<unknown> {
-    const ctrl = linkedController(input?.signal);
-    const settling = members.map((m) =>
-        runMember(m, input, ctrl.signal, groupRun),
-    );
-    swallowLateRejections(settling);
-    try {
-        return await Promise.any(settling);
-    } finally {
-        ctrl.abort();
-    }
-}
-
-// `race`: every member concurrently; resolve/reject with the FIRST to SETTLE; abort the rest.
-async function runRace(
-    members: readonly Node[],
-    input: StitchInput | undefined,
-    groupRun: RunContext,
-): Promise<unknown> {
-    const ctrl = linkedController(input?.signal);
-    const settling = members.map((m) =>
-        runMember(m, input, ctrl.signal, groupRun),
-    );
-    swallowLateRejections(settling);
-    try {
-        return await Promise.race(settling);
-    } finally {
-        ctrl.abort();
-    }
+    return Object.fromEntries(Object.keys(bag).map((k, i) => [k, values[i]]));
 }
 
 // ---- types -----------------------------------------------------------------
@@ -267,10 +215,10 @@ export function all(...args: readonly unknown[]): Composable<unknown> {
     const first = args[0];
     if (args.length === 1 && isBag(first)) {
         const bag = first;
-        return makeComposable((input, run) => runAll(bag, input, run));
+        return makeComposable((input, run) => runBag(bag, input, run));
     }
     return makeComposable((input, run) =>
-        runAllArray(membersFrom(args), input, run),
+        runGroup(membersFrom(args), input, run, (s) => Promise.all(s)),
     );
 }
 
@@ -303,7 +251,7 @@ export function any<M extends readonly Member[]>(
 ): Composable<OutputOf<M[number]>>;
 export function any(...args: readonly unknown[]): Composable<unknown> {
     return makeComposable((input, run) =>
-        runAny(membersFrom(args), input, run),
+        runGroup(membersFrom(args), input, run, (s) => Promise.any(s)),
     );
 }
 
@@ -338,7 +286,7 @@ export function race<M extends readonly Member[]>(
 ): Composable<OutputOf<M[number]>>;
 export function race(...args: readonly unknown[]): Composable<unknown> {
     return makeComposable((input, run) =>
-        runRace(membersFrom(args), input, run),
+        runGroup(membersFrom(args), input, run, (s) => Promise.race(s)),
     );
 }
 

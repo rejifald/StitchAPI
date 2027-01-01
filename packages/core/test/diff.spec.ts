@@ -257,3 +257,110 @@ describe('diff — deeply nested mixed structure', () => {
         expect(result).toHaveLength(3);
     });
 });
+
+describe('diff — a part shared by both sides', () => {
+    test('the same object on both sides is not visited', () => {
+        let reads = 0;
+        const shared = new Proxy(
+            { a: 1, b: { c: 2 } },
+            {
+                ownKeys: (t) => {
+                    reads++;
+                    return Reflect.ownKeys(t);
+                },
+            },
+        );
+        expect(diff({ shared, v: 1 }, { shared, v: 2 })).toEqual([
+            { op: 'change', path: ['v'], oldValue: 1, value: 2 },
+        ]);
+        expect(reads).toBe(0);
+    });
+
+    test('each difference keeps its own path', () => {
+        const out = diff(
+            { a: { x: 1, y: 2 }, list: [{ k: 1 }, { k: 2 }, 3] },
+            { a: { x: 2, z: 3 }, list: [{ k: 9 }, { k: 8 }] },
+        );
+        expect(out.map((d) => [d.op, d.path.join('.')])).toEqual([
+            ['change', 'a.x'],
+            ['remove', 'a.y'],
+            ['create', 'a.z'],
+            ['change', 'list.0.k'],
+            ['change', 'list.1.k'],
+            ['remove', 'list.2'],
+        ]);
+    });
+
+    test('a key named like an Object.prototype member is compared as data', () => {
+        expect(diff({ toString: 1 }, {})).toEqual([
+            { op: 'remove', path: ['toString'], oldValue: 1 },
+        ]);
+    });
+});
+
+describe('diff — the work it does', () => {
+    // `wide` differing leaves under `deep` nested arrays.
+    const nested = (deep: number, wide: number, leaf: object): unknown => {
+        let node: unknown = Array.from({ length: wide }, () => ({ ...leaf }));
+        for (let i = 0; i < deep; i++) node = [{ c: node }];
+        return node;
+    };
+
+    test('every node is visited once, at any depth', () => {
+        let visits = 0;
+        const counted = (value: unknown): unknown =>
+            typeof value !== 'object' || value === null
+                ? value
+                : new Proxy(value, {
+                      ownKeys: (t) => {
+                          visits++;
+                          return Reflect.ownKeys(t);
+                      },
+                      get: (t, key, self) => counted(Reflect.get(t, key, self)),
+                  });
+        diff(counted(nested(200, 50, { x: 1 })), nested(200, 50, {}));
+        expect(visits).toBe(200 + 50); // the objects; an array is read by index
+    });
+
+    test('the paths it records are bounded together, and the rest is counted', () => {
+        const wide = 20_000;
+        const out = diff(nested(400, wide, { x: 1 }), nested(400, wide, {}));
+        const listed = out.filter((d) => d.unlisted === undefined);
+        const parts = listed.reduce((n, d) => n + d.path.length, 0);
+        expect(listed.length).toBeGreaterThan(1000);
+        expect(parts).toBeLessThan(4_000_000);
+        expect(out.slice(listed.length)).toEqual([
+            { op: 'remove', path: [], unlisted: wide - listed.length },
+        ]);
+    });
+
+    test('a difference at every level of a deep body is bounded too', () => {
+        const chain = (levels: number, extra: object): unknown => {
+            let node: unknown = null;
+            for (let i = 0; i < levels; i++) node = { next: node, ...extra };
+            return node;
+        };
+        const out = diff(chain(3000, { x: 1 }), chain(3000, {}));
+        const parts = out.reduce((n, d) => n + d.path.length, 0);
+        expect(parts).toBeLessThan(4_000_000 / 'next'.length);
+        const rest = out.find((d) => d.unlisted !== undefined);
+        expect(out.length - 1 + (rest?.unlisted ?? 0)).toBe(3000);
+    });
+
+    test('a long key counts by its length', () => {
+        const key = 'k'.repeat(1_000_000);
+        const row = { a: 1, b: 2, c: 3, d: 4, e: 5 };
+        const out = diff({ [key]: row }, { [key]: {} });
+        expect(out.map((d) => d.path.length)).toEqual([2, 2, 2, 0]);
+        expect(out[3]).toMatchObject({ op: 'remove', unlisted: 2 });
+    });
+
+    test('differences at ordinary paths are all listed', () => {
+        const rows = (row: object) => ({
+            items: Array.from({ length: 50_000 }, () => ({ ...row })),
+        });
+        const out = diff(rows({ extra: 1 }), rows({}));
+        expect(out).toHaveLength(50_000);
+        expect(out.some((d) => d.unlisted !== undefined)).toBe(false);
+    });
+});
