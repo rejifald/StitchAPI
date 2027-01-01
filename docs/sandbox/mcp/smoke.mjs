@@ -1,9 +1,10 @@
 // Smoke test for the sandbox MCP server (stdio). Spawns the BUILT server
-// (dist/mcp.mjs — run `build:mcp` first), drives it over JSON-RPC, and asserts
-// the three tools work end-to-end against the simulator plus the version it
-// reports. Exits non-zero on failure so it is CI-usable:
+// (dist/mcp.mjs — run `build:mcp` first) with `--unsafe-snippets`, which registers
+// `run_in_sandbox`, drives it over JSON-RPC, and asserts the three tools work
+// end-to-end against the simulator, plus the version it reports, plus that the
+// server without the flag does not offer `run_in_sandbox`. Exits non-zero on failure so it is CI-usable:
 // `pnpm --filter @stitchapi/sandbox run test:mcp`.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +28,9 @@ const CORE_VERSION = JSON.parse(
     readFileSync(resolve(here, '../../../packages/core/package.json'), 'utf8'),
 ).version;
 
-const child = spawn('node', [server], { stdio: ['pipe', 'pipe', 'pipe'] });
+const child = spawn('node', [server, '--unsafe-snippets'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+});
 let out = '';
 let err = '';
 child.stdout.on('data', (d) => (out += d));
@@ -78,7 +81,7 @@ const messages = [
 for (const m of messages) child.stdin.write(JSON.stringify(m) + '\n');
 
 const replies = () => out.split('\n').filter(Boolean).map(JSON.parse);
-const deadline = Date.now() + 10_000;
+const deadline = Date.now() + 30_000;
 const iv = setInterval(() => {
     let got;
     try {
@@ -133,6 +136,17 @@ function finish(got) {
     check(
         byId[6]?.result?.isError === true && text(6).includes('"timeout"'),
         'infinite loop not killed at timeoutMs',
+    );
+
+    const plain = spawnSync('node', [server], {
+        encoding: 'utf8',
+        input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`,
+        timeout: 30_000,
+    });
+    check(
+        plain.stdout.includes('run_stitch') &&
+            !plain.stdout.includes('run_in_sandbox'),
+        `without --unsafe-snippets: tools/list gave ${plain.stdout}`,
     );
 
     if (fail.length) {

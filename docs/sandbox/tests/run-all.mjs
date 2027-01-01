@@ -49,6 +49,9 @@ const SUITES = [
     // Playground presets + surface allow-list, over the BUILT node Worker
     // (dist/node-worker.mjs — `test:smoke` builds it first).
     'docs/sandbox/tests/playground-examples.test.ts',
+    // The Node tier's child process: what it may do, its limits, and the MCP tool
+    // that offers it. Over the same built bundle.
+    'docs/sandbox/runtime/node-runner.test.ts',
     // Coverage half of the pair above: asserts the DECLARED surface is complete
     // against core's barrel, so a new core export cannot go silently unbound.
     // Pure list comparison — no Worker, no build.
@@ -74,9 +77,9 @@ for (const relPath of SUITES) {
     const result = spawnSync('node', ['--import', 'tsx', absPath], {
         encoding: 'utf8',
         cwd: root,
-        // Give each suite up to 30 s — browser-runner.test.ts uses real threads
-        // with timeouts up to 500 ms per test; 30 s is a safe ceiling.
-        timeout: 30_000,
+        // A ceiling against a hang, not a budget: the Node tier suites start a
+        // process per snippet, which a loaded machine makes slow.
+        timeout: 240_000,
     });
 
     const ok = result.status === 0 && result.error == null;

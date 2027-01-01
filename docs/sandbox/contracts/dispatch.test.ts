@@ -13,6 +13,7 @@
 import type { RunNotice } from '../component/runner';
 import { NODE_ONLY_SURFACES, dispatchRunner, scanSurface } from './dispatch';
 import type { CodeRunner, RunRequest, RunResult } from './runner';
+import { MAX_SCAN_LENGTH } from './scan-surface';
 
 /* Minimal assert helpers — kept local so the test type-checks without
  * `@types/node` (the contracts tsconfig has no Node lib; no-install). */
@@ -189,6 +190,35 @@ check('SEC-48: malformed input does not throw → browser', () => {
     const scan = scanSurface('const ){[ "unterminated  /* `');
     assert.ok(scan.tier === 'browser', 'fail-safe to browser');
     // must never throw — reaching here is the assertion
+});
+
+// A plain index is not dynamic access; anything else in the bracket is.
+check('numeric index is static, any other bracket is ambiguous', () => {
+    assert.equal(scanSurface('env(); list[0];').tier, 'server');
+    for (const code of ['list[i]', 'list[a[0]]', 'x[0]; y [ z ]', '$[k]'])
+        assert.equal(scanSurface(code).ambiguous, true, code);
+    assert.equal(scanSurface('const a = [b]; [c][0];').ambiguous, false);
+});
+
+// SEC-48: the scan runs on the main thread before the run's time limit exists.
+check('SEC-48: source over the length limit is not scanned → browser', () => {
+    const long = `env();${' '.repeat(MAX_SCAN_LENGTH)}`;
+    assert.deepEqual(scanSurface(long), {
+        tier: 'browser',
+        nodeOnlyHits: [],
+        ambiguous: true,
+    });
+});
+
+check('SEC-48: repeated unclosed brackets and imports scan fast', () => {
+    // Quadratic patterns take seconds at this length, a linear scan milliseconds.
+    for (const unit of ['a[', 'import ', 'a [ ', '$']) {
+        const code = unit.repeat(Math.floor(MAX_SCAN_LENGTH / unit.length));
+        const start = Date.now();
+        scanSurface(code);
+        const took = Date.now() - start;
+        assert.ok(took < 500, `${JSON.stringify(unit)} took ${took} ms`);
+    }
 });
 
 /* -------------------------------------------------------------------------- */

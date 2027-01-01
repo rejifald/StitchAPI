@@ -1,8 +1,3 @@
-import { emitShimNotice } from './shims/notices';
-
-import { createTrace as coreCreateTrace } from 'stitchapi';
-import type { TraceSink } from 'stitchapi';
-
 /**
  * Browser-targeted `stitch` build entry — B1 (Tier-3).
  *
@@ -42,8 +37,8 @@ import type { TraceSink } from 'stitchapi';
  *   Node-only, runs SHIMMED here (with a RunNotice):
  *     env                      → ./shims/node-surfaces  (demo values)
  *     cookieSession            → ./shims/node-surfaces  (in-memory jar)
- *     createTrace              → shimmed below          (JSONL is a no-op)
- *     consoleSink, fileSink    → shimmed below          (routed through createTrace)
+ *     createTrace              → ./shims/trace-sinks    (JSONL is a no-op)
+ *     consoleSink, fileSink    → ./shims/trace-sinks    (routed through createTrace)
  *     otlp (sink/exporter shimmed, json verbatim)
  *                              → ./shims/otlp-browser (no-op exporter, no egress)
  *   Server-tier only, THROWS here:
@@ -94,8 +89,8 @@ export {
     compact,
     secrets,
     // `loggerSink` writes to a CALLER-supplied logger — unlike `consoleSink` it
-    // never re-enables core's own console path, so it is safe verbatim (see the
-    // shimmed pair below).
+    // never re-enables core's own console path, so it is safe verbatim (see
+    // shims/trace-sinks.ts for the pair that is not).
     loggerSink,
     // Injectable clock — pure, and what the testing snippets pass to `stitch`.
     systemClock,
@@ -130,79 +125,8 @@ export { env, cookieSession } from './shims/node-surfaces';
 // shims/otlp-browser.ts for why every member has to be listed explicitly.
 export { otlp, noopOtlpExporter } from './shims/otlp-browser';
 
-/**
- * Browser `createTrace`: core's JSONL/console sink, neutered for the browser.
- *
- * Two Node touch-points are handled here so the sink can't trip in a Worker:
- *   - JSONL `file` writes are already no-ops via the `node:fs` alias, but a path
- *     does nothing — surface a notice (the trace is delivered via StitchTraceEntry,
- *     SANDBOX §5.7).
- *   - core defaults `console` to TRUE; that branch probes `globalThis.process?.stderr`
- *     and falls back to `console.error` when absent (a Worker has no `process`, so it
- *     never crashes). To keep trace OUT of the captured `console.*` stream — it is
- *     surfaced via StitchTraceEntry instead (SANDBOX §5.7) — we FORCE `console: false`
- *     here. (R1 must-know: do not re-enable core console trace in the browser.)
- */
-export function createTrace(
-    opts?: Parameters<typeof coreCreateTrace>[0],
-): TraceSink {
-    if (opts && opts.file) {
-        emitShimNotice(
-            'createTrace',
-            'JSONL trace files are a no-op in the browser sandbox — the trace is ' +
-                'surfaced via StitchTraceEntry instead (SANDBOX §5.7).',
-        );
-    }
-    // Force console off: core's console path would otherwise `console.error` each line
-    // (no process.stderr in a Worker); trace is surfaced via StitchTraceEntry instead.
-    return coreCreateTrace({ ...(opts ?? {}), console: false });
-}
-
-/**
- * `consoleSink` / `fileSink`: core's two convenience sinks, routed through the
- * browser `createTrace` above rather than re-exported verbatim.
- *
- * Neither is Node-unsafe — core is browser-isomorphic and its `node:fs` lookup is
- * guarded — but re-exporting them raw would defeat the policy `createTrace`
- * enforces two functions up:
- *   - `consoleSink()` is literally `createTrace({ console: true, file: false })`
- *     (trace.ts), i.e. it turns core's console path back ON. That is the exact
- *     thing the R1 must-know forbids in the browser: trace belongs in
- *     StitchTraceEntry, not in the captured `console.*` stream.
- *   - `fileSink(path)` is `createTrace({ console: false, file: path })`, which in
- *     a Worker resolves no `node:fs` and silently writes nowhere. Silent is the
- *     problem: a snippet from the trace-sinks guide would look like it worked.
- *
- * Both therefore delegate to the local `createTrace` — same neutered sink — and
- * say so via a RunNotice, matching how `env` / `cookieSession` / the OTLP pair
- * already behave.
- */
-export function consoleSink(): TraceSink {
-    emitShimNotice(
-        'consoleSink',
-        'Console trace is disabled in the browser sandbox — trace events are ' +
-            'surfaced via StitchTraceEntry (the run panel) instead of the ' +
-            'captured console stream (SANDBOX §5.7).',
-    );
-    return createTrace({ console: false, file: false });
-}
-
-export function fileSink(
-    path?: string,
-    opts?: Omit<
-        Parameters<typeof coreCreateTrace>[0] & object,
-        'console' | 'file'
-    >,
-): TraceSink {
-    emitShimNotice(
-        'fileSink',
-        `JSONL trace files are a no-op in the browser sandbox${
-            path ? ` (${path} is not written)` : ''
-        } — the trace is surfaced via StitchTraceEntry instead (SANDBOX §5.7). ` +
-            'Run on the server tier to write a real file.',
-    );
-    return createTrace({ ...(opts ?? {}), console: false, file: false });
-}
+// Trace sinks with the console and file paths off (shared with the Node tier).
+export { createTrace, consoleSink, fileSink } from './shims/trace-sinks';
 
 /* ---- Server-tier surfaces, throwing stubs -------------------------------- */
 export { cli, serve, mcp } from './shims/server-tier-stubs';

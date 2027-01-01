@@ -20,7 +20,8 @@
  *      the host console (SEC-35).
  *   5. B1 `drainNotices()` → `RunResult.notices` (SEC-33).
  *   6. `timeoutMs` is enforced by the MAIN thread: on expiry → `terminate()` →
- *      `reason:'timeout'` (SEC-20/24). `signal` abort → `terminate()` →
+ *      `reason:'timeout'` (SEC-20/24). A caller's `timeoutMs` is held to
+ *      `MAX_TIMEOUT_MS`. `signal` abort → `terminate()` →
  *      `reason:'abort'` (SEC-25). A snippet throw → `reason:'throw'` (SEC-39a).
  *      An engine failure (spawn failed, malformed message) → `reason:'internal'`
  *      (SEC-39d). Every class RESOLVES a renderable RunResult; `run()` rejects
@@ -94,6 +95,18 @@ export interface BrowserRunnerDeps {
 /** Sane non-infinite default cap when the caller omits `timeoutMs` (SEC-22). */
 export const DEFAULT_TIMEOUT_MS = 5_000;
 
+/** The longest limit a caller may ask for through `timeoutMs`, on every tier. */
+export const MAX_TIMEOUT_MS = 30_000;
+
+/** The run's time limit: the caller's number held to 1..MAX, else the default. */
+function resolveTimeoutMs(
+    requested: number | undefined,
+    fallback: number,
+): number {
+    if (requested === undefined || !Number.isFinite(requested)) return fallback;
+    return Math.min(Math.max(requested, 1), MAX_TIMEOUT_MS);
+}
+
 /* -------------------------------------------------------------------------- */
 /*  The runner                                                                 */
 /* -------------------------------------------------------------------------- */
@@ -157,7 +170,10 @@ class BrowserWorkerRunner implements CodeRunner {
         startedAt: number,
         since: () => number,
     ): Promise<RunResult> {
-        const timeoutMs = req.timeoutMs ?? this.defaultTimeoutMs;
+        const timeoutMs = resolveTimeoutMs(
+            req.timeoutMs,
+            this.defaultTimeoutMs,
+        );
 
         return new Promise<RunResult>((resolve) => {
             let settled = false;
@@ -228,9 +244,17 @@ class BrowserWorkerRunner implements CodeRunner {
                     }
                     return;
                 }
-                if (!data || data.type !== 'result') {
-                    // Malformed message from the worker = engine failure.
-                    finish(
+                // Malformed message from the worker = engine failure. The shape
+                // is not guaranteed, so a mapping that throws is one as well.
+                let result: RunResult | undefined;
+                try {
+                    if (data?.type === 'result')
+                        result = mapResult(data, since());
+                } catch {
+                    /* reported below */
+                }
+                finish(
+                    result ??
                         errorResult(
                             since(),
                             internalError(
@@ -240,10 +264,7 @@ class BrowserWorkerRunner implements CodeRunner {
                                 'runtime',
                             ),
                         ),
-                    );
-                    return;
-                }
-                finish(mapResult(data, since()));
+                );
             };
 
             /* -- worker-level error: spawn/parse/uncaught → internal ------- */
@@ -287,6 +308,8 @@ class BrowserWorkerRunner implements CodeRunner {
 /* -------------------------------------------------------------------------- */
 
 function mapResult(msg: ResultMessage, durationMs: number): RunResult {
+    if (msg.transpileError)
+        return { logs: [], durationMs, error: msg.transpileError };
     const logs = msg.logs.map(toLogEntry);
     const notices = msg.notices.map(toNotice);
     // A2: the worker's structured stitch trace → RunResult.trace, so the output

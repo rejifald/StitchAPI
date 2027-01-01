@@ -189,6 +189,10 @@ Not built. `dispatch-runner.ts` already routes Node-only surfaces to the server 
 a visible notice (SEC-46). The server-only invariants **SEC-23, SEC-38, SEC-40..45** are
 `skip` until SR1 exists.
 
+The local Node tier behind the `stitch-sandbox` MCP server is a separate thing and is built:
+one process per run, described in SANDBOX §6.3 and tested by `node-runner.test.ts`. It is no
+stand-in for SR1, because it does not contain the network (SEC-40).
+
 ---
 
 ## 6. Pre-push checklist (make this branch CI-green & pushable)

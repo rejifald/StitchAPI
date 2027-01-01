@@ -34,6 +34,8 @@ docs/sandbox/runtime/
     otlp-browser.ts          ← the `otlp` namespace rebuilt: no-op exporter (no
                                egress) + shimmed sink, `json` verbatim
     node-surfaces.ts         ← keychain/env (demo values) + cookieSession (in-mem jar)
+    trace-sinks.ts           ← createTrace/consoleSink/fileSink that write nothing
+                               (the Node tier uses them too)
     server-tier-stubs.ts     ← cli/serve/mcp throwing stubs (server-tier only)
 ```
 
@@ -82,7 +84,7 @@ Node-only **surfaces** the browser entry deliberately replaces with sandbox poli
 | `keychain(name)`         | `node-surfaces.ts`     | documented **demo value** + `RunNotice{kind:'shim'}`                                     |
 | `env(name)`              | `node-surfaces.ts`     | documented **demo value** + `RunNotice{kind:'shim'}`                                     |
 | `cookieSession`          | `node-surfaces.ts`     | core's pure-JS strategy; **in-memory jar** (lives in the StitchStore) + notice           |
-| `createTrace`            | `stitch-browser.ts`    | JSONL = no-op; **console forced off** (trace via StitchTraceEntry); notice if a file set |
+| `createTrace`            | `trace-sinks.ts`       | JSONL = no-op; **console forced off** (trace via StitchTraceEntry); notice if a file set |
 | `otlp` (whole namespace) | `otlp-browser.ts`      | `sink`/`exporter`: **no-op exporter, zero network egress** + notice; `json` verbatim     |
 | `cli` / `serve` / `mcp`  | `server-tier-stubs.ts` | **throw** — server-tier only                                                             |
 

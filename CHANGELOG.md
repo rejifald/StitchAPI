@@ -286,6 +286,14 @@ increase-if-necessary`, so it leaves a range that already admits the new release
   `download()` or a seam's `.stitch()` / `.graphql()` now fails to type-check: drop one of the two. A
   `cache` inherited from a `seam()` or an `extends` fragment stays legal and still has no effect on a
   paginated stitch. Runtime behaviour is unchanged.
+- **BREAKING (pre-GA): the `stitch-sandbox` MCP server offers `run_in_sandbox` only with
+  `--unsafe-snippets`.** Migrate: to keep the tool, add the flag to the server's `args`. The tool runs
+  any code it is given on your machine, and that code can reach the network and signal your other
+  processes; its description lists what is contained and what is not. Each snippet runs in a Node
+  process of its own, with an empty environment, no file access through Node, and limits on time,
+  memory and output. `createTrace`, `consoleSink` and `fileSink` write nothing there and add a
+  notice, as in the browser. It needs Linux or macOS and a Node that supports `--permission` and
+  `--freeze-flags-after-init`; Node 22.16 and 24 do.
 
 ### Fixed
 
@@ -476,6 +484,12 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 - **`stitchQueryFn` passes RTK Query's `signal` to the stitch.** (`@stitchapi/rtk-query`,
   [#879](https://github.com/rejifald/StitchAPI/issues/879)) Aborting a query used to leave its
   request running. Your own `input.signal` still works; either one aborts.
+- **Playground: a dynamic `import()` is refused wherever it stands in a snippet**, with an error that
+  names the static form to use. `import.meta`, code that does not parse, and code whose meaning
+  depends on whether `await` is a name are errors too. Migrate: keep an awaited value on the line of
+  its `await` or put it in parentheses, and do not name a method `import`.
+- **Playground: a snippet's `timeoutMs` is held to 1–30,000 ms**, and source over 64 KB runs in
+  the browser tier without being scanned for Node-only names.
 
 ### Security
 
