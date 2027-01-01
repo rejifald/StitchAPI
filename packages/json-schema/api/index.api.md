@@ -13,6 +13,9 @@ Stability: **stable**. Removing or narrowing anything here needs a `type!:` comm
 ```ts
 interface AjvLike {
     compile(schema: JsonSchemaObject): AjvValidate;
+    removeSchema?(schema: JsonSchemaObject): unknown;
+    readonly schemas?: Record<string, unknown>;
+    readonly refs?: Record<string, unknown>;
 }
 ```
 
