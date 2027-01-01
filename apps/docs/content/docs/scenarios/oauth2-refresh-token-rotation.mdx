@@ -155,7 +155,9 @@ const issues = stitch({
 **Measured:** 20 concurrent cold callers produce **1** redemption and **0**
 replays. Cross-worker exclusion — built on `vault.increment(key, ttl) === 1` to
 acquire and `vault.set(key, undefined)` to release — collapses **3 workers × 10
-callers to 1** redemption, and costs **42 more lines**.
+callers to 1** redemption, and costs **47 more lines**. `increment` is an
+optional verb: `redisStore` and `denoKvStore` have it, a store such as
+`cloudflareKvStore` does not, and there `vault.increment` is `undefined`.
 
 ## StitchAPI vs the common solution
 
@@ -184,11 +186,15 @@ Blunt, because getting this wrong costs an account:
 4. **The built-in single-flight is per strategy instance, in-process, and
    time-windowed.** 20 _simultaneous_ 401s coalesce to 1 refresh; 20 staggered
    8&nbsp;ms apart produced **10**. Coalescing is not identity-scoped.
-5. **There is no distributed-lock primitive.** `StitchStore` is
-   `get`/`set`/`increment`/`close` — no compare-and-set, no fencing token, no
-   blocking wait. A lock built on `increment` leans on cross-process atomicity
-   that the store contract only guarantees _within_ a process; confirm your
-   backend before relying on it.
+5. **The lock is yours to assemble, and it has limits.** Only `get` and `set`
+   are required of a `StitchStore`. Where the backend also has the optional
+   `lease`/`release` pair (`redisStore` and `denoKvStore` do),
+   `vault.lease(key, token, 1, ttl, Date.now())` is a lock that expires on its
+   own and that only its token can release, which the `increment` recipe is not.
+   Neither gives you a compare-and-set, a fencing token, or a blocking wait: a
+   caller that is refused has to poll. The store conformance suite only checks
+   atomicity _within_ a process; confirm your backend across processes before
+   relying on it.
 6. **Nothing enforces write-before-use ordering.** The vault is a plain KV. The
    "persist before the old token is spent" discipline is yours.
 7. **`cookieSession` is not an alternative path.** Its refresh hook receives

@@ -50,8 +50,8 @@ handed to the surface's factory and closed over (`transport` below), next to the
 execute: async (req) => {
     const key = `${req.method} ${req.url} ${credentialOf(req.headers)}`; // per-credential, see below
     const cached = store.get(key);
+    clearValidator(req.headers); // drop any validator already there, in whatever casing
     if (cached) req.headers['If-None-Match'] = cached.etag; // byte-exact, never normalized
-    else clearValidator(req.headers); // a re-attempt must be able to DROP it
 
     const res = await transport(req);
     if (res.status === 304 && cached) return { ...res, body: cached.body };
@@ -103,10 +103,12 @@ twin, and both produce identical versions, statuses and billed counts on all fou
 behaviour.
 
 They attribute exactly: `credentialOf` and `clearValidator`, two helpers that exist only
-because the engine hands a surface a shared header record it never case-folds. What the
-hand-rolled twin lacks is everything that stayed _configuration_ on the stitch — `auth`,
-`output`, `retry`, `timeout`, `seam.as()` and the trace spine. Every one of those would have to
-be written into the hand-rolled file to match.
+because the engine hands a surface a shared header record. It lower-cases the names in that
+record before auth and hooks run, so a name that a custom auth strategy or a hook writes later
+keeps its own casing, and the helpers have to match any. What the hand-rolled twin lacks is
+everything that stayed _configuration_ on the stitch — `auth`, `output`, `retry`, `timeout`,
+`seam.as()` and the trace spine. Every one of those would have to be written into the
+hand-rolled file to match.
 
 ## What StitchAPI does not solve here
 

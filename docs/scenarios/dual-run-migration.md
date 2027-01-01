@@ -150,7 +150,7 @@ than my prediction and worth carrying forward over it.
 - **"A thunk moves only the base URL."** `url` is also a thunk and carries the complete path,
   with `{param}` interpolation still applying.
 - **"There is no comparison primitive."** There are two, `diff` and `classifyDiff`; they are
-  simply unreachable from all 17 subpaths.
+  simply unreachable from all 20 subpaths.
 - **"A shared `throttle` won't account for both."** Seams pool correctly by default.
 
 ### Outputs

@@ -3,7 +3,7 @@
 **Researched:** 2026-08-05 · **Status:** VERIFIED — achievable with user code · page shipped
 **Slug:** `conditional-requests-304`
 
-**Verification:** 9 proof scripts, run offline (170 checks), in
+**Verification:** 9 proof scripts, run offline (176 checks), in
 [`proofs/conditional-requests-304/`](proofs/conditional-requests-304/). Published page:
 [`scenarios/conditional-requests-304.mdx`](../../apps/docs/content/docs/scenarios/conditional-requests-304.mdx).
 Escalated: [`issue-drafts/cache-cannot-revalidate.md`](issue-drafts/cache-cannot-revalidate.md).
@@ -33,7 +33,8 @@ had to inject a clock-backed store.
 
 **First scenario where the honest answer is "this is a wash on size."** 87 lines against 79,
 identical behaviour on all four shapes. The 8-line difference attributes exactly — two helpers
-that exist only because the engine hands a surface a shared, never-case-folded header record.
+that exist only because the engine hands a surface a shared header record, in which a name that a
+custom auth strategy or a hook writes keeps its casing (the engine lower-cases only earlier names).
 
 ---
 
