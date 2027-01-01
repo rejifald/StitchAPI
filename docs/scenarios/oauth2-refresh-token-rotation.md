@@ -15,8 +15,8 @@ Separate finding escalated to a draft:
 | C2 — 20 concurrent 401s on a cached token                 | PASS, with a boundary | simultaneous ⇒ 1 refresh; staggered 8ms ⇒ **10**          |
 | C3 — 2 workers sharing `store` + `key`, cold              | capability ABSENT     | **2** token requests; scales with workers, not callers    |
 | C4 — `oauth2()` doing rotating `grant_type=refresh_token` | FAIL                  | redemption #2 replays the consumed token ⇒ family revoked |
-| C5 — custom `AuthStrategy` doing rotation + single-flight | PASS                  | 1 redemption, 0 replays, **79 lines**                     |
-| C6 — store-backed cross-process lock                      | PASS                  | 3 workers × 10 callers ⇒ 1 redemption, **+42 lines**      |
+| C5 — custom `AuthStrategy` doing rotation + single-flight | PASS                  | 1 redemption, 0 replays, **78 lines**                     |
+| C6 — store-backed cross-process lock                      | PASS                  | 3 workers × 10 callers ⇒ 1 redemption, **+47 lines**      |
 | C7 — `cookieSession` as a richer seam                     | refuted               | hook receives only `{ ok, status }`                       |
 
 **Hypotheses that were wrong.** Two of the pre-verification guesses below did not survive:

@@ -31,8 +31,8 @@ so they test the working tree, not the published bundle.
 | `c2-concurrent-401-refresh.ts`   | 20 concurrent 401s on a cached token                        | **1** refresh when the 401s are simultaneous; **10** when they land 8ms apart |
 | `c3-two-workers-shared-store.ts` | two workers sharing `store` + `key`, both cold, concurrent  | **2** token requests — the store is a cache, not a lock                       |
 | `c4-params-escape-hatch.ts`      | can `oauth2()` do `grant_type=refresh_token` with rotation? | **No.** Redemption #2 replays the consumed token and the family is revoked    |
-| `c5-custom-auth-strategy.ts`     | can a user write it as a custom `AuthStrategy`?             | **Yes**, 79 lines, 0 replays                                                  |
-| `c6-cross-process-lock.ts`       | can user code close C3's cross-process gap?                 | **Yes**, +42 lines on top of C5, using `increment()` + `set(key, undefined)`  |
+| `c5-custom-auth-strategy.ts`     | can a user write it as a custom `AuthStrategy`?             | **Yes**, 78 lines, 0 replays                                                  |
+| `c6-cross-process-lock.ts`       | can user code close C3's cross-process gap?                 | **Yes**, +47 lines on top of C5, using `increment()` + `set(key, undefined)`  |
 | `c7-cookiesession-hooks.ts`      | is `cookieSession.onRefresh` a seam for rotating state?     | **No** — the hook gets `{ ok, status }`; the login body never reaches it      |
 
 ## Files

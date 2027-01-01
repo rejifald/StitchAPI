@@ -45,17 +45,17 @@ cd packages/core && pnpm exec tsc --noEmit --ignoreConfig \
 
 ## What each script establishes
 
-| Script                       | Question                                       | Measured                                                                                                   |
-| ---------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `c1-bare-304.ts`             | what does a bare stitch do with a 304?         | **Silent success carrying nothing.** `ok:true`, `data:undefined`, `error:null`; `await` resolves           |
-| `c2-replay-the-validator.ts` | can a hook set `If-None-Match`?                | **Yes** — and `buildRequest` bakes it once per RUN while `onRequest` runs per ATTEMPT                      |
-| `c3-substitute-the-body.ts`  | can a 304 become the cached body?              | **YES. `interpret` runs on `[200,304,404]`** — three seams work, `execute` needs no `interpret`            |
-| `c4-output-schema.ts`        | does `output` reject the empty body?           | **Yes, hard** — but substitution is upstream of validation, so the schema sees `[1,1]` not `[1,undefined]` |
-| `c5-builtin-cache.ts`        | can `cache` hold the ETag / revalidate?        | **No.** Entry is `{v,s,vary}`; a hit's spine is `[start, cache:hit, result, done]` — no request phase      |
-| `c6-per-credential.ts`       | is one principal's validator kept off another? | **Split.** `tenancy` protects `cache`, nothing protects the ETag store; **bob got alice's body**           |
-| `c7-weak-validators.ts`      | does `W/"v1"` survive byte-exact?              | **Yes, both transports.** Also: header names are never case-folded, so `delete` misses the other casing    |
-| `c8-the-payoff.ts`           | what does revalidation actually buy?           | **8 of 10 polls free with ZERO staleness.** TTL bills 1/10 and never sees the change                       |
-| `c9-assembled-solution.ts`   | best answer, and is it worth it?               | **87 lines, ONE seam**, byte-identical to a 79-line hand-rolled twin on all 4 shapes                       |
+| Script                       | Question                                       | Measured                                                                                                    |
+| ---------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `c1-bare-304.ts`             | what does a bare stitch do with a 304?         | **Silent success carrying nothing.** `ok:true`, `data:undefined`, `error:null`; `await` resolves            |
+| `c2-replay-the-validator.ts` | can a hook set `If-None-Match`?                | **Yes** — and `buildRequest` bakes it once per RUN while `onRequest` runs per ATTEMPT                       |
+| `c3-substitute-the-body.ts`  | can a 304 become the cached body?              | **YES. `interpret` runs on `[200,304,404]`** — three seams work, `execute` needs no `interpret`             |
+| `c4-output-schema.ts`        | does `output` reject the empty body?           | **Yes, hard** — but substitution is upstream of validation, so the schema sees `[1,1]` not `[1,undefined]`  |
+| `c5-builtin-cache.ts`        | can `cache` hold the ETag / revalidate?        | **No.** Entry is `{v,s,vary}`; a hit's spine is `[start, cache:hit, result, done]` — no request phase       |
+| `c6-per-credential.ts`       | is one principal's validator kept off another? | **Split.** `tenancy` protects `cache`, nothing protects the ETag store; **bob got alice's body**            |
+| `c7-weak-validators.ts`      | does `W/"v1"` survive byte-exact?              | **Yes, both transports.** Also: header names are lower-cased before hooks, so `delete` needs the lower case |
+| `c8-the-payoff.ts`           | what does revalidation actually buy?           | **8 of 10 polls free with ZERO staleness.** TTL bills 1/10 and never sees the change                        |
+| `c9-assembled-solution.ts`   | best answer, and is it worth it?               | **87 lines, ONE seam**, byte-identical to a 79-line hand-rolled twin on all 4 shapes                        |
 
 ## Files
 
@@ -148,11 +148,12 @@ tok-bob|"v1"→304]`** — one store entry, and bob receiving `viewer: tok-alice
 - **C9's line count is honest in the unflattering direction.** 87 executable lines of user code
   against a **79**-line feature-matched hand-rolled twin — the StitchAPI side is LONGER, by 8 lines,
   and those lines attribute precisely: `credentialOf` and `clearValidator`, two helpers that exist
-  only because the engine hands a surface a SHARED header record it never case-folds
-  (engine.ts:232). Behaviour is byte-identical on all four shapes. What the extra lines buy is what
-  stayed CONFIG — `auth`, `output`, `retry`, `timeout`, `seam.as()` and the trace spine
-  (`[start, progress:request, result, done]` per poll) — every one of which would have to be written
-  INTO the hand-rolled file.
+  only because the engine hands a surface a SHARED header record. `buildRequest` lower-cases the
+  names in it, but a name written later, by a custom auth strategy or a hook, keeps its casing
+  (measured in C7 (d)), so the helpers match any. Behaviour is byte-identical on all four shapes.
+  What the extra lines buy is what stayed CONFIG — `auth`, `output`, `retry`, `timeout`, `seam.as()`
+  and the trace spine (`[start, progress:request, result, done]` per poll) — every one of which
+  would have to be written INTO the hand-rolled file.
 - **Two capture corrections worth carrying.** `CacheOptions` has a tenth field the capture's list
   omits: `keyOf` (types.ts:1202), a user-supplied key derivation — and `deriveCacheKey` still folds
   the principal in through it (cache.ts:159-162), so it cannot be used to defeat tenancy. And

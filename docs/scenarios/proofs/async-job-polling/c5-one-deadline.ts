@@ -128,7 +128,7 @@ async function main(): Promise<void> {
         // The engine throws a `TimeoutError` (engine.ts:505-506) and the caller still gets a
         // `StitchError` — but the live instance now rides `error.cause`, so "the deadline fired"
         // is a structural check (`cause.constructor.name === 'TimeoutError'`; the class is
-        // unexported and never sets `.name`). "The job failed" and "the poll budget ran out"
+        // unexported, so there is no `instanceof`). "The job failed" and "the poll budget ran out"
         // carry no such cause and are still told apart by MESSAGE alone.
         check('(a) error name', r.error?.name, 'StitchError');
         check('(a) error message', r.error?.message, 'timed out after 250ms');
@@ -350,7 +350,7 @@ async function main(): Promise<void> {
         );
         check(
             '(e) did the budget fire?',
-            r.error?.name === 'TimeoutError',
+            (r.error?.cause as Error | undefined)?.name === 'TimeoutError',
             false,
         );
         check('(e) what ended the run instead', r.error?.message, 'InProgress');
