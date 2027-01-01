@@ -90,7 +90,7 @@ one that declares no input schemas:
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **A query parameter pinned in the path is a _default_**      | `path: '/v1/orders?tenant=acme'` → the model sent `tenant=globex`, **and the vendor returned the other tenant's data**                                                          |
 | **The whole request body of a write**, when no `body` schema | a 999,999 refund                                                                                                                                                                |
-| **Reserved expansion traverses endpoints**                   | `{+id}` reached `/v1/api-keys` **with the bearer token attached**; ordinary `{id}` correctly encoded it to `..%2F..%2F`                                                         |
+| **Reserved expansion keeps slashes**                         | `{+id}` lets a value add path segments below the template; ordinary `{id}` encodes the slashes. A value that adds a `.` or `..` segment fails the call                          |
 | **A templated endpoint reaches anywhere**                    | `url: '{+endpoint}'` → `https://metadata.internal/latest`                                                                                                                       |
 | **`cookieSession` joined where `apiKey` replaced**           | with headers opted in: `SESSION=attacker; SESSION=sess_live_…`. Fixed in [#866](https://github.com/rejifald/StitchAPI/issues/866): the session pair now replaces the forged one |
 

@@ -45,9 +45,11 @@ import {
     abortReason,
     appendQueryString,
     buildQuery,
+    configError,
     expandPath,
     getPath,
     hex,
+    isAbsoluteUrl,
     isSafeMethod,
     joinUrl,
     newRunContext,
@@ -209,6 +211,15 @@ function applyIdempotency(
     headers[header] = keyOf ? keyOf(input) : randomUUID();
 }
 
+// A relative URL gets a placeholder host, so that one starting with `//` still shows the host it names.
+const originOf = (url: string): string => {
+    try {
+        return new URL(url, 'http://-').origin;
+    } catch {
+        return '';
+    }
+};
+
 const resolveStr = (v: string | (() => string) | undefined): string =>
     typeof v === 'function' ? v() : (v ?? '');
 
@@ -235,38 +246,51 @@ function buildRequest(
             >,
         );
     }
-    const path = expandPath(tpl, input.params ?? {});
-    const query = { ...predefined, ...(input.query ?? {}) };
+    const params = input.params ?? {};
+    const path = expandPath(tpl, params);
+    const query = { ...predefined, ...input.query };
     const url = appendQueryString(
         joinUrl(base, path),
         buildQuery(query, cfg.wire?.array),
     );
-    // A relative endpoint can't be fetched by the default transport — fail with a clear config
-    // error here instead of a cryptic "Failed to parse URL" from fetch. A custom `adapter` OR a
-    // surface that replaces the transport (`cfg.kind.execute`, ADR 0008 — e.g. `shell`, whose
-    // "url" is a `shell:` pseudo-endpoint) may legitimately use a non-http URL, so this only
-    // guards the default HTTP transport.
-    if (
-        cfg.adapter === undefined &&
-        cfg.kind.execute === undefined &&
-        !/^https?:\/\//i.test(url)
-    ) {
-        // A relative `url` set alongside a `baseUrl` is the common footgun: `url` is the whole
-        // endpoint and ignores `baseUrl`, so the base is never joined — they almost certainly
-        // meant `path`. Point straight at that instead of the generic guidance.
-        const hint =
-            cfg.url !== undefined && cfg.baseUrl !== undefined
-                ? 'A relative `url` does NOT join `baseUrl` — `url` is the whole endpoint, so `baseUrl` is ignored. Pass the relative endpoint as `path` instead.'
-                : 'Set `url` to a full endpoint, or give a relative `path` a `baseUrl` (e.g. from a shared fragment).';
-        const e = new Error(
-            `stitch ${JSON.stringify(nameOf(cfg))}: request URL ${JSON.stringify(scrubUrl(url))} is not absolute. ` +
-                hint,
+    // A value may pick the path, never the host: the TEMPLATE decides where a call goes, and with it
+    // who gets the credential. A `{+x}` right after a host must not extend it (`https://h{+x}`, or
+    // `https://{sub}.h{/v}{+x}`: what stands before it is the host), and an expanded absolute URL is
+    // taken only on the origin of `baseUrl` (an absolute "next" link). A template with no host of
+    // its own and no `baseUrl` (`{+endpoint}`) stays a free endpoint.
+    const host = /^(?:https?:)?\/\/(?:[^/?#{]|\{[^+{}]*\})+(?=\{\+)/i.exec(tpl);
+    const pinned = host
+        ? expandPath(host[0], params)
+        : usingUrl || cfg.baseUrl === undefined || isAbsoluteUrl(tpl)
+          ? /^\/(?!\/)/.test(tpl)
+              ? '/'
+              : url
+          : base;
+    // The other refusal: a relative endpoint can't be fetched by the default transport — fail with a
+    // clear config error here instead of a cryptic "Failed to parse URL" from fetch. A custom
+    // `adapter` OR a surface that replaces the transport (`cfg.kind.execute`, ADR 0008 — e.g.
+    // `shell`, whose "url" is a `shell:` pseudo-endpoint) may legitimately use a non-http URL, so
+    // this only guards the default HTTP transport.
+    const why =
+        originOf(url) !== originOf(pinned)
+            ? 'on the stitch host'
+            : cfg.adapter === undefined &&
+                cfg.kind.execute === undefined &&
+                !isAbsoluteUrl(url)
+              ? // A relative `url` set alongside a `baseUrl` is the common footgun: `url` is the
+                // whole endpoint and ignores `baseUrl`, so the base is never joined — they almost
+                // certainly meant `path`. Point straight at that instead of the generic guidance.
+                'absolute. ' +
+                (usingUrl && cfg.baseUrl !== undefined
+                    ? '`url` ignores `baseUrl`; use `path`.'
+                    : 'Set a full `url`, or give `path` a `baseUrl`.')
+              : undefined;
+    if (why)
+        throw configError(
+            `stitch ${JSON.stringify(nameOf(cfg))}: request URL ${JSON.stringify(scrubUrl(url))} is not ${why}`,
         );
-        e.name = 'StitchConfigError';
-        throw e;
-    }
     const method = (cfg.method ?? 'GET').toUpperCase();
-    const headers = { ...(cfg.headers ?? {}), ...(input.headers ?? {}) };
+    const headers = { ...cfg.headers, ...input.headers };
     let req: AdapterRequest = compact({
         url,
         method,
@@ -1159,13 +1183,13 @@ async function* attemptWithCircuit(
 // keys are omitted when neither side sets them (exactOptionalPropertyTypes forbids `undefined`).
 export function mergeInput(a: StitchInput, b: StitchInput): StitchInput {
     const merged: StitchInput = {
-        params: { ...(a.params ?? {}), ...(b.params ?? {}) },
-        query: { ...(a.query ?? {}), ...(b.query ?? {}) },
-        headers: { ...(a.headers ?? {}), ...(b.headers ?? {}) },
+        params: { ...a.params, ...b.params },
+        query: { ...a.query, ...b.query },
+        headers: { ...a.headers, ...b.headers },
         body: b.body !== undefined ? b.body : a.body,
     };
     if (a.variables ?? b.variables)
-        merged.variables = { ...(a.variables ?? {}), ...(b.variables ?? {}) };
+        merged.variables = { ...a.variables, ...b.variables };
     const signal = b.signal ?? a.signal;
     if (signal) merged.signal = signal;
     const onProgress = b.onProgress ?? a.onProgress;

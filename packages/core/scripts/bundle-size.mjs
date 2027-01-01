@@ -456,6 +456,10 @@ const KB = 1024;
 // the breaker's phase and the cache lookup go through too, so the step is mostly the call sites.
 // Trimmed first (it began at 21.72 / 18.90). The step leaves about 0.1 KB on purpose: a change that
 // lands beside this one adds about 0.02 KB to both. The advertised figures stay at ~22 / ~19 kB.
+//
+// Raised for the path-value rule (21.80→22.00 / 18.95→19.05 KB). The template decides
+// the host and the path's structure. The check runs on every request, so it cannot load lazily;
+// shorter config messages won part of it back. The advertised figures stay at ~22 / ~19 kB.
 // `advertised: true` means the READMEs/docs quote this scenario's rounded gzip kB — see the
 // `--json` note below for why that flag, not the row's presence, drives the drift tether.
 // `defer` names lazy subpath chunks the scenario treats as deferred (an async chunk in a
@@ -464,14 +468,14 @@ const SCENARIOS = [
     {
         name: 'stitchapi — whole entry',
         code: `export * from './index.mjs';`,
-        budget: 21.8 * KB,
+        budget: 22 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },
     {
         name: 'import { stitch }',
         code: `export { stitch } from './index.mjs';`,
-        budget: 18.95 * KB,
+        budget: 19.05 * KB,
         advertised: true,
         defer: ['otlp', 'cache'],
     },

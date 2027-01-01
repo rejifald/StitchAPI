@@ -68,6 +68,10 @@ increase-if-necessary`, so it leaves a range that already admits the new release
 
 ### Changed
 
+- **BREAKING (pre-GA): a path value fills in the path, and nothing else.** The template decides the host
+  and the path's structure. A `params` value that names another host, or is a `.` or `..` segment, fails
+  the call with a `StitchError` whose `cause` is a `StitchConfigError`. An absolute "next" link on the
+  origin of `baseUrl` works, and so does a template that is only `{+endpoint}`.
 - **BREAKING CHANGE (pre-GA, types only): `operationName` without a `document` is a compile error.**
   ([#988](https://github.com/rejifald/StitchAPI/issues/988)) On a `stitch()` or a seam's
   `.stitch()` with `kind: graphqlSurface`, an `operationName` with no `document` type-checked and

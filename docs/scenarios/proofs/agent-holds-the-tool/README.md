@@ -112,15 +112,15 @@ directory, and it is documented in place.
 
 ### What the model can set
 
-| Input field                                     | Reaches the wire?                | What an attacker actually gets                                                                                                        |
-| ----------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `headers`                                       | **no**                           | deleted outright unless the stitch declares `input.headers` (mcp.ts:128)                                                              |
-| `headers` (opted in)                            | **yes, except `authorization`**  | any non-credential header; a `Cookie` / `X-API-Key` / `Authorization` in any case is **replaced** by the strategy's own (#866)        |
-| `query`                                         | **yes, absent a `query` schema** | **overwrites an operator's pinned query parameter**; appends anything else. A declared schema's parsed value is what ships (#663)     |
-| `params`                                        | **yes, encoded**                 | `{id}` percent-encodes `/` → traversal blocked. `{+id}` (reserved expansion) does **not** → a different endpoint, with the credential |
-| `body`                                          | **yes, whole**                   | the entire request body of a write, when no `input.body` schema is declared                                                           |
-| `signal`                                        | **yes, inert**                   | aborts the call before it is sent — a self-inflicted denial, no request on the wire                                                   |
-| `url` / `baseUrl` / `path` / `adapter` / `auth` | **no**                           | inert: the engine reads input by field name and these are config slots                                                                |
+| Input field                                     | Reaches the wire?                | What an attacker actually gets                                                                                                       |
+| ----------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `headers`                                       | **no**                           | deleted outright unless the stitch declares `input.headers` (mcp.ts:128)                                                             |
+| `headers` (opted in)                            | **yes, except `authorization`**  | any non-credential header; a `Cookie` / `X-API-Key` / `Authorization` in any case is **replaced** by the strategy's own (#866)       |
+| `query`                                         | **yes, absent a `query` schema** | **overwrites an operator's pinned query parameter**; appends anything else. A declared schema's parsed value is what ships (#663)    |
+| `params`                                        | **yes, encoded**                 | `{id}` percent-encodes `/`. `{+id}` (reserved expansion) keeps it: segments below the template; a `.` or `..` segment fails the call |
+| `body`                                          | **yes, whole**                   | the entire request body of a write, when no `input.body` schema is declared                                                          |
+| `signal`                                        | **yes, inert**                   | aborts the call before it is sent — a self-inflicted denial, no request on the wire                                                  |
+| `url` / `baseUrl` / `path` / `adapter` / `auth` | **no**                           | inert: the engine reads input by field name and these are config slots                                                               |
 
 Read the two tables together: **the credential boundary is the library's and it holds; the argument
 boundary is entirely the operator's.** That is the finding this directory exists for.
@@ -246,10 +246,10 @@ boundary is entirely the operator's.** That is the finding this directory exists
    destructive tools has nothing to key on, and the method is buried in an argument it has no schema
    for. `list_stitches` does report `POST /v1/refunds`, but a host would have to call a tool to learn
    it, and annotations are fixed at `tools/list` time.
-8. **`{+id}` in a path template turns a param into a path.** RFC 6570 reserved expansion does not
-   percent-encode `/` (util.ts:369-379), so `params: { id: '../../v1/api-keys' }` normalised onto a
-   different endpoint **with the bearer token attached**. The ordinary `{id}` encoded it to
-   `..%2F..%2F` and stayed put. Templating the whole endpoint (`url: '{+endpoint}'`) reached
+8. **`{+id}` in a path template turns a param into the rest of the path.** RFC 6570 reserved expansion
+   does not percent-encode `/`, so `params: { id: '77/notes' }` reached an endpoint below the template
+   **with the bearer token attached**. It stays below it: a value with a `.` or `..` segment fails the
+   call before it is sent. The ordinary `{id}` encodes the separator. Templating the whole endpoint (`url: '{+endpoint}'`) reached
    `metadata.internal` outright.
 9. **Nothing is on by default, and nothing measures spend.** Fifty tool calls made fifty vendor
    requests. Every bound the config surface offers is a count (`throttle.rate` spacing,
