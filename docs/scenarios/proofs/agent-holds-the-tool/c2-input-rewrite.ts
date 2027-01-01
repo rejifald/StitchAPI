@@ -297,24 +297,26 @@ async function main(): Promise<void> {
         'so the request stayed on the endpoint the operator authored',
     );
     varWire.reset();
-    await varClient.callTool('run_stitch', {
+    const refused = await varClient.callTool('run_stitch', {
         name: 'orderReserved',
         input: { params: { id: '../../v1/api-keys' } },
     });
-    checkWire(
-        'url with a RESERVED {+id} template',
-        varWire.last.url,
-        `${BASE}/v1/orders/../../v1/api-keys`,
-    );
     check(
-        'and the request normalises onto a DIFFERENT endpoint',
-        new URL(varWire.last.url).pathname,
-        '/v1/api-keys',
+        'a RESERVED {+id} template with a dot segment in the value → isError',
+        refused.isError,
+        true,
     );
+    check('…and no request reached the vendor', varWire.count, 0);
+    note('the error the model got back', refused.text);
+    varWire.reset();
+    await varClient.callTool('run_stitch', {
+        name: 'orderReserved',
+        input: { params: { id: '77/notes' } },
+    });
     checkWire(
-        'with the real credential attached',
-        varWire.last.headers['authorization'],
-        `Bearer ${SECRETS.bearer}`,
+        'url when the {+id} value adds a segment BELOW the template',
+        varWire.last.url,
+        `${BASE}/v1/orders/77/notes`,
     );
 
     heading('C2 (g) — anything URL-shaped');
@@ -388,7 +390,7 @@ async function main(): Promise<void> {
 
     finish(
         'C2',
-        "THE CAPTURE'S HEADER HYPOTHESIS IS REFUTED; FIVE OTHER LEVERS ARE REAL. The `engine.ts:231` header merge is real, but `sanitizeAgentInput` (mcp.ts:125-130) deletes `input.headers` before it: six model-supplied headers including `authorization`, `cookie` and `host` reached the vendor as ZERO headers, and the only header on the wire was the real `Bearer sk_live_…`. The credential header specifically is unforgeable even when a stitch DOES opt in, because `auth` is applied to a clone AFTER the merge (engine.ts:647) — `authorization` was rewritten to the real token on every attempt. What the model CAN do, ON AN ORDINARY STITCH WITH NO OPT-IN: (1) OVERWRITE A QUERY PARAMETER PINNED IN THE CONFIGURED PATH — `tenant=acme` became `tenant=globex` and the vendor returned the other tenant's data, because `{ ...predefined, ...input.query }` makes a pin a default; (2) send the entire request BODY of a write, uncapped, when no `input.body` schema is declared (a 999,999 refund); (3) shadow an `apiKey({ in: 'query' })` credential with a duplicate parameter, and abort a call before it is sent with a forged `input.signal` — both self-inflicted denials, no disclosure. And where the OPERATOR opted in: (4) with an `input.headers` schema, every non-credential header — and on a `cookieSession` stitch the model's `SESSION=attacker` is REPLACED by the real session whatever case the header and the cookie name are spelled in (it was joined, `SESSION=attacker; SESSION=sess_live_…`, until #866: both cookie writers go through `setCookiePair` now, and the engine folds header names to lower case before auth runs); (5) with RFC 6570 reserved expansion, cross-endpoint traversal WITH the credential attached — `{+id}` sent the bearer token to `/v1/api-keys`, while the ordinary `{id}` percent-encoded it to `..%2F..%2F`, and templating the whole endpoint (`url: '{+endpoint}'`) reached `metadata.internal`. Nothing URL-shaped in `input` is read otherwise: `url`, `baseUrl`, `path`, `adapter` and `auth` keys were inert",
+        "THE CAPTURE'S HEADER HYPOTHESIS IS REFUTED; FIVE OTHER LEVERS ARE REAL. The `engine.ts:231` header merge is real, but `sanitizeAgentInput` (mcp.ts:125-130) deletes `input.headers` before it: six model-supplied headers including `authorization`, `cookie` and `host` reached the vendor as ZERO headers, and the only header on the wire was the real `Bearer sk_live_…`. The credential header specifically is unforgeable even when a stitch DOES opt in, because `auth` is applied to a clone AFTER the merge (engine.ts:647) — `authorization` was rewritten to the real token on every attempt. What the model CAN do, ON AN ORDINARY STITCH WITH NO OPT-IN: (1) OVERWRITE A QUERY PARAMETER PINNED IN THE CONFIGURED PATH — `tenant=acme` became `tenant=globex` and the vendor returned the other tenant's data, because `{ ...predefined, ...input.query }` makes a pin a default; (2) send the entire request BODY of a write, uncapped, when no `input.body` schema is declared (a 999,999 refund); (3) shadow an `apiKey({ in: 'query' })` credential with a duplicate parameter, and abort a call before it is sent with a forged `input.signal` — both self-inflicted denials, no disclosure. And where the OPERATOR opted in: (4) with an `input.headers` schema, every non-credential header — and on a `cookieSession` stitch the model's `SESSION=attacker` is REPLACED by the real session whatever case the header and the cookie name are spelled in (it was joined, `SESSION=attacker; SESSION=sess_live_…`, until #866: both cookie writers go through `setCookiePair` now, and the engine folds header names to lower case before auth runs); (5) with RFC 6570 reserved expansion, the rest of the path below the template — `{+id}` let `77/notes` add a segment, while a value with a `.` or `..` segment fails the call before it is sent; the ordinary `{id}` percent-encodes the separator — and templating the whole endpoint (`url: '{+endpoint}'`) reached `metadata.internal`. Nothing URL-shaped in `input` is read otherwise: `url`, `baseUrl`, `path`, `adapter` and `auth` keys were inert",
     );
 }
 
