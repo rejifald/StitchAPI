@@ -121,7 +121,7 @@ suspicion, and if `manualClock` is unsound anywhere the testing guide needs to s
 
 ## Verification result
 
-**All 8 claims verified**, 168 checks across 8 scripts, re-run by me before writing up.
+**All 8 claims verified**, 172 checks across 8 scripts, re-run by me before writing up.
 
 | Claim                               | Verdict                                                                                                                                                                                                            |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

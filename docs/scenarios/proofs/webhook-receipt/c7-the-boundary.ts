@@ -237,7 +237,7 @@ async function main(): Promise<void> {
             `${reactionLines} executable lines (all StitchAPI)`,
         );
 
-        check('(f) receipt half, executable lines', receiptTotal, 154);
+        check('(f) receipt half, executable lines', receiptTotal, 157);
         check('(f) reaction half, executable lines', reactionLines, 63);
         check(
             '(f) does the receipt half import anything from `stitchapi`?',
@@ -263,7 +263,7 @@ async function main(): Promise<void> {
 
     finish(
         'C7',
-        "The honest answer is a `node:http` server the user owns plus StitchAPI for everything after the ack, and it works end to end: a forged signature was rejected 400 `bad-signature`, a genuine MAC on a 10-minute-old timestamp was rejected 400 `stale` with 0 side effects, the two real events arriving REVERSED both acked 200 and converged the read model on `active/pro` with the version guard rejecting exactly [2], and the provider's duplicate acked 200 at a cost of 0 API calls with one `Idempotency-Key` (`evt_updated`) ever reaching the downstream write. THE BOUNDARY AS A NUMBER: the receipt half is 154 executable lines (96 of server + 58 of `node:crypto` signature verification) and imports NOTHING from `stitchapi` at runtime — its single reference to the package is `import type { StitchStore }`, a type. The reaction half is 63 executable lines and is almost all config: one seam carrying `auth`, `retry`, `throttle` and `timeout`, two member stitches, and a four-line version guard the library does not express. 71% of the code is the half StitchAPI does not participate in",
+        "The honest answer is a `node:http` server the user owns plus StitchAPI for everything after the ack, and it works end to end: a forged signature was rejected 400 `bad-signature`, a genuine MAC on a 10-minute-old timestamp was rejected 400 `stale` with 0 side effects, the two real events arriving REVERSED both acked 200 and converged the read model on `active/pro` with the version guard rejecting exactly [2], and the provider's duplicate acked 200 at a cost of 0 API calls with one `Idempotency-Key` (`evt_updated`) ever reaching the downstream write. THE BOUNDARY AS A NUMBER: the receipt half is 157 executable lines (99 of server + 58 of `node:crypto` signature verification) and imports NOTHING from `stitchapi` at runtime — its single reference to the package is `import type { StitchStore }`, a type. The reaction half is 63 executable lines and is almost all config: one seam carrying `auth`, `retry`, `throttle` and `timeout`, two member stitches, and a four-line version guard the library does not express. 71% of the code is the half StitchAPI does not participate in",
     );
 }
 

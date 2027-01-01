@@ -247,8 +247,8 @@ export class FakePayments {
         const n = this.calls.length + 1;
         const writeN = ++this.writes;
         const at = this.clock.now();
-        // Header lookup is case-insensitive: the engine writes `Idempotency-Key`, a caller may pass
-        // `idempotency-key` on the call's `headers`, and a real server would not care.
+        // Header lookup is case-insensitive: the engine writes `idempotency-key`, a hook may write
+        // `Idempotency-Key` on the call's `headers`, and a real server would not care.
         const key = Object.entries(req.headers).find(
             ([h]) => h.toLowerCase() === 'idempotency-key',
         )?.[1];

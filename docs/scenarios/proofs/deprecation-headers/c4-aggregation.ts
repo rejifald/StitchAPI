@@ -139,7 +139,7 @@ async function main(): Promise<void> {
             `${BASE}/v1/orders`,
         ]);
         note(
-            '(b) → it works and it is a second Map plus a join. `ctx` carries `{ name, spanId, traceId }`; the URL only ever appears on `start`',
+            '(b) → it works and it is a second Map plus a join. `ctx` carries `{ name, spanId, traceId, parentSpanId? }`; the URL only ever appears on `start`',
         );
     }
 

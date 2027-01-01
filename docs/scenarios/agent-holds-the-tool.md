@@ -1,7 +1,7 @@
 # Scenario: the agent chooses the arguments
 
 **Researched:** 2026-08-05 · **Re-verified:** 2026-08-15, post-#663 (C7 e is now a green
-regression pin) · **Status:** ✅ verified (8 claims, 181 checks, offline) · page shipped
+regression pin) · **Status:** ✅ verified (8 claims, 186 checks, offline) · page shipped
 **Slug:** `agent-holds-the-tool`
 
 ---
@@ -119,7 +119,7 @@ adversarial.
 
 ## Verification result
 
-**All 8 claims verified**, 181 checks across 8 runnable scripts under
+**All 8 claims verified**, 186 checks across 8 runnable scripts under
 `proofs/agent-holds-the-tool/`, re-run by me before writing anything up.
 
 | Claim                                     | Verdict                                                                                                                                                                                          |
