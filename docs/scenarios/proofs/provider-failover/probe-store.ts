@@ -32,7 +32,19 @@ export function probeStore(inner: StitchStore = memoryStore()): ProbeStore {
         },
         async increment(key, ttl) {
             touched.push(key);
-            return inner.increment(key, ttl);
+            return inner.increment!(key, ttl);
+        },
+        async reserve(key, spacing, now, ttl) {
+            touched.push(key);
+            return inner.reserve!(key, spacing, now, ttl);
+        },
+        async lease(key, token, concurrency, ttl, now) {
+            touched.push(key);
+            return inner.lease!(key, token, concurrency, ttl, now);
+        },
+        async release(key, token) {
+            touched.push(key);
+            return inner.release!(key, token);
         },
         close: () => inner.close?.() ?? Promise.resolve(),
     };

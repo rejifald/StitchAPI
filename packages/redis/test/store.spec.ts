@@ -6,6 +6,7 @@
 import { redisStore } from '../src';
 import type { RedisDriver } from '../src';
 
+import type { StitchStore } from 'stitchapi';
 import { describe, expect, test } from 'vitest';
 
 function recordingDriver(over: { close?: () => Promise<void> } = {}): {
@@ -50,6 +51,49 @@ function leasing(driver: RedisDriver, calls: unknown[][]): RedisDriver {
         },
     };
 }
+
+// Typed against the interface, so a new verb does not compile until this spec lists it.
+const EVERY_VERB: Record<keyof StitchStore, true> = {
+    get: true,
+    set: true,
+    increment: true,
+    reserve: true,
+    lease: true,
+    release: true,
+    close: true,
+};
+
+describe('redisStore — every verb', () => {
+    test('has every StitchStore verb when the driver has them all', () => {
+        const { driver, calls } = recordingDriver({
+            close: () => Promise.resolve(),
+        });
+        const store = redisStore({
+            ...leasing(driver, calls),
+            reserve: async (_key, _spacing, at) => at,
+        });
+        expect(Object.keys(store).sort()).toEqual(
+            Object.keys(EVERY_VERB).sort(),
+        );
+    });
+
+    test('applies keyPrefix on reserve', async () => {
+        const { driver, calls } = recordingDriver();
+        const store = redisStore(
+            {
+                ...driver,
+                reserve: async (key, spacing, at, ttl) => {
+                    calls.push(['reserve', key, spacing, at, ttl]);
+                    return at;
+                },
+            },
+            { keyPrefix: 'app:' },
+        );
+
+        expect(await store.reserve?.('r', 100, 1_000, 60_000)).toBe(1_000);
+        expect(calls).toEqual([['reserve', 'app:r', 100, 1_000, 60_000]]);
+    });
+});
 
 describe('redisStore — key mapping', () => {
     test('applies keyPrefix to every key on get / set / increment', async () => {

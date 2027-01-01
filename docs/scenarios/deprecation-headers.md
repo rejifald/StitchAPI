@@ -3,14 +3,14 @@
 **Researched:** 2026-08-05 · **Status:** VERIFIED — achievable with user code · page shipped
 **Slug:** `deprecation-headers`
 
-**Verification:** 8 proof scripts (178 checks), run offline, in
+**Verification:** 8 proof scripts (180 checks), run offline, in
 [`proofs/deprecation-headers/`](proofs/deprecation-headers/). Published page:
 [`scenarios/deprecation-headers.mdx`](../../apps/docs/content/docs/scenarios/deprecation-headers.mdx).
 Escalated: [`issue-drafts/hooks-can-rewrite-the-call.md`](issue-drafts/hooks-can-rewrite-the-call.md).
 
 | Claim                            | Verdict                                 | Measured                                                                                                                                                                                           |
 | -------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| C1 — where are headers reachable | **definitive: exactly 3 places**        | `adapter`, `hooks.onResponse`, `Surface.interpret`. 11 accessors carry none — including the **whole event spine** (4 events, 15 keys, zero headers)                                                |
+| C1 — where are headers reachable | **definitive: exactly 3 places**        | `adapter`, `hooks.onResponse`, `Surface.interpret`. 11 accessors carry none — including the **whole event spine** (4 events, 18 keys, zero headers)                                                |
 | C2 — `hooks.onResponse`          | sees them, **and can rewrite the call** | return value ignored, but `ctx.res` is live: mutating `status` turned a 200 into a thrown 503. Fires 3× for 1 retried call                                                                         |
 | C3 — a levelled finding          | one narrow door                         | fold into the value → `info \| undeclared`, non-fatal, re-levellable — but carries neither the value nor the endpoint                                                                              |
 | C4 — fleet aggregation           | works; the scenario-12 shape transfers  | 500 calls / 5 endpoints → _"3 endpoints deprecated … earliest sunset in 12 days: users"_, unchanged at 200:1 skew. But no event carries a header, so the sink saw `null` until a surface folded it |
